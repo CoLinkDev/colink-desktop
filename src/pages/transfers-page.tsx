@@ -130,7 +130,7 @@ export function TransfersPage() {
         .map((data) => ({ kind: 'message' as const, id: data.messageId, timestamp: data.createdAt, direction: data.direction, data })),
       ...transfers
         .filter((item) => item.deviceId === selectedDeviceId)
-        .map((data) => ({ kind: 'transfer' as const, id: data.fileId, timestamp: data.updatedAt || data.createdAt, direction: data.direction, data })),
+        .map((data) => ({ kind: 'transfer' as const, id: data.fileId, timestamp: data.createdAt, direction: data.direction, data })),
       ...pendingOffers
         .filter((item) => item.request.deviceId === selectedDeviceId)
         .map((item) => ({ kind: 'offer' as const, id: item.request.sessionId, timestamp: item.receivedAt, direction: 'inbound' as const, data: item.request })),

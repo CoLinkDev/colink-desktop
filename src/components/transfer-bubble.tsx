@@ -119,7 +119,7 @@ export function TransferBubbleCard({
           </div>
 
           <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-[hsl(var(--muted))]">{formatTimestamp(transfer.updatedAt, language)}</span>
+            <span className="text-[10px] text-[hsl(var(--muted))]">{formatTimestamp(transfer.createdAt, language)}</span>
             <div className="flex items-center gap-1">
               {canOpen && (
                 <>
