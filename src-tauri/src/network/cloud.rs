@@ -98,10 +98,6 @@ enum CloudCommand {
         correlation_id: Option<String>,
         message: BusinessEnvelope,
     },
-    Broadcast {
-        correlation_id: Option<String>,
-        message: BusinessEnvelope,
-    },
 }
 
 impl CloudCommand {
@@ -196,28 +192,6 @@ impl CloudConnectionManager {
         }
     }
 
-    pub fn ensure_known_business_versions_compatible(&self) -> AppResult<()> {
-        let versions = self
-            .inner
-            .lock_unpoisoned()
-            .business_versions
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        for version in versions {
-            let compatibility = check_business_protocol_version(&version);
-            if !compatibility.compatible {
-                return Err(AppError::message(
-                    compatibility
-                        .message
-                        .or(compatibility.reason)
-                        .unwrap_or_else(|| "business protocol version incompatible".to_string()),
-                ));
-            }
-        }
-        Ok(())
-    }
-
     pub fn business_version(&self, device_id: &str) -> Option<String> {
         self.inner
             .lock_unpoisoned()
@@ -305,18 +279,6 @@ impl CloudConnectionManager {
         self.send_command(CloudCommand::Relay {
             to: to.to_string(),
             envelope_id,
-            correlation_id,
-            message,
-        })
-    }
-
-    pub fn send_broadcast(
-        &self,
-        message: BusinessEnvelope,
-        correlation_id: Option<String>,
-    ) -> AppResult<()> {
-        debug!(message_type = %message.message_type, "queueing cloud broadcast");
-        self.send_command(CloudCommand::Broadcast {
             correlation_id,
             message,
         })
@@ -618,16 +580,6 @@ impl CloudConnectionManager {
                                 id: envelope_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
                                 message_type: "relay".to_string(),
                                 to: Some(to),
-                                correlation_id,
-                                payload: Some(serde_json::to_value(message).map_err(|error| ConnectionFailure::Retryable(error.to_string()))?),
-                            }
-                        }
-                        CloudCommand::Broadcast { correlation_id, message } => {
-                            debug!(message_type = %message.message_type, "sending cloud broadcast");
-                            CloudClientEnvelope {
-                                id: Uuid::new_v4().to_string(),
-                                message_type: "broadcast".to_string(),
-                                to: None,
                                 correlation_id,
                                 payload: Some(serde_json::to_value(message).map_err(|error| ConnectionFailure::Retryable(error.to_string()))?),
                             }

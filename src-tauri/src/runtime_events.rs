@@ -2,7 +2,7 @@ use crate::{
     models::{
         DeviceInfo, LanPairingCandidate, LanPairingCompleted, LanPairingFailed, LanPairingRequest,
     },
-    protocol::{BusinessEnvelope, ClipboardSyncPayload, DeviceOnlinePayload, FileDataFrame},
+    protocol::{BusinessEnvelope, DeviceOnlinePayload, FileDataFrame},
 };
 
 #[derive(Debug, Clone)]
@@ -97,5 +97,4 @@ pub enum RuntimeEvent {
     LanPairingCompleted(LanPairingCompleted),
     LanPairingFailed(LanPairingFailed),
     LanPairingCandidatesUpdated(Vec<LanPairingCandidate>),
-    ClipboardChanged(ClipboardSyncPayload),
 }

@@ -1,6 +1,6 @@
 # CoLink Desktop
 
-Desktop client for CoLink — clipboard sync, file transfer, text messaging, now-playing display, and CastBoard.
+Desktop client for CoLink — file transfer, text messaging, remote access, now-playing display, and CastBoard.
 
 **Tech stack:** Tauri 2 · Rust · React 19 · TypeScript · Vite · Tailwind CSS · SQLite (rusqlite) · i18next
 
@@ -63,7 +63,7 @@ Do not commit the private key or its password. The local build outputs are under
 | Layer | Tech | Responsibilities |
 |---|---|---|
 | Frontend | React + Vite | UI, routing (hash router), server API calls |
-| Backend | Rust (Tauri) | LAN networking, crypto, SQLite storage, clipboard, system tray, IPC |
+| Backend | Rust (Tauri) | LAN networking, crypto, SQLite storage, system tray, IPC |
 
 - **LAN discovery**: mdns-sd
 - **LAN crypto**: ed25519-dalek (identity), x25519-dalek + hkdf + sha2 (session key), aes-gcm / chacha20poly1305

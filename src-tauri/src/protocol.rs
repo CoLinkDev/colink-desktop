@@ -6,7 +6,6 @@ pub const BUSINESS_PROTOCOL_VERSION: &str = "1.18.0";
 pub const CLOUD_WEBSOCKET_PROTOCOL_VERSION: &str = "1.1.0";
 pub const TEXT_MESSAGE_TYPE: &str = "message.v1.text";
 pub const TEXT_MESSAGE_RECEIPT_TYPE: &str = "message.v1.receipt";
-pub const CLIPBOARD_SYNC_TYPE: &str = "clipboard.v1.sync";
 pub const FILE_OFFER_TYPE: &str = "file.v2.offer";
 pub const FILE_ACCEPT_TYPE: &str = "file.v2.accept";
 pub const FILE_REJECT_TYPE: &str = "file.v2.reject";
@@ -102,14 +101,6 @@ impl BusinessEnvelope {
 pub struct TextMessagePayload {
     pub message_id: String,
     pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClipboardSyncPayload {
-    pub content_type: String,
-    pub content: Option<String>,
-    pub data: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

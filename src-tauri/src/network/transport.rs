@@ -76,22 +76,6 @@ impl TransportManager {
         ))
     }
 
-    pub fn broadcast_cloud(
-        &self,
-        message: BusinessEnvelope,
-        correlation_id: Option<String>,
-    ) -> AppResult<String> {
-        if self.cloud.is_connected() {
-            self.cloud.ensure_known_business_versions_compatible()?;
-            self.cloud.send_broadcast(message, correlation_id)?;
-            return Ok("cloud".to_string());
-        }
-
-        Err(AppError::message(
-            self.user_text(TextKey::DeviceNotConnected),
-        ))
-    }
-
     fn user_text(&self, key: TextKey) -> String {
         let language = self
             .database

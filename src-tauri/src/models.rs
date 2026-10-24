@@ -7,7 +7,6 @@ const ACCESS_TOKEN_SHORT_REFRESH_PERCENT: i64 = 90;
 pub const LAN_PORT: u16 = 27_777;
 pub const MAX_TEXT_LENGTH: usize = 10_000;
 pub const FILE_CHUNK_SIZE: usize = 512 * 1024;
-pub const CLIPBOARD_MAX_BYTES: usize = 1_048_576;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +15,6 @@ pub struct AppSettings {
     pub auto_start: bool,
     pub start_minimized: bool,
     pub download_path: String,
-    pub clipboard_sync: bool,
     pub auto_accept_file_offers: bool,
     pub language: String,
 }
@@ -28,7 +26,6 @@ impl AppSettings {
             auto_start: !cfg!(debug_assertions),
             start_minimized: true,
             download_path,
-            clipboard_sync: true,
             auto_accept_file_offers: true,
             language: crate::i18n::default_language_code(),
         }

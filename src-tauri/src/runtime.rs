@@ -2,13 +2,9 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
-    thread,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use clipboard_rs::{
-    Clipboard, ClipboardContext, ClipboardWatcher, ClipboardWatcherContext, WatcherShutdown,
-};
 use rfd::FileDialog;
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
@@ -19,7 +15,6 @@ use tokio::{
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-mod clipboard;
 mod camera;
 mod camera_capture;
 mod filesystem;
@@ -29,9 +24,6 @@ mod transfer;
 mod terminal;
 mod utils;
 
-use self::clipboard::{
-    clipboard_image_from_bytes, hash_clipboard_payload, ClipboardWatcherHandler,
-};
 use self::route::TransferRoute;
 pub use self::terminal::RemoteTerminalSupport;
 pub use self::camera::RemoteCameraSupport;
@@ -54,10 +46,10 @@ use crate::{
         transport::TransportManager,
     },
     protocol::{
-        BusinessEnvelope, ClipboardSyncPayload, FileAcceptPayload, FileAckPayload,
+        BusinessEnvelope, FileAcceptPayload, FileAckPayload,
         FileCancelPayload, FileChunkPayload, FileDonePayload, FileFinishPayload, FileOfferPayload,
         FileReadyPayload, FileRejectPayload, FileRetransmitPayload, FileV3AcceptPayload,
-        FileV3OfferPayload, FileV3ReadyPayload, TextMessagePayload, TextMessageReceiptPayload, CLIPBOARD_SYNC_TYPE,
+        FileV3OfferPayload, FileV3ReadyPayload, TextMessagePayload, TextMessageReceiptPayload,
         FILE_ACCEPT_TYPE, FILE_ACK_TYPE, FILE_CANCEL_TYPE, FILE_CHUNK_TYPE, FILE_DONE_TYPE,
         FILE_OFFER_TYPE, FILE_READY_TYPE, FILE_REJECT_TYPE, FILE_RETRANSMIT_TYPE, MUSIC_ALIVE_TYPE,
         FILE_V3_ACCEPT_TYPE, FILE_V3_ACK_TYPE, FILE_V3_CANCEL_TYPE, FILE_V3_CHUNK_TYPE,
@@ -134,12 +126,10 @@ struct RuntimeInner {
     camera: CameraManager,
     camera_capture: CameraCaptureService,
     indicator: TrayIndicator,
-    event_tx: mpsc::UnboundedSender<RuntimeEvent>,
     state: Mutex<RuntimeState>,
 }
 
 struct RuntimeState {
-    watcher_shutdown: Option<WatcherShutdown>,
     outgoing_files: HashMap<String, OutgoingFileState>,
     incoming_files: HashMap<String, IncomingFileState>,
     file_v3_downloads: HashMap<String, JoinHandle<()>>,
@@ -151,8 +141,6 @@ struct RuntimeState {
     pending_power_actions: HashMap<PowerActionConnection, PendingPowerAction>,
     next_power_action_generation: u64,
     cancelled_files: HashSet<String>,
-    clipboard_suppressed_hash: Option<String>,
-    clipboard_last_sent_hash: Option<String>,
     cleanup_done: bool,
 }
 
@@ -265,9 +253,7 @@ impl AppRuntime {
                 camera: CameraManager::new(),
                 camera_capture: CameraCaptureService::new(event_tx.clone()),
                 indicator,
-                event_tx: event_tx.clone(),
                 state: Mutex::new(RuntimeState {
-                    watcher_shutdown: None,
                     outgoing_files: HashMap::new(),
                     incoming_files: HashMap::new(),
                     file_v3_downloads: HashMap::new(),
@@ -279,8 +265,6 @@ impl AppRuntime {
                     pending_power_actions: HashMap::new(),
                     next_power_action_generation: 0,
                     cancelled_files: HashSet::new(),
-                    clipboard_suppressed_hash: None,
-                    clipboard_last_sent_hash: None,
                     cleanup_done: false,
                 }),
             }),
@@ -292,7 +276,6 @@ impl AppRuntime {
     pub fn activate(&self) -> AppResult<()> {
         self.cleanup_unfinished_transfers()?;
         self.inner.lan.start()?;
-        self.start_clipboard_watcher()?;
         Ok(())
     }
 
@@ -311,7 +294,6 @@ impl AppRuntime {
         self.inner.lan.stop();
         self.inner.music.stop();
         self.inner.sysinfo.stop();
-        self.stop_clipboard_watcher();
         let mut state = self.inner.state.lock_unpoisoned();
         let notifiers = state
             .outgoing_files
@@ -564,10 +546,6 @@ impl AppRuntime {
             RuntimeEvent::DevicesSnapshot(devices) => {
                 debug!(count = devices.len(), "runtime received devices snapshot");
                 let _ = self.replace_cached_devices(devices, true);
-            }
-            RuntimeEvent::ClipboardChanged(payload) => {
-                debug!(content_type = %payload.content_type, "runtime received clipboard change");
-                let _ = self.broadcast_clipboard(payload).await;
             }
             RuntimeEvent::LanDiscovered {
                 device_id,
@@ -1138,12 +1116,6 @@ impl AppRuntime {
                     let _ = self.handle_file_v3_cancel(from, route, payload);
                 }
             }
-            CLIPBOARD_SYNC_TYPE => {
-                if let Ok(payload) = serde_json::from_value::<ClipboardSyncPayload>(message.payload)
-                {
-                    let _ = self.apply_remote_clipboard(from, payload);
-                }
-            }
             MUSIC_ALIVE_TYPE => {
                 let music = self.inner.music.clone();
                 let from = from.to_string();
@@ -1627,99 +1599,6 @@ impl AppRuntime {
         .await;
         if let Err(error) = result {
             warn!(%device_id, %error, "failed to send system state query error");
-        }
-    }
-
-    async fn broadcast_clipboard(&self, payload: ClipboardSyncPayload) -> AppResult<()> {
-        let settings =
-            self.inner.database.load_settings()?.ok_or_else(|| {
-                AppError::message(self.user_text(TextKey::SettingsNotInitialized))
-            })?;
-        if !settings.clipboard_sync {
-            return Ok(());
-        }
-        if !self.inner.cloud.is_connected() {
-            return Ok(());
-        }
-
-        let hash = hash_clipboard_payload(&payload);
-        {
-            let mut state = self.inner.state.lock_unpoisoned();
-            if state.clipboard_suppressed_hash.as_deref() == Some(hash.as_str()) {
-                state.clipboard_suppressed_hash = None;
-                return Ok(());
-            }
-            if state.clipboard_last_sent_hash.as_deref() == Some(hash.as_str()) {
-                return Ok(());
-            }
-            state.clipboard_last_sent_hash = Some(hash);
-        }
-
-        let envelope = BusinessEnvelope::from_payload(CLIPBOARD_SYNC_TYPE, payload.clone())?;
-        self.inner.transport.broadcast_cloud(envelope, None)?;
-        self.inner.indicator.trigger(CLIPBOARD_SYNC_TYPE);
-        debug!(content_type = %payload.content_type, "local clipboard synced");
-        Ok(())
-    }
-
-    fn apply_remote_clipboard(&self, from: &str, payload: ClipboardSyncPayload) -> AppResult<()> {
-        let hash = hash_clipboard_payload(&payload);
-        let ctx = ClipboardContext::new().map_err(|error| AppError::message(error.to_string()))?;
-        match payload.content_type.as_str() {
-            "text/html" => {
-                if let Some(content) = payload.content {
-                    ctx.set_html(content)
-                        .map_err(|error| AppError::message(error.to_string()))?;
-                }
-            }
-            "image/png" | "image/jpeg" => {
-                let data = payload
-                    .data
-                    .ok_or_else(|| AppError::message("clipboard image data is missing"))?;
-                let bytes = STANDARD.decode(data)?;
-                let image = clipboard_image_from_bytes(&bytes)?;
-                ctx.set_image(image)
-                    .map_err(|error| AppError::message(error.to_string()))?;
-            }
-            _ => {
-                if let Some(content) = payload.content {
-                    ctx.set_text(content)
-                        .map_err(|error| AppError::message(error.to_string()))?;
-                }
-            }
-        }
-
-        self.inner.state.lock_unpoisoned().clipboard_suppressed_hash = Some(hash);
-        debug!(%from, content_type = %payload.content_type, "remote clipboard applied");
-        Ok(())
-    }
-
-    fn start_clipboard_watcher(&self) -> AppResult<()> {
-        let state = self.inner.state.lock_unpoisoned();
-        if state.watcher_shutdown.is_some() {
-            return Ok(());
-        }
-        drop(state);
-
-        let ctx = ClipboardContext::new().map_err(|error| AppError::message(error.to_string()))?;
-        let mut watcher =
-            ClipboardWatcherContext::new().map_err(|error| AppError::message(error.to_string()))?;
-        let handler = ClipboardWatcherHandler {
-            ctx,
-            event_tx: self.inner.event_tx.clone(),
-        };
-        let shutdown = watcher.add_handler(handler).get_shutdown_channel();
-        thread::spawn(move || {
-            watcher.start_watch();
-        });
-
-        self.inner.state.lock_unpoisoned().watcher_shutdown = Some(shutdown);
-        Ok(())
-    }
-
-    fn stop_clipboard_watcher(&self) {
-        if let Some(shutdown) = self.inner.state.lock_unpoisoned().watcher_shutdown.take() {
-            shutdown.stop();
         }
     }
 

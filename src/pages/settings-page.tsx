@@ -86,7 +86,6 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     autoStart: z.boolean(),
     startMinimized: z.boolean(),
     downloadPath: z.string().min(1, t('settings.validation.downloadPath')),
-    clipboardSync: z.boolean(),
     autoAcceptFileOffers: z.boolean(),
     language: z.string().min(1),
   }), [t])
@@ -270,15 +269,6 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
           )}
           <SwitchRow label={t('settings.startMinimized')} checked={form.startMinimized} onChange={(v) => setForm((c) => ({ ...c, startMinimized: v }))} />
           <SwitchRow label={t('settings.autoAcceptFileOffers')} checked={form.autoAcceptFileOffers} onChange={(v) => setForm((c) => ({ ...c, autoAcceptFileOffers: v }))} />
-        </Section>
-
-        <Section title={t('clipboard.title')}>
-          <SwitchRow
-            label={t('clipboard.enableSync')}
-            tip={t('clipboard.description')}
-            checked={form.clipboardSync}
-            onChange={(clipboardSync) => setForm((current) => ({ ...current, clipboardSync }))}
-          />
         </Section>
 
         <Section title={t('nowPlaying.title')}>

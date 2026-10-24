@@ -144,6 +144,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "allow_pending_duplicate_tag_names",
         run: migrate_23_allow_pending_duplicate_tag_names,
     },
+    Migration {
+        version: 24,
+        name: "drop_clipboard_sync_setting",
+        run: migrate_24_drop_clipboard_sync_setting,
+    },
 ];
 
 const BASELINE_SCHEMA_SQL: &str = "
@@ -1154,7 +1159,11 @@ fn migrate_7_add_lan_paired_to_trusted_peer_keys(transaction: &Transaction<'_>) 
 }
 
 fn migrate_8_add_clipboard_sync_setting(transaction: &Transaction<'_>) -> AppResult<()> {
-    migrate_json_record(transaction, SETTINGS_KEY, normalize_current_settings_json)
+    migrate_json_record(
+        transaction,
+        SETTINGS_KEY,
+        normalize_legacy_settings_with_clipboard_json,
+    )
 }
 
 fn migrate_9_add_lan_state_to_device_cache(transaction: &Transaction<'_>) -> AppResult<()> {
@@ -1259,7 +1268,11 @@ fn migrate_16_add_session_access_token_refresh_at(transaction: &Transaction<'_>)
 }
 
 fn migrate_17_add_auto_accept_file_offers_setting(transaction: &Transaction<'_>) -> AppResult<()> {
-    migrate_json_record(transaction, SETTINGS_KEY, normalize_current_settings_json)
+    migrate_json_record(
+        transaction,
+        SETTINGS_KEY,
+        normalize_legacy_settings_with_clipboard_json,
+    )
 }
 
 fn migrate_18_drop_app_logs(transaction: &Transaction<'_>) -> AppResult<()> {
@@ -1419,6 +1432,10 @@ fn migrate_23_allow_pending_duplicate_tag_names(transaction: &Transaction<'_>) -
     Ok(())
 }
 
+fn migrate_24_drop_clipboard_sync_setting(transaction: &Transaction<'_>) -> AppResult<()> {
+    migrate_json_record(transaction, SETTINGS_KEY, normalize_current_settings_json)
+}
+
 fn canonicalize_music_providers(providers: &[MusicProviderConfig]) -> Vec<MusicProviderConfig> {
     let mut normalized = Vec::new();
     for provider in providers {
@@ -1476,7 +1493,7 @@ fn normalize_settings_before_clipboard_json(value: Value) -> AppResult<Value> {
     Ok(Value::Object(object))
 }
 
-fn normalize_current_settings_json(value: Value) -> AppResult<Value> {
+fn normalize_legacy_settings_with_clipboard_json(value: Value) -> AppResult<Value> {
     let mut object = normalize_settings_base_json(value)?;
     object
         .entry("clipboardSync".to_string())
@@ -1484,7 +1501,7 @@ fn normalize_current_settings_json(value: Value) -> AppResult<Value> {
     object
         .entry("autoAcceptFileOffers".to_string())
         .or_insert(Value::Bool(true));
-    serde_json::from_value::<AppSettings>(Value::Object(object.clone()))?;
+    serde_json::from_value::<AppSettingsWithClipboard>(Value::Object(object.clone()))?;
     Ok(Value::Object(object))
 }
 
@@ -1498,6 +1515,16 @@ fn normalize_settings_without_always_enabled_json(value: Value) -> AppResult<Val
         .or_insert(Value::Bool(true));
     object.remove("lanDiscovery");
     object.remove("notifications");
+    serde_json::from_value::<AppSettingsWithClipboard>(Value::Object(object.clone()))?;
+    Ok(Value::Object(object))
+}
+
+fn normalize_current_settings_json(value: Value) -> AppResult<Value> {
+    let mut object = normalize_settings_base_json(value)?;
+    object
+        .entry("autoAcceptFileOffers".to_string())
+        .or_insert(Value::Bool(true));
+    object.remove("clipboardSync");
     serde_json::from_value::<AppSettings>(Value::Object(object.clone()))?;
     Ok(Value::Object(object))
 }
@@ -1531,6 +1558,19 @@ struct AppSettingsBeforeClipboard {
     lan_discovery: bool,
     download_path: String,
     notifications: bool,
+    language: String,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettingsWithClipboard {
+    server_url: String,
+    auto_start: bool,
+    start_minimized: bool,
+    download_path: String,
+    clipboard_sync: bool,
+    auto_accept_file_offers: bool,
     language: String,
 }
 
@@ -1982,7 +2022,7 @@ mod tests {
             )
             .expect("restore legacy scope");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (22, 23)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (22, 23, 24)", [])
             .expect("remove v22 marker");
         drop(connection);
 
@@ -2018,7 +2058,7 @@ mod tests {
             )
             .expect("restore legacy tag index");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version = 23", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (23, 24)", [])
             .expect("remove v23 marker");
         drop(connection);
 
@@ -2142,7 +2182,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (21, 22, 23)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24)", [])
             .expect("remove v21 marker");
         connection
             .execute(
@@ -2224,6 +2264,7 @@ mod tests {
         connection
             .execute_batch(
                 "
+                CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
                 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
                 INSERT INTO schema_migrations (version, name, applied_at) VALUES (17, 'add_auto_accept_file_offers_setting', 0);
                 CREATE TABLE app_logs (id TEXT PRIMARY KEY, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -2258,7 +2299,6 @@ mod tests {
                 auto_start: true,
                 start_minimized: true,
                 download_path: " D:/downloads ".to_string(),
-                clipboard_sync: true,
                 auto_accept_file_offers: true,
                 language: "unknown".to_string(),
             })
@@ -2271,7 +2311,6 @@ mod tests {
 
         assert_eq!(settings.server_url, "http://127.0.0.1:8080");
         assert_eq!(settings.download_path, "D:/downloads");
-        assert!(settings.clipboard_sync);
         assert!(settings.auto_accept_file_offers);
         assert_eq!(settings.language, crate::i18n::default_language_code());
 
@@ -2366,7 +2405,6 @@ mod tests {
             .expect("settings");
         assert_eq!(settings.server_url, "http://127.0.0.1:8080");
         assert_eq!(settings.download_path, "D:/downloads");
-        assert!(settings.clipboard_sync);
         assert_eq!(settings.language, crate::i18n::default_language_code());
 
         let session = database
@@ -2410,7 +2448,7 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2426,7 +2464,7 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2442,7 +2480,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)",
+                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
                 [],
             )
             .expect("remove v13 marker");
@@ -2466,7 +2504,7 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2504,11 +2542,10 @@ mod tests {
             .load_settings()
             .expect("load settings")
             .expect("settings");
-        assert!(settings.clipboard_sync);
         assert!(settings.auto_accept_file_offers);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2524,7 +2561,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)",
+                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
                 [],
             )
             .expect("remove v3 marker");
@@ -2559,7 +2596,7 @@ mod tests {
         assert_eq!(devices[0].public_key_updated_at, None);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2628,7 +2665,7 @@ mod tests {
         assert_eq!(legacy_count, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2644,7 +2681,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)",
+                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
                 [],
             )
             .expect("remove v5 marker");
@@ -2687,7 +2724,7 @@ mod tests {
         assert_eq!(old_table_exists, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2703,7 +2740,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)",
+                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
                 [],
             )
             .expect("remove v6 marker");
@@ -2741,7 +2778,7 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2805,14 +2842,14 @@ mod tests {
         assert!(!cloud.trusted_by_cloud);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn migrates_clipboard_sync_setting_from_v7() {
+    fn upgrades_v7_settings_without_retaining_clipboard_sync() {
         let path = temp_db_path();
         let connection = Connection::open(&path).expect("open db");
         connection
@@ -2870,34 +2907,68 @@ mod tests {
             .load_settings()
             .expect("load settings")
             .expect("settings");
-        assert!(settings.clipboard_sync);
+        assert_eq!(settings.download_path, "D:/downloads");
+        let connection = Connection::open(&path).expect("open migrated db");
+        let raw: String = connection
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = ?1",
+                params!["settings"],
+                |row| row.get(0),
+            )
+            .expect("load raw settings");
+        let value: Value = serde_json::from_str(&raw).expect("parse settings");
+        assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn preserves_existing_clipboard_sync_setting() {
+    fn removes_existing_clipboard_sync_setting() {
         let path = temp_db_path();
         let database = Database::new(path.clone());
         database.initialize().expect("db init");
 
-        let mut settings = AppSettings::new("D:/downloads".to_string()).normalize();
-        settings.clipboard_sync = false;
-        database.save_settings(&settings).expect("save settings");
-        database.initialize().expect("rerun db init");
+        let connection = Connection::open(&path).expect("open db");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 24", [])
+            .expect("remove v24 marker");
+        connection
+            .execute(
+                "INSERT INTO kv_store (key, value, updated_at) VALUES (?1, ?2, 1)",
+                params![
+                    "settings",
+                    r#"{
+                        "serverUrl": "http://127.0.0.1:8080",
+                        "autoStart": true,
+                        "startMinimized": true,
+                        "downloadPath": "D:/downloads",
+                        "clipboardSync": false,
+                        "autoAcceptFileOffers": true,
+                        "language": "en"
+                    }"#
+                ],
+            )
+            .expect("seed v23 settings");
+        drop(connection);
 
-        let settings = database
-            .load_settings()
-            .expect("load settings")
-            .expect("settings");
-        assert!(!settings.clipboard_sync);
+        database.initialize().expect("run v24 migration");
+        let connection = Connection::open(&path).expect("open migrated db");
+        let raw: String = connection
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = ?1",
+                params!["settings"],
+                |row| row.get(0),
+            )
+            .expect("load raw settings");
+        let value: Value = serde_json::from_str(&raw).expect("parse settings");
+        assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);
@@ -2911,7 +2982,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24)", [])
             .expect("remove v17 and v18 markers");
         connection
             .execute(
@@ -2955,7 +3026,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24)", [])
             .expect("remove v15 marker");
         connection
             .execute(
@@ -3015,7 +3086,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)",
+                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
                 [],
             )
             .expect("remove v9 marker");
@@ -3050,7 +3121,7 @@ mod tests {
         assert_eq!(devices[0].lan_state, "alive");
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
 
         let _ = fs::remove_file(path);

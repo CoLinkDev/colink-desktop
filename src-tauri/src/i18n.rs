@@ -53,7 +53,6 @@ pub enum TextKey {
     LanPeerUnavailable,
     CloudNotConnected,
     CloudUnavailable,
-    ClipboardUnsupported,
 }
 
 pub fn default_language_code() -> String {
@@ -196,7 +195,6 @@ fn text_en(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN peer is unavailable",
         TextKey::CloudNotConnected => "Cloud connection is not established",
         TextKey::CloudUnavailable => "Cloud connection is unavailable",
-        TextKey::ClipboardUnsupported => "Clipboard content is unsupported or exceeds 1 MB",
     }
 }
 
@@ -255,7 +253,6 @@ fn text_zh_cn(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN 对端不可用",
         TextKey::CloudNotConnected => "云端连接尚未建立",
         TextKey::CloudUnavailable => "云端连接不可用",
-        TextKey::ClipboardUnsupported => "剪贴板内容不支持或超过 1 MB",
     }
 }
 
@@ -314,7 +311,6 @@ fn text_zh_tw(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN 對端不可用",
         TextKey::CloudNotConnected => "雲端連線尚未建立",
         TextKey::CloudUnavailable => "雲端連線不可用",
-        TextKey::ClipboardUnsupported => "剪貼簿內容不支援或超過 1 MB",
     }
 }
 
@@ -373,7 +369,6 @@ fn text_ja(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN ピアを利用できません",
         TextKey::CloudNotConnected => "クラウド接続が確立されていません",
         TextKey::CloudUnavailable => "クラウド接続を利用できません",
-        TextKey::ClipboardUnsupported => "クリップボード内容は未対応、または 1 MB を超えています",
     }
 }
 
@@ -432,7 +427,6 @@ fn text_ko(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN 피어를 사용할 수 없습니다",
         TextKey::CloudNotConnected => "클라우드 연결이 아직 설정되지 않았습니다",
         TextKey::CloudUnavailable => "클라우드 연결을 사용할 수 없습니다",
-        TextKey::ClipboardUnsupported => "클립보드 내용은 지원되지 않거나 1 MB를 초과합니다",
     }
 }
 
@@ -491,9 +485,6 @@ fn text_es(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "El par LAN no está disponible",
         TextKey::CloudNotConnected => "La conexión en la nube no está establecida",
         TextKey::CloudUnavailable => "La conexión en la nube no está disponible",
-        TextKey::ClipboardUnsupported => {
-            "El contenido del portapapeles no es compatible o supera 1 MB"
-        }
     }
 }
 
@@ -552,9 +543,6 @@ fn text_de(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN-Peer ist nicht verfügbar",
         TextKey::CloudNotConnected => "Cloud-Verbindung ist nicht hergestellt",
         TextKey::CloudUnavailable => "Cloud-Verbindung ist nicht verfügbar",
-        TextKey::ClipboardUnsupported => {
-            "Zwischenablageinhalt wird nicht unterstützt oder überschreitet 1 MB"
-        }
     }
 }
 
@@ -613,8 +601,5 @@ fn text_ru(key: TextKey) -> &'static str {
         TextKey::LanPeerUnavailable => "LAN-пир недоступен",
         TextKey::CloudNotConnected => "Облачное подключение не установлено",
         TextKey::CloudUnavailable => "Облачное подключение недоступно",
-        TextKey::ClipboardUnsupported => {
-            "Содержимое буфера обмена не поддерживается или превышает 1 MB"
-        }
     }
 }
