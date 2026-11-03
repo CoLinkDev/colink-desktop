@@ -661,17 +661,19 @@ function FileEntryRow({
   const hasDownloadError = Boolean(download?.error)
   const failed = hasDownloadError || ['failed', 'rejected', 'cancelled'].includes(transfer?.status ?? '')
   const completed = transfer?.status === 'completed'
+  const terminal = completed || transfer?.status === 'unconfirmed'
   const waitingForOffer = Boolean(download) && !sessionId && !hasDownloadError
   const waitingForApproval = Boolean(sessionId) && !transfer && !hasDownloadError
-  const active = Boolean(transfer) && !failed && !completed
+  const active = Boolean(transfer) && !failed && !terminal
   const uploadSessionId = upload?.sessionId
   const uploadTransfer = uploadSessionId ? transfers.find((item) => item.fileId === uploadSessionId) : undefined
   const uploadStatus = uploadTransfer?.status
   const uploadFailed = Boolean(upload?.error) || ['failed', 'rejected', 'cancelled'].includes(uploadStatus ?? '')
   const uploadCompleted = uploadStatus === 'completed'
+  const uploadTerminal = uploadCompleted || uploadStatus === 'unconfirmed'
   const uploadWaitingForOffer = Boolean(upload) && !uploadSessionId && !upload?.error
   const uploadWaitingForApproval = Boolean(uploadSessionId) && !uploadTransfer && !upload?.error
-  const uploadActive = Boolean(uploadTransfer) && !uploadFailed && !uploadCompleted
+  const uploadActive = Boolean(uploadTransfer) && !uploadFailed && !uploadTerminal
   const uploadCancellable = uploadStatus === 'offered' || uploadStatus === 'accepted' || uploadStatus === 'sending'
   const uploadProgress = uploadTransfer && uploadTransfer.fileSize > 0
     ? Math.min(1, Math.max(0, uploadTransfer.transferredBytes / uploadTransfer.fileSize))

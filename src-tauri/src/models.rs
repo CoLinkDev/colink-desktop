@@ -285,6 +285,7 @@ pub struct TextMessageRecord {
     pub text: String,
     pub route: String,
     pub created_at: i64,
+    pub delivered_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

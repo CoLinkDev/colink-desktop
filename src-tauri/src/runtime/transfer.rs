@@ -59,8 +59,9 @@ enum ChunkTransport {
 #[cfg(test)]
 mod tests {
     use super::{
-        transfer_error_text_key, REASON_TRANSFER_CHECKSUM_MISMATCH, REASON_TRANSFER_GENERIC,
-        REASON_TRANSFER_STORAGE_FULL, REASON_TRANSFER_USER_CANCELLED, REASON_TRANSFER_USER_REJECTED,
+        file_v3_done_timeout, transfer_error_text_key, REASON_TRANSFER_CHECKSUM_MISMATCH,
+        REASON_TRANSFER_GENERIC, REASON_TRANSFER_STORAGE_FULL, REASON_TRANSFER_USER_CANCELLED,
+        REASON_TRANSFER_USER_REJECTED,
     };
     use crate::i18n;
 
@@ -92,6 +93,14 @@ mod tests {
     #[test]
     fn preserves_unknown_reason_codes_for_forward_compatibility() {
         assert!(transfer_error_text_key("colink:transfer.future_reason.v1").is_none());
+    }
+
+    #[test]
+    fn file_v3_done_timeout_scales_and_is_capped() {
+        assert_eq!(file_v3_done_timeout(0).as_secs(), 30);
+        assert_eq!(file_v3_done_timeout(200 * 1024 * 1024).as_secs(), 31);
+        assert_eq!(file_v3_done_timeout(201 * 1024 * 1024).as_secs(), 32);
+        assert_eq!(file_v3_done_timeout(i64::MAX).as_secs(), 600);
     }
 }
 
@@ -139,9 +148,18 @@ const REASON_TRANSFER_STORAGE_FULL: &str = "colink:transfer.storage_full.v1";
 const REASON_TRANSFER_GENERIC: &str = "colink:transfer.generic.v1";
 const FILE_OFFER_TIMEOUT: Duration = Duration::from_secs(60);
 const FILE_V3_READY_TIMEOUT: Duration = Duration::from_secs(60);
-const FILE_V3_RELAY_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const FILE_V3_RELAY_IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const FILE_V3_RELAY_ACK_INTERVAL: Duration = Duration::from_millis(500);
 const FILE_V3_RELAY_RETRANSMIT_TIMEOUT: Duration = Duration::from_secs(2);
+const FILE_V3_TERMINAL_RETRY_WINDOW: Duration = Duration::from_secs(2 * 60);
+const FILE_V3_RECENT_OUTGOING_RETENTION: Duration = Duration::from_secs(10 * 60);
+
+fn file_v3_done_timeout(file_size: i64) -> Duration {
+    const STEP_BYTES: i64 = 200 * 1024 * 1024;
+    let size = file_size.max(0);
+    let extra_seconds = size / STEP_BYTES + if size % STEP_BYTES == 0 { 0 } else { 1 };
+    Duration::from_secs((30_i64.saturating_add(extra_seconds)).clamp(30, 10 * 60) as u64)
+}
 
 fn transfer_error_text_key(reason: &str) -> Option<TextKey> {
     match reason {
@@ -376,6 +394,7 @@ impl AppRuntime {
             last_reported_bytes: 0,
             last_progress_at: created_at,
             last_activity_at: created_at,
+            completion_wait_started: false,
         },
         );
         self.inner.indicator.add_session();
@@ -476,8 +495,8 @@ impl AppRuntime {
                     let Some(route) = control_route else {
                         return;
                     };
-                    let _ = runtime
-                        .send_file_v3_control(&device_id, &route, envelope, None)
+                    runtime
+                        .send_file_v3_terminal_control(&device_id, &route, envelope)
                         .await;
                 } else {
                     let _ = runtime.send_business_message(&device_id, envelope).await;
@@ -1085,8 +1104,9 @@ impl AppRuntime {
                     {
                         break;
                     }
-                    unix_now_millis() - outgoing.last_activity_at
-                        >= FILE_V3_RELAY_IDLE_TIMEOUT.as_millis() as i64
+                    !outgoing.completion_wait_started
+                        && unix_now_millis() - outgoing.last_activity_at
+                            >= FILE_V3_RELAY_IDLE_TIMEOUT.as_millis() as i64
                 };
                 if timed_out {
                     let device_id = {
@@ -1106,6 +1126,71 @@ impl AppRuntime {
                     }
                     break;
                 }
+            }
+        });
+    }
+
+    fn start_file_v3_completion_timeout(&self, file_id: &str) {
+        let timeout = {
+            let mut state = self.inner.state.lock_unpoisoned();
+            let Some(outgoing) = state.outgoing_files.get_mut(file_id) else {
+                return;
+            };
+            if outgoing.protocol != FileTransferProtocol::V3 || outgoing.completion_wait_started {
+                return;
+            }
+            outgoing.completion_wait_started = true;
+            file_v3_done_timeout(outgoing.record.file_size)
+        };
+
+        let runtime = self.clone();
+        let file_id = file_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            sleep(timeout).await;
+            let (outgoing, expires_at) = {
+                let mut state = runtime.inner.state.lock_unpoisoned();
+                let Some(outgoing) = state.outgoing_files.remove(&file_id) else {
+                    return;
+                };
+                if outgoing.protocol != FileTransferProtocol::V3 || !outgoing.completion_wait_started {
+                    state.outgoing_files.insert(file_id.clone(), outgoing);
+                    return;
+                }
+                let expires_at = unix_now_millis()
+                    + FILE_V3_RECENT_OUTGOING_RETENTION.as_millis() as i64;
+                state.recent_v3_outgoing.insert(
+                    file_id.clone(),
+                    super::RecentV3OutgoingState {
+                        device_id: outgoing.record.device_id.clone(),
+                        route: outgoing.record.route.clone(),
+                        expires_at,
+                    },
+                );
+                (outgoing, expires_at)
+            };
+
+            runtime.inner.indicator.remove_session();
+            outgoing.ack_notify.notify_one();
+            let mut record = outgoing.record;
+            record.status = "unconfirmed".to_string();
+            record.transferred_bytes = record.file_size;
+            record.updated_at = unix_now_millis();
+            if let Err(error) = runtime.inner.database.save_transfer(&record) {
+                warn!(%file_id, %error, "failed to persist unconfirmed file transfer");
+            } else {
+                let _ = runtime.emit_transfers();
+            }
+            runtime.inner.lan.unregister_transfer(&file_id);
+            warn!(%file_id, "file transfer data sent but peer completion was not confirmed");
+
+            sleep(FILE_V3_RECENT_OUTGOING_RETENTION).await;
+            let mut state = runtime.inner.state.lock_unpoisoned();
+            if state
+                .recent_v3_outgoing
+                .get(&file_id)
+                .is_some_and(|recent| recent.expires_at == expires_at)
+            {
+                state.recent_v3_outgoing.remove(&file_id);
             }
         });
     }
@@ -1333,11 +1418,9 @@ impl AppRuntime {
         let device_id = device_id.to_string();
         let control_route = control_route.to_string();
         tauri::async_runtime::spawn(async move {
-            if control_route == TransferRoute::Lan.as_str() {
-                let _ = runtime.inner.lan.send(&device_id, cancel, None, None).await;
-            } else if control_route == TransferRoute::Cloud.as_str() {
-                let _ = runtime.inner.cloud.send_relay(&device_id, cancel, None, None);
-            }
+            runtime
+                .send_file_v3_terminal_control(&device_id, &control_route, cancel)
+                .await;
         });
         self.finish_outgoing_transfer(
             file_id,
@@ -1537,6 +1620,7 @@ impl AppRuntime {
                 .cloud
                 .send_relay(&record.device_id, finish, None, None)?;
             self.touch_file_v3_relay_outgoing(file_id);
+            self.start_file_v3_completion_timeout(file_id);
         }
         Ok(())
     }
@@ -1786,6 +1870,18 @@ impl AppRuntime {
         if payload.total_chunks < 0 {
             return Err(AppError::message("file.v3.finish has a negative chunk count"));
         }
+        let has_active_incoming = self
+            .inner
+            .state
+            .lock_unpoisoned()
+            .incoming_files
+            .contains_key(&payload.session_id);
+        if !has_active_incoming {
+            let _ = self
+                .resend_pending_file_v3_done(&payload.session_id, from, route)
+                .await;
+            return Ok(());
+        }
         let (record, received_chunks) = {
             let mut state = self.inner.state.lock_unpoisoned();
             let incoming = state
@@ -1857,11 +1953,8 @@ impl AppRuntime {
             },
         )?;
         match control_route.as_deref() {
-            Some(route) if route == TransferRoute::Lan.as_str() => {
-                let _ = self.inner.lan.send(device_id, cancel, None, None).await;
-            }
-            Some(_) => {
-                let _ = self.inner.cloud.send_relay(device_id, cancel, None, None);
+            Some(route) => {
+                self.send_file_v3_terminal_control(device_id, route, cancel).await;
             }
             None => {
                 warn!(%file_id, %device_id, "skipped file.v3 cancel without an established control-plane route");
@@ -2264,7 +2357,13 @@ impl AppRuntime {
             if payload.success { "completed" } else { "failed" },
             self.transfer_error_from_peer(payload.reason.as_deref(), payload.message.as_deref()),
             None,
-        )
+        )?;
+        self.inner
+            .state
+            .lock_unpoisoned()
+            .recent_v3_outgoing
+            .remove(&payload.session_id);
+        Ok(())
     }
 
     pub(super) fn handle_file_v3_cancel(
@@ -2403,16 +2502,8 @@ impl AppRuntime {
             },
         )?;
         if incoming.protocol == FileTransferProtocol::V3 {
-            if record.route == TransferRoute::Lan.as_str() {
-                self.inner
-                    .lan
-                    .send(&record.device_id, done, None, None)
-                    .await?;
-            } else {
-                self.inner
-                    .cloud
-                    .send_relay(&record.device_id, done, None, None)?;
-            }
+            self.send_file_v3_terminal_control(&record.device_id, &record.route, done)
+                .await;
         } else {
             let _ = self.send_business_message(&record.device_id, done).await?;
         }
@@ -2671,16 +2762,16 @@ impl AppRuntime {
     }
 
     fn is_file_v3_outgoing_control(&self, file_id: &str, from: &str, route: &str) -> bool {
-        self.inner
-            .state
-            .lock_unpoisoned()
-            .outgoing_files
-            .get(file_id)
-            .is_some_and(|outgoing| {
-                outgoing.protocol == FileTransferProtocol::V3
-                    && outgoing.record.device_id == from
-                    && outgoing.record.route == route
-            })
+        let state = self.inner.state.lock_unpoisoned();
+        state.outgoing_files.get(file_id).is_some_and(|outgoing| {
+            outgoing.protocol == FileTransferProtocol::V3
+                && outgoing.record.device_id == from
+                && outgoing.record.route == route
+        }) || state.recent_v3_outgoing.get(file_id).is_some_and(|recent| {
+            recent.device_id == from
+                && recent.route == route
+                && recent.expires_at > unix_now_millis()
+        })
     }
 
     fn is_file_v3_control(&self, file_id: &str, from: &str, route: &str) -> bool {
@@ -2694,6 +2785,162 @@ impl AppRuntime {
                 && incoming.record.device_id == from
                 && incoming.record.route == route
         })
+    }
+
+    fn file_v3_terminal_session(message: &BusinessEnvelope) -> Option<String> {
+        match message.message_type.as_str() {
+            FILE_V3_DONE_TYPE => serde_json::from_value::<FileDonePayload>(message.payload.clone())
+                .ok()
+                .map(|payload| payload.session_id),
+            FILE_V3_CANCEL_TYPE => serde_json::from_value::<FileCancelPayload>(message.payload.clone())
+                .ok()
+                .map(|payload| payload.session_id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn remember_file_v3_terminal_control(
+        &self,
+        device_id: &str,
+        route: &str,
+        message: BusinessEnvelope,
+    ) -> bool {
+        let Some(session_id) = Self::file_v3_terminal_session(&message) else {
+            return false;
+        };
+        let key = format!("{}:{session_id}", message.message_type);
+        let expires_at = unix_now_millis() + FILE_V3_TERMINAL_RETRY_WINDOW.as_millis() as i64;
+        {
+            let mut state = self.inner.state.lock_unpoisoned();
+            if state.pending_v3_terminal_controls.contains_key(&key) {
+                return true;
+            }
+            state.pending_v3_terminal_controls.insert(
+                key.clone(),
+                super::PendingV3TerminalControl {
+                    session_id,
+                    device_id: device_id.to_string(),
+                    route: route.to_string(),
+                    message,
+                    expires_at,
+                },
+            );
+        }
+
+        let runtime = self.clone();
+        tauri::async_runtime::spawn(async move {
+            sleep(FILE_V3_TERMINAL_RETRY_WINDOW).await;
+            let removed = {
+                let mut state = runtime.inner.state.lock_unpoisoned();
+                if state
+                    .pending_v3_terminal_controls
+                    .get(&key)
+                    .is_some_and(|pending| pending.expires_at == expires_at)
+                {
+                    state.pending_v3_terminal_controls.remove(&key)
+                } else {
+                    None
+                }
+            };
+            if let Some(pending) = removed {
+                warn!(
+                    session_id = %pending.session_id,
+                    device_id = %pending.device_id,
+                    route = %pending.route,
+                    message_type = %pending.message.message_type,
+                    "stopped retrying file.v3 terminal control message"
+                );
+            }
+        });
+        true
+    }
+
+    async fn send_file_v3_terminal_control(
+        &self,
+        device_id: &str,
+        route: &str,
+        message: BusinessEnvelope,
+    ) {
+        self.remember_file_v3_terminal_control(device_id, route, message.clone());
+        if let Err(error) = self
+            .send_file_v3_control(device_id, route, message, None)
+            .await
+        {
+            warn!(%device_id, %route, %error, "file.v3 terminal control send deferred until route reconnects");
+        }
+    }
+
+    pub(super) async fn retry_file_v3_terminal_controls(
+        &self,
+        route: &str,
+        device_id: Option<&str>,
+    ) {
+        let now = unix_now_millis();
+        let pending = {
+            let mut state = self.inner.state.lock_unpoisoned();
+            state
+                .pending_v3_terminal_controls
+                .retain(|_, pending| pending.expires_at > now);
+            state
+                .pending_v3_terminal_controls
+                .values()
+                .filter(|pending| {
+                    pending.route == route
+                        && device_id.map_or(true, |device_id| pending.device_id == device_id)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for pending in pending {
+            if let Err(error) = self
+                .send_file_v3_control(
+                    &pending.device_id,
+                    &pending.route,
+                    pending.message.clone(),
+                    None,
+                )
+                .await
+            {
+                debug!(
+                    session_id = %pending.session_id,
+                    device_id = %pending.device_id,
+                    route = %pending.route,
+                    %error,
+                    "file.v3 terminal control retry is still pending"
+                );
+            }
+        }
+    }
+
+    async fn resend_pending_file_v3_done(
+        &self,
+        session_id: &str,
+        device_id: &str,
+        route: &str,
+    ) -> bool {
+        let key = format!("{FILE_V3_DONE_TYPE}:{session_id}");
+        let pending = self
+            .inner
+            .state
+            .lock_unpoisoned()
+            .pending_v3_terminal_controls
+            .get(&key)
+            .filter(|pending| {
+                pending.device_id == device_id
+                    && pending.route == route
+                    && pending.expires_at > unix_now_millis()
+            })
+            .cloned();
+        let Some(pending) = pending else {
+            return false;
+        };
+        if let Err(error) = self
+            .send_file_v3_control(device_id, route, pending.message, None)
+            .await
+        {
+            debug!(%session_id, %device_id, %route, %error, "repeated file.v3.done remains pending");
+        }
+        true
     }
 
     async fn send_file_v3_control(
@@ -2917,7 +3164,10 @@ impl AppRuntime {
             {
                 return Ok(());
             }
-            if transferred_bytes <= outgoing.record.transferred_bytes {
+            if transferred_bytes < outgoing.record.transferred_bytes
+                || (transferred_bytes == outgoing.record.transferred_bytes
+                    && outgoing.record.file_size > 0)
+            {
                 return Ok(());
             }
             if transferred_bytes > outgoing.record.file_size {
@@ -2943,6 +3193,9 @@ impl AppRuntime {
             })
         };
 
+        let data_sent = progress
+            .as_ref()
+            .is_some_and(|(record, _)| record.transferred_bytes >= record.file_size);
         if let Some((record, bytes_per_second)) = progress {
             if self.inner.database.update_active_transfer_progress(
                 &record.file_id,
@@ -2951,6 +3204,9 @@ impl AppRuntime {
             )? {
                 self.emit_transfer_progress(record, bytes_per_second);
             }
+        }
+        if data_sent {
+            self.start_file_v3_completion_timeout(file_id);
         }
         Ok(())
     }

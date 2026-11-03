@@ -130,6 +130,7 @@ export interface TextMessageRecord {
   text: string
   route: string
   createdAt: number
+  deliveredAt: number | null
 }
 
 export interface FileTransferRecord {

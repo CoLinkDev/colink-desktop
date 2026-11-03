@@ -260,7 +260,10 @@ export function TransfersPage() {
                 {timelineItems.map((item) => item.kind === 'message' ? (
                   <div className={cn('max-w-[min(78%,560px)] rounded-2xl border px-3.5 py-2.5', item.direction === 'outbound' ? 'ml-auto rounded-br-md border-[hsl(var(--text)/0.08)] bg-[hsl(var(--text)/0.07)]' : 'rounded-bl-md border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.35)]')} key={item.id}>
                     <div className="whitespace-pre-wrap break-words text-[13px] text-[hsl(var(--text))]">{item.data.text}</div>
-                    <div className="mt-1.5 text-[10px] text-[hsl(var(--muted))]">{formatTimestamp(item.timestamp, i18n.language)}</div>
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-[hsl(var(--muted))]">
+                      <span>{formatTimestamp(item.timestamp, i18n.language)}</span>
+                      {item.direction === 'outbound' && <span>· {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}</span>}
+                    </div>
                   </div>
                 ) : item.kind === 'transfer' ? (
                   <TransferBubbleCard key={item.id} onCancel={(fileId) => void cancelTransfer(fileId)} onDetails={setDetailTransfer} onOpen={(fileId) => void handleOpen(fileId)} onReveal={(fileId) => void handleReveal(fileId)} speed={transferSpeeds[item.data.fileId]} transfer={item.data} />

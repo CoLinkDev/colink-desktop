@@ -139,6 +139,8 @@ struct RuntimeState {
     remote_filesystem_downloads: HashMap<String, RemoteFilesystemDownload>,
     remote_filesystem_uploads: HashMap<String, RemoteFilesystemUpload>,
     pending_power_actions: HashMap<PowerActionConnection, PendingPowerAction>,
+    pending_v3_terminal_controls: HashMap<String, PendingV3TerminalControl>,
+    recent_v3_outgoing: HashMap<String, RecentV3OutgoingState>,
     next_power_action_generation: u64,
     cancelled_files: HashSet<String>,
     cleanup_done: bool,
@@ -166,6 +168,23 @@ struct OutgoingFileState {
     last_reported_bytes: i64,
     last_progress_at: i64,
     last_activity_at: i64,
+    completion_wait_started: bool,
+}
+
+#[derive(Clone)]
+struct PendingV3TerminalControl {
+    session_id: String,
+    device_id: String,
+    route: String,
+    message: BusinessEnvelope,
+    expires_at: i64,
+}
+
+#[derive(Clone)]
+struct RecentV3OutgoingState {
+    device_id: String,
+    route: String,
+    expires_at: i64,
 }
 
 struct IncomingFileState {
@@ -263,6 +282,8 @@ impl AppRuntime {
                     remote_filesystem_downloads: HashMap::new(),
                     remote_filesystem_uploads: HashMap::new(),
                     pending_power_actions: HashMap::new(),
+                    pending_v3_terminal_controls: HashMap::new(),
+                    recent_v3_outgoing: HashMap::new(),
                     next_power_action_generation: 0,
                     cancelled_files: HashSet::new(),
                     cleanup_done: false,
@@ -308,6 +329,8 @@ impl AppRuntime {
         state.cancelled_files.clear();
         state.outgoing_files.clear();
         state.incoming_files.clear();
+        state.pending_v3_terminal_controls.clear();
+        state.recent_v3_outgoing.clear();
         state.pending_file_offers.clear();
         state.pending_filesystem_requests.clear();
         state.pending_filesystem_uploads.clear();
@@ -390,6 +413,7 @@ impl AppRuntime {
             text: payload.text.trim().to_string(),
             route,
             created_at: unix_now_millis(),
+            delivered_at: None,
         };
         self.inner.database.save_message(&record)?;
         self.emit_messages()?;
@@ -488,6 +512,7 @@ impl AppRuntime {
             RuntimeEvent::CloudConnected => {
                 info!("runtime received cloud connected");
                 let _ = self.activate();
+                self.retry_file_v3_terminal_controls("cloud", None).await;
             }
             RuntimeEvent::CloudDisconnected(reason) => {
                 warn!(
@@ -558,6 +583,7 @@ impl AppRuntime {
             RuntimeEvent::LanConnected { device_id } => {
                 info!(%device_id, "runtime received lan connected");
                 let _ = self.reconcile_device_routes();
+                self.retry_file_v3_terminal_controls("lan", Some(&device_id)).await;
             }
             RuntimeEvent::LanDisconnected { device_id } => {
                 warn!(%device_id, "runtime received lan disconnected");
@@ -592,16 +618,28 @@ impl AppRuntime {
                 messages,
             } => {
                 warn!(%device_id, count = messages.len(), "runtime received failed lan sends");
-                if self.inner.cloud.is_connected() {
-                    for message in messages {
-                        if message.message.message_type.starts_with("file.v3.") {
+                for message in messages {
+                    if message.message.message_type.starts_with("file.v3.") {
+                        if self.remember_file_v3_terminal_control(
+                            &device_id,
+                            "lan",
+                            message.message.clone(),
+                        ) {
                             warn!(
                                 %device_id,
                                 message_type = %message.message.message_type,
-                                "discarded direct file.v3 control message after LAN delivery failure"
+                                "retained direct file.v3 terminal control message for LAN retry"
                             );
-                            continue;
+                        } else {
+                            warn!(
+                                %device_id,
+                                message_type = %message.message.message_type,
+                                "discarded non-terminal direct file.v3 control message after LAN delivery failure"
+                            );
                         }
+                        continue;
+                    }
+                    if self.inner.cloud.is_connected() {
                         let _ = self.inner.cloud.send_relay(
                             &device_id,
                             message.message,
@@ -899,6 +937,7 @@ impl AppRuntime {
                         text: payload.text.clone(),
                         route: route.to_string(),
                         created_at: unix_now_millis(),
+                        delivered_at: None,
                     };
                     match self.inner.database.save_message_if_absent(&record) {
                         Ok(inserted) => {
@@ -935,8 +974,21 @@ impl AppRuntime {
                 }
             }
             TEXT_MESSAGE_RECEIPT_TYPE => {
-                if serde_json::from_value::<TextMessageReceiptPayload>(message.payload).is_err() {
+                let Ok(payload) = serde_json::from_value::<TextMessageReceiptPayload>(message.payload) else {
                     warn!(%from, "received malformed text message receipt");
+                    return;
+                };
+                match self.inner.database.mark_outbound_message_delivered(
+                    &payload.message_id,
+                    from,
+                    unix_now_millis(),
+                ) {
+                    Ok(true) => {
+                        let _ = self.emit_messages();
+                        info!(%from, message_id = %payload.message_id, "text message delivered");
+                    }
+                    Ok(false) => debug!(%from, message_id = %payload.message_id, "ignored unmatched text message receipt"),
+                    Err(error) => warn!(%from, %error, "failed to persist text message receipt"),
                 }
             }
             FILE_OFFER_TYPE => {

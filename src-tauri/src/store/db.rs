@@ -149,6 +149,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "drop_clipboard_sync_setting",
         run: migrate_24_drop_clipboard_sync_setting,
     },
+    Migration {
+        version: 25,
+        name: "add_text_delivery_receipts_and_unconfirmed_transfers",
+        run: migrate_25_add_text_delivery_receipts,
+    },
 ];
 
 const BASELINE_SCHEMA_SQL: &str = "
@@ -164,7 +169,8 @@ CREATE TABLE IF NOT EXISTS messages (
     direction TEXT NOT NULL,
     text TEXT NOT NULL,
     route TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_device_created_at
     ON messages (device_id, created_at);
@@ -519,7 +525,8 @@ impl Database {
                 direction,
                 text,
                 route,
-                created_at
+                created_at,
+                delivered_at
             FROM messages
             ORDER BY created_at ASC
             LIMIT ?1
@@ -534,6 +541,7 @@ impl Database {
                 text: row.get(3)?,
                 route: row.get(4)?,
                 created_at: row.get(5)?,
+                delivered_at: row.get(6)?,
             })
         })?;
 
@@ -550,15 +558,17 @@ impl Database {
                 direction,
                 text,
                 route,
-                created_at
+                created_at,
+                delivered_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ON CONFLICT(message_id) DO UPDATE SET
                 device_id = excluded.device_id,
                 direction = excluded.direction,
                 text = excluded.text,
                 route = excluded.route,
-                created_at = excluded.created_at
+                created_at = excluded.created_at,
+                delivered_at = COALESCE(excluded.delivered_at, messages.delivered_at)
             ",
             params![
                 message.message_id,
@@ -566,7 +576,8 @@ impl Database {
                 message.direction,
                 message.text,
                 message.route,
-                message.created_at
+                message.created_at,
+                message.delivered_at
             ],
         )?;
         Ok(())
@@ -582,9 +593,10 @@ impl Database {
                 direction,
                 text,
                 route,
-                created_at
+                created_at,
+                delivered_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ",
             params![
                 message.message_id,
@@ -592,10 +604,32 @@ impl Database {
                 message.direction,
                 message.text,
                 message.route,
-                message.created_at
+                message.created_at,
+                message.delivered_at
             ],
         )?;
         Ok(inserted == 1)
+    }
+
+    pub fn mark_outbound_message_delivered(
+        &self,
+        message_id: &str,
+        device_id: &str,
+        delivered_at: i64,
+    ) -> AppResult<bool> {
+        let connection = self.open()?;
+        let updated = connection.execute(
+            "
+            UPDATE messages
+            SET delivered_at = ?3
+            WHERE message_id = ?1
+              AND device_id = ?2
+              AND direction = 'outbound'
+              AND delivered_at IS NULL
+            ",
+            params![message_id, device_id, delivered_at],
+        )?;
+        Ok(updated == 1)
     }
 
     pub fn load_transfers(&self, limit: usize) -> AppResult<Vec<FileTransferRecord>> {
@@ -1436,6 +1470,13 @@ fn migrate_24_drop_clipboard_sync_setting(transaction: &Transaction<'_>) -> AppR
     migrate_json_record(transaction, SETTINGS_KEY, normalize_current_settings_json)
 }
 
+fn migrate_25_add_text_delivery_receipts(transaction: &Transaction<'_>) -> AppResult<()> {
+    if !table_has_column(transaction, "messages", "delivered_at")? {
+        transaction.execute("ALTER TABLE messages ADD COLUMN delivered_at INTEGER", [])?;
+    }
+    Ok(())
+}
+
 fn canonicalize_music_providers(providers: &[MusicProviderConfig]) -> Vec<MusicProviderConfig> {
     let mut normalized = Vec::new();
     for provider in providers {
@@ -1819,17 +1860,34 @@ mod tests {
             "D:/downloads"
         );
 
-        database
-            .save_message(&TextMessageRecord {
-                message_id: "m1".to_string(),
-                device_id: "d1".to_string(),
-                direction: "outbound".to_string(),
-                text: "hello".to_string(),
-                route: "cloud".to_string(),
-                created_at: 1,
-            })
-            .expect("save message");
+        let message = TextMessageRecord {
+            message_id: "m1".to_string(),
+            device_id: "d1".to_string(),
+            direction: "outbound".to_string(),
+            text: "hello".to_string(),
+            route: "cloud".to_string(),
+            created_at: 1,
+            delivered_at: None,
+        };
+        database.save_message(&message).expect("save message");
         assert_eq!(database.load_messages(10).expect("messages").len(), 1);
+        assert!(!database
+            .mark_outbound_message_delivered("m1", "other-device", 2)
+            .expect("ignore wrong peer receipt"));
+        assert!(database
+            .mark_outbound_message_delivered("m1", "d1", 2)
+            .expect("mark delivered"));
+        assert_eq!(
+            database.load_messages(10).expect("messages")[0].delivered_at,
+            Some(2)
+        );
+        database
+            .save_message(&message)
+            .expect("save message without clearing delivery receipt");
+        assert_eq!(
+            database.load_messages(10).expect("messages")[0].delivered_at,
+            Some(2)
+        );
 
         database
             .save_transfer(&FileTransferRecord {
@@ -2022,7 +2080,7 @@ mod tests {
             )
             .expect("restore legacy scope");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (22, 23, 24)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (22, 23, 24, 25)", [])
             .expect("remove v22 marker");
         drop(connection);
 
@@ -2058,7 +2116,7 @@ mod tests {
             )
             .expect("restore legacy tag index");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (23, 24)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (23, 24, 25)", [])
             .expect("remove v23 marker");
         drop(connection);
 
@@ -2182,7 +2240,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24, 25)", [])
             .expect("remove v21 marker");
         connection
             .execute(
@@ -2267,6 +2325,7 @@ mod tests {
                 CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
                 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
                 INSERT INTO schema_migrations (version, name, applied_at) VALUES (17, 'add_auto_accept_file_offers_setting', 0);
+                CREATE TABLE messages (message_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL, route TEXT NOT NULL, created_at INTEGER NOT NULL);
                 CREATE TABLE app_logs (id TEXT PRIMARY KEY, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL);
                 INSERT INTO app_logs (id, level, source, message, created_at) VALUES ('legacy', 'info', 'test', 'legacy log', 0);
                 ",
@@ -2448,7 +2507,7 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2464,7 +2523,7 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2480,7 +2539,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
+                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
                 [],
             )
             .expect("remove v13 marker");
@@ -2504,7 +2563,7 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2545,7 +2604,7 @@ mod tests {
         assert!(settings.auto_accept_file_offers);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2561,7 +2620,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
+                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
                 [],
             )
             .expect("remove v3 marker");
@@ -2596,7 +2655,7 @@ mod tests {
         assert_eq!(devices[0].public_key_updated_at, None);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2665,7 +2724,7 @@ mod tests {
         assert_eq!(legacy_count, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2681,7 +2740,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
+                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
                 [],
             )
             .expect("remove v5 marker");
@@ -2724,7 +2783,7 @@ mod tests {
         assert_eq!(old_table_exists, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2740,7 +2799,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
+                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
                 [],
             )
             .expect("remove v6 marker");
@@ -2778,7 +2837,7 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2842,7 +2901,7 @@ mod tests {
         assert!(!cloud.trusted_by_cloud);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2920,7 +2979,7 @@ mod tests {
         assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2934,7 +2993,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version = 24", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (24, 25)", [])
             .expect("remove v24 marker");
         connection
             .execute(
@@ -2968,7 +3027,51 @@ mod tests {
         assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+        );
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn adds_delivery_receipts_to_existing_messages() {
+        let path = temp_db_path();
+        let database = Database::new(path.clone());
+        database.initialize().expect("db init");
+
+        let connection = Connection::open(&path).expect("open db");
+        connection
+            .execute_batch(
+                "
+                DELETE FROM schema_migrations WHERE version = 25;
+                ALTER TABLE messages RENAME TO messages_with_delivery;
+                CREATE TABLE messages (
+                    message_id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    route TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO messages (message_id, device_id, direction, text, route, created_at)
+                SELECT message_id, device_id, direction, text, route, created_at
+                FROM messages_with_delivery;
+                DROP TABLE messages_with_delivery;
+                INSERT INTO messages (message_id, device_id, direction, text, route, created_at)
+                VALUES ('legacy-message', 'peer-1', 'outbound', 'hello', 'cloud', 1);
+                ",
+            )
+            .expect("seed v24 messages");
+        drop(connection);
+
+        database.initialize().expect("run v25 migration");
+        let messages = database.load_messages(10).expect("load migrated messages");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].message_id, "legacy-message");
+        assert_eq!(messages[0].delivered_at, None);
+        assert_eq!(
+            migration_versions(&path),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);
@@ -2982,7 +3085,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24, 25)", [])
             .expect("remove v17 and v18 markers");
         connection
             .execute(
@@ -3026,7 +3129,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)", [])
             .expect("remove v15 marker");
         connection
             .execute(
@@ -3086,7 +3189,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)",
+                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
                 [],
             )
             .expect("remove v9 marker");
@@ -3121,7 +3224,7 @@ mod tests {
         assert_eq!(devices[0].lan_state, "alive");
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
         );
 
         let _ = fs::remove_file(path);

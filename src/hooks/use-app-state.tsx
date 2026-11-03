@@ -116,7 +116,7 @@ function isTransferInFlight(record: FileTransferRecord) {
 }
 
 function isTransferTerminal(record: FileTransferRecord) {
-  return record.status === 'completed' || record.status === 'failed' || record.status === 'cancelled' || record.status === 'rejected'
+  return record.status === 'completed' || record.status === 'unconfirmed' || record.status === 'failed' || record.status === 'cancelled' || record.status === 'rejected'
 }
 
 function mergeTransferRecord(current: FileTransferRecord[], nextRecord: FileTransferRecord) {

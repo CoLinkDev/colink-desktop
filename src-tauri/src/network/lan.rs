@@ -2193,6 +2193,7 @@ impl LanManager {
             on_progress(transferred)?;
         }
         stream.flush().await?;
+        on_progress(i64::try_from(total_size).map_err(|_| AppError::message("file size is too large"))?)?;
         Ok(())
     }
 
