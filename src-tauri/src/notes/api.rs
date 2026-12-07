@@ -1,7 +1,7 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::io::ReaderStream;
 use url::Url;
 
@@ -30,6 +30,7 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(120);
 /// exceed the short default timeout used for the interactive APIs.
 #[derive(Clone)]
 pub(crate) struct NotesHttpClient {
+    developer: crate::developer::DeveloperState,
     client: reqwest::Client,
 }
 
@@ -42,10 +43,13 @@ struct ApiEnvelope<T> {
 
 impl NotesHttpClient {
     pub fn new() -> AppResult<Self> {
-        let client = reqwest::Client::builder()
-            .timeout(CLIENT_TIMEOUT)
-            .build()?;
-        Ok(Self { client })
+        let client = reqwest::Client::builder().timeout(CLIENT_TIMEOUT).build()?;
+        Ok(Self { client, developer: crate::developer::DeveloperState::default() })
+    }
+
+    pub fn with_developer(mut self, developer: crate::developer::DeveloperState) -> Self {
+        self.developer = developer;
+        self
     }
 
     pub async fn get<T>(&self, base_url: &str, path: &str, token: &str) -> AppResult<T>
@@ -155,7 +159,19 @@ impl NotesHttpClient {
             .post(endpoint(base_url, path)?)
             .bearer_auth(token)
             .multipart(form);
-        self.send_data(request).await
+        self.send_data_with_extra(
+            request,
+            Some(serde_json::json!({
+                "multipart": {
+                    "attachmentId": attachment_id,
+                    "kind": kind,
+                    "sha256": sha256,
+                    "fileName": file_name,
+                    "size": size,
+                }
+            })),
+        )
+        .await
     }
 
     /// Downloads raw attachment content. Returns 304 when the provided
@@ -175,17 +191,73 @@ impl NotesHttpClient {
             request = request.header("If-None-Match", format!("\"{etag}\""));
         }
 
-        let response = request.send().await?;
+        let (response, tracked) = self.send_tracked(request, None).await?;
         let status = response.status();
+        let resp_headers = tracked.as_ref().map(|_| {
+            crate::developer::headers_to_json(
+                response
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bytes())),
+            )
+        });
+        let resp_content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
 
         if status == reqwest::StatusCode::NOT_MODIFIED {
+            record_notes_traffic(
+                tracked,
+                status.as_u16().to_string(),
+                0,
+                resp_headers,
+                None,
+                None,
+            );
             return Ok(None);
         }
         if !status.is_success() {
-            let payload = response.text().await?;
+            let payload = match response.text().await {
+                Ok(payload) => payload,
+                Err(error) => {
+                    record_notes_traffic(
+                        tracked,
+                        "failed".to_string(),
+                        0,
+                        resp_headers,
+                        None,
+                        Some(&error.to_string()),
+                    );
+                    return Err(error.into());
+                }
+            };
+            let resp_body =
+                crate::developer::parse_text_body(payload.as_bytes(), resp_content_type.as_deref());
+            record_notes_traffic(
+                tracked,
+                status.as_u16().to_string(),
+                payload.len() as i64,
+                resp_headers,
+                resp_body,
+                None,
+            );
             return Err(parse_error_envelope(status, &payload));
         }
 
+        let size_bytes = response.content_length().unwrap_or_default() as i64;
+        if let Some(mut tracked) = tracked {
+            tracked.merge_extra(serde_json::json!({"responseBodyOmitted": "binary"}));
+            record_notes_traffic(
+                Some(tracked),
+                status.as_u16().to_string(),
+                size_bytes,
+                resp_headers,
+                None,
+                None,
+            );
+        }
         Ok(Some(response))
     }
 
@@ -193,9 +265,18 @@ impl NotesHttpClient {
     where
         T: DeserializeOwned,
     {
-        let response = request.send().await?;
-        let status = response.status();
-        let payload = response.text().await?;
+        self.send_data_with_extra(request, None).await
+    }
+
+    async fn send_data_with_extra<T>(
+        &self,
+        request: reqwest::RequestBuilder,
+        extra: Option<serde_json::Value>,
+    ) -> AppResult<T>
+    where
+        T: DeserializeOwned,
+    {
+        let (status, payload) = self.send_text_tracked(request, extra).await?;
 
         if !status.is_success() {
             return Err(parse_error_envelope(status, &payload));
@@ -211,10 +292,131 @@ impl NotesHttpClient {
             .ok_or_else(|| AppError::message("response data is missing"))
     }
 
-    async fn send_ok(&self, request: reqwest::RequestBuilder) -> AppResult<()> {
-        let response = request.send().await?;
+    async fn send_tracked(
+        &self,
+        request: reqwest::RequestBuilder,
+        extra: Option<serde_json::Value>,
+    ) -> AppResult<(reqwest::Response, Option<TrackedNotesRequest>)> {
+        let request = request.build()?;
+        let tracked = crate::developer::traffic_enabled().then(|| {
+            let path = match request.url().query() {
+                Some(query) => format!("{}?{query}", request.url().path()),
+                None => request.url().path().to_string(),
+            };
+            let req_headers = crate::developer::headers_to_json(
+                request
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bytes())),
+            );
+            let req_content_type = request
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
+            let req_body = request
+                .body()
+                .and_then(|body| body.as_bytes())
+                .and_then(|bytes| crate::developer::parse_text_body(bytes, req_content_type));
+            TrackedNotesRequest {
+                kind: format!("{} {}", request.method(), crate::developer::redact_path(&path)),
+                started: Instant::now(),
+                req_headers,
+                req_body,
+                extra,
+            }
+        });
+        let fault = self.developer.consume_server_fault(request.url().path());
+        let is_injected = fault.is_some();
+        let response = match fault {
+            Some(fault) => crate::network::http::injected_response(fault).await,
+            None => self.client.execute(request).await,
+        };
+        match response {
+            Ok(response) => {
+                let tracked = tracked.map(|mut item| {
+                    if is_injected {
+                        item.merge_extra(serde_json::json!({"injected": true}));
+                    }
+                    item
+                });
+                Ok((response, tracked))
+            }
+            Err(error) => {
+                if let Some(mut item) = tracked {
+                    if is_injected {
+                        item.merge_extra(serde_json::json!({"injected": true}));
+                    }
+                    record_notes_traffic(
+                        Some(item),
+                        "failed".to_string(),
+                        0,
+                        None,
+                        None,
+                        Some(&error.to_string()),
+                    );
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    async fn send_text_tracked(
+        &self,
+        request: reqwest::RequestBuilder,
+        extra: Option<serde_json::Value>,
+    ) -> AppResult<(reqwest::StatusCode, String)> {
+        let (response, tracked) = self.send_tracked(request, extra).await?;
         let status = response.status();
-        let payload = response.text().await?;
+        let resp_headers = tracked.as_ref().map(|_| {
+            crate::developer::headers_to_json(
+                response
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bytes())),
+            )
+        });
+        let resp_content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let payload = match response.text().await {
+            Ok(payload) => payload,
+            Err(error) => {
+                record_notes_traffic(
+                    tracked,
+                    "failed".to_string(),
+                    0,
+                    resp_headers,
+                    None,
+                    Some(&error.to_string()),
+                );
+                return Err(error.into());
+            }
+        };
+        if let Some(tracked) = tracked {
+            let recorded_status = serde_json::from_str::<serde_json::Value>(&payload)
+                .ok()
+                .and_then(|value| value.get("code").and_then(serde_json::Value::as_i64))
+                .filter(|code| *code != 0)
+                .map(|code| code.to_string())
+                .unwrap_or_else(|| status.as_u16().to_string());
+            let resp_body =
+                crate::developer::parse_text_body(payload.as_bytes(), resp_content_type.as_deref());
+            record_notes_traffic(
+                Some(tracked),
+                recorded_status,
+                payload.len() as i64,
+                resp_headers,
+                resp_body,
+                None,
+            );
+        }
+        Ok((status, payload))
+    }
+
+    async fn send_ok(&self, request: reqwest::RequestBuilder) -> AppResult<()> {
+        let (status, payload) = self.send_text_tracked(request, None).await?;
 
         if !status.is_success() {
             return Err(parse_error_envelope(status, &payload));
@@ -226,6 +428,63 @@ impl NotesHttpClient {
         }
         Ok(())
     }
+}
+
+struct TrackedNotesRequest {
+    kind: String,
+    started: Instant,
+    req_headers: serde_json::Value,
+    req_body: Option<serde_json::Value>,
+    extra: Option<serde_json::Value>,
+}
+
+impl TrackedNotesRequest {
+    fn merge_extra(&mut self, patch: serde_json::Value) {
+        let serde_json::Value::Object(patch_map) = patch else {
+            return;
+        };
+        let mut base = match self.extra.take() {
+            Some(serde_json::Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        for (key, value) in patch_map {
+            base.insert(key, value);
+        }
+        self.extra = Some(serde_json::Value::Object(base));
+    }
+}
+
+fn record_notes_traffic(
+    tracked: Option<TrackedNotesRequest>,
+    status: String,
+    size_bytes: i64,
+    resp_headers: Option<serde_json::Value>,
+    resp_body: Option<serde_json::Value>,
+    error: Option<&str>,
+) {
+    let Some(mut tracked) = tracked else {
+        return;
+    };
+    if let Some(error) = error {
+        tracked.merge_extra(serde_json::json!({"error": error}));
+    }
+    crate::developer::record_traffic(crate::developer::TrafficEvent {
+        created_at: crate::models::unix_now_millis(),
+        direction: "out".into(),
+        category: "server".into(),
+        route: Some("server".into()),
+        kind: tracked.kind,
+        size_bytes,
+        status,
+        duration_ms: tracked.started.elapsed().as_millis() as i64,
+        detail: crate::developer::http_detail_json(
+            Some(tracked.req_headers),
+            resp_headers,
+            tracked.extra,
+        ),
+        body: crate::developer::http_body_json(tracked.req_body, resp_body),
+        ..Default::default()
+    });
 }
 
 fn parse_error_envelope(status: reqwest::StatusCode, payload: &str) -> AppError {

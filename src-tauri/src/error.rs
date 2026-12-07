@@ -13,6 +13,8 @@ const CODE_UNAUTHORIZED: i32 = 1030;
 pub enum AppError {
     #[error("{0}")]
     Message(String),
+    #[error("{0}")]
+    Localized(String),
     #[error("base64 error: {0}")]
     Base64(#[from] base64::DecodeError),
     #[error("database error: {0}")]
@@ -31,6 +33,8 @@ pub enum AppError {
     Io(#[from] io::Error),
     #[error("tauri error: {0}")]
     Tauri(#[from] tauri::Error),
+    #[error("tunnel error: {0}")]
+    Tunnel(#[from] crate::network::tunnel::TunnelError),
     #[error("crypto error: {0}")]
     Crypto(String),
 }
@@ -38,6 +42,10 @@ pub enum AppError {
 impl AppError {
     pub fn message(message: impl Into<String>) -> Self {
         Self::Message(message.into())
+    }
+
+    pub fn localized(message: impl Into<String>) -> Self {
+        Self::Localized(message.into())
     }
 
     pub fn protocol(code: i32, message: impl Into<String>) -> Self {
@@ -93,6 +101,12 @@ impl From<AppError> for CommandError {
                 status: None,
                 message,
             },
+            AppError::Localized(message) => Self {
+                kind: "localized".to_string(),
+                code: None,
+                status: None,
+                message,
+            },
             error => Self {
                 kind: "application".to_string(),
                 code: None,
@@ -108,6 +122,14 @@ mod tests {
     use reqwest::StatusCode;
 
     use super::{AppError, CommandError};
+
+    #[test]
+    fn command_error_marks_localized_messages() {
+        let error = CommandError::from(AppError::localized("Localized message"));
+
+        assert_eq!(error.kind, "localized");
+        assert_eq!(error.message, "Localized message");
+    }
 
     #[test]
     fn command_error_preserves_protocol_code() {

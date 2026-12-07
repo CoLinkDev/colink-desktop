@@ -1,5 +1,5 @@
 export interface CommandError {
-  kind: 'network' | 'http' | 'protocol' | 'application'
+  kind: 'network' | 'http' | 'protocol' | 'application' | 'localized'
   code: number | null
   status: number | null
   message: string
@@ -21,6 +21,11 @@ export function readCommandError(error: unknown): CommandError | null {
   }
 
   return candidate as CommandError
+}
+
+export function localizedErrorMessage(error: unknown, fallback: string) {
+  const commandError = readCommandError(error)
+  return commandError?.kind === 'localized' ? commandError.message : fallback
 }
 
 export function hasProtocolCode(error: unknown, code: number) {

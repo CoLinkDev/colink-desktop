@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -68,6 +68,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
   const [version, setVersion] = useState(fallbackVersion)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateRelease | null>(null)
+  const developerTapRef = useRef({ count: 0, startedAt: 0 })
   const { setSettingsDirty } = useAppState()
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const formDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(settings), [form, settings])
@@ -87,6 +88,8 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     startMinimized: z.boolean(),
     downloadPath: z.string().min(1, t('settings.validation.downloadPath')),
     autoAcceptFileOffers: z.boolean(),
+    developerEnabled: z.boolean(),
+    recordTraffic: z.boolean(),
     language: z.string().min(1),
   }), [t])
 
@@ -176,6 +179,27 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
   function handleLanguageChange(language: string) {
     const resolved = resolveLanguage(language)
     setForm((current) => ({ ...current, language: resolved }))
+  }
+
+  async function handleVersionClick() {
+    if (settings.developerEnabled) return
+    const now = Date.now()
+    const taps = developerTapRef.current
+    if (now - taps.startedAt > 3_000) {
+      taps.count = 0
+      taps.startedAt = now
+    }
+    if (taps.count === 0) taps.startedAt = now
+    taps.count += 1
+    if (taps.count >= 5) {
+      taps.count = 0
+      await onSave({ ...settings, developerEnabled: true })
+      toast.success(t('developer.enabledConfirmation'))
+      return
+    }
+    if (taps.count >= 2) {
+      toast(t('developer.moreTaps', { count: 5 - taps.count }))
+    }
   }
 
   async function handleCheckUpdate() {
@@ -317,7 +341,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
 
       <Section title={t('settings.about')}>
         <InfoRow label={t('settings.projectUrl')} value={projectUrl} />
-        <InfoRow label={t('settings.version')} value={version} />
+        <InfoRow label={t('settings.version')} onClick={() => { void handleVersionClick() }} value={version} />
         <InfoRow label={t('settings.buildTime')} value={formatBuildTime(buildTime)} />
         <Button className="w-fit" disabled={checkingUpdate} onClick={handleCheckUpdate} variant="secondary">
           <RefreshCw className={cn("size-4", checkingUpdate && "animate-spin")} />
@@ -524,11 +548,16 @@ function SwitchRow({
   )
 }
 
-function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid gap-1">
+function InfoRow({ label, value, onClick }: { label: string; value: string; onClick?: () => void }) {
+  const content = (
+    <>
       <div className="text-[11px] text-[hsl(var(--muted))]">{label}</div>
       <div className="break-all text-[13px] font-medium text-[hsl(var(--text))]">{value}</div>
-    </div>
+    </>
+  )
+  return onClick ? (
+    <button className="grid gap-1 text-left" onClick={onClick} type="button">{content}</button>
+  ) : (
+    <div className="grid gap-1">{content}</div>
   )
 }

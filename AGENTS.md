@@ -37,6 +37,11 @@
   - Transaction rollback when a migration fails.
   - Save entry points still normalize data before writing.
 
+## Tauri Commands
+
+- Every command registered in `tauri::generate_handler![...]` in `src-tauri/src/main.rs` must also be listed in the `commands.allow` of a permission under `src-tauri/permissions/` (main window: `main.toml`). Otherwise the frontend `invoke` fails at runtime with `<command> not allowed. Command not found`.
+- `command_permission_tests` in `main.rs` enforces this. Keep it passing; do not add commands to the handler list without updating the permission file.
+
 ## Storage Boundaries
 
 - The storage layer is responsible for ensuring that written data is in canonical format.

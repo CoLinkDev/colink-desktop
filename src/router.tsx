@@ -12,6 +12,8 @@ import { FilesPage } from './pages/files-page'
 import { TerminalPage } from './pages/terminal-page'
 import { CameraPage } from './pages/camera-page'
 import { NotesPage } from './pages/notes-page'
+import { DeveloperPage } from './pages/developer-page'
+import { DeveloperTrafficPage } from './pages/developer-traffic-page'
 
 function RootRedirect() {
   const { status } = useAppState()
@@ -76,6 +78,14 @@ export const router = createHashRouter([
       {
         path: '/settings',
         element: <SettingsPage />,
+      },
+      {
+        path: '/developer',
+        element: <DeveloperPage />,
+      },
+      {
+        path: '/developer/traffic',
+        element: <DeveloperTrafficPage />,
       },
       {
         path: '/castboard',

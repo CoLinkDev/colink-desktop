@@ -13,6 +13,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::{
+    developer::FileRouteOverride,
     error::{AppError, AppResult},
     i18n::TextKey,
     models::{
@@ -24,16 +25,17 @@ use crate::{
         FileCancelPayload, FileChunkPayload, FileDataFrame, FileDataFrameKind, FileDonePayload,
         FileFinishPayload, FileOfferPayload, FileReadyPayload, FileRejectPayload,
         FileRetransmitPayload, FileV3AcceptPayload, FileV3OfferPayload, FileV3ReadyPayload,
-        FILE_ACCEPT_TYPE, FILE_ACK_TYPE, FILE_CANCEL_TYPE, FILE_CHUNK_TYPE, FILE_DONE_TYPE,
-        FILE_OFFER_TYPE, FILE_READY_TYPE, FILE_REJECT_TYPE, FILE_RETRANSMIT_TYPE,
-        FILE_V3_ACCEPT_TYPE, FILE_V3_ACK_TYPE, FILE_V3_CANCEL_TYPE, FILE_V3_CHUNK_TYPE,
-        FILE_V3_DONE_TYPE, FILE_V3_FINISH_TYPE, FILE_V3_OFFER_TYPE, FILE_V3_READY_TYPE,
-        FILE_V3_REJECT_TYPE, FILE_V3_RETRANSMIT_TYPE,
+        BUSINESS_PROTOCOL_VERSION, FILE_ACCEPT_TYPE, FILE_ACK_TYPE, FILE_CANCEL_TYPE,
+        FILE_CHUNK_TYPE, FILE_DONE_TYPE, FILE_OFFER_TYPE, FILE_READY_TYPE, FILE_REJECT_TYPE,
+        FILE_RETRANSMIT_TYPE, FILE_V3_ACCEPT_TYPE, FILE_V3_ACK_TYPE, FILE_V3_CANCEL_TYPE,
+        FILE_V3_CHUNK_TYPE, FILE_V3_DONE_TYPE, FILE_V3_FINISH_TYPE, FILE_V3_OFFER_TYPE,
+        FILE_V3_READY_TYPE, FILE_V3_REJECT_TYPE, FILE_V3_RETRANSMIT_TYPE,
     },
     sync::MutexExt,
 };
 
 use super::{
+    file_v4::{select_protocol, SelectedProtocol},
     progress::{
         acknowledged_file_bytes, calculate_bytes_per_second, should_send_file_ack,
         TransferPreparingPayload, TransferProgressPayload,
@@ -56,55 +58,14 @@ enum ChunkTransport {
     Lan,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        file_v3_done_timeout, transfer_error_text_key, REASON_TRANSFER_CHECKSUM_MISMATCH,
-        REASON_TRANSFER_GENERIC, REASON_TRANSFER_STORAGE_FULL, REASON_TRANSFER_USER_CANCELLED,
-        REASON_TRANSFER_USER_REJECTED,
-    };
-    use crate::i18n;
-
-    #[test]
-    fn maps_all_defined_transfer_reason_codes() {
-        let cases = [
-            (REASON_TRANSFER_USER_CANCELLED, "Transfer cancelled"),
-            (REASON_TRANSFER_USER_REJECTED, "Recipient rejected the transfer"),
-            (REASON_TRANSFER_CHECKSUM_MISMATCH, "File checksum verification failed"),
-            (REASON_TRANSFER_STORAGE_FULL, "Storage full at destination"),
-            (REASON_TRANSFER_GENERIC, "Transfer failed"),
-        ];
-
-        for (reason, expected) in cases {
-            let key = transfer_error_text_key(reason).expect("defined transfer reason");
-            assert_eq!(i18n::text("en", key), expected);
-        }
-    }
-
-    #[test]
-    fn localizes_protocol_reason_codes_in_each_supported_language() {
-        let key = transfer_error_text_key(REASON_TRANSFER_USER_CANCELLED)
-            .expect("defined transfer reason");
-        for language in ["zh-CN", "zh-TW", "ja", "ko", "de", "es", "ru"] {
-            assert_ne!(i18n::text(language, key), "Transfer cancelled");
-        }
-    }
-
-    #[test]
-    fn preserves_unknown_reason_codes_for_forward_compatibility() {
-        assert!(transfer_error_text_key("colink:transfer.future_reason.v1").is_none());
-    }
-
-    #[test]
-    fn file_v3_done_timeout_scales_and_is_capped() {
-        assert_eq!(file_v3_done_timeout(0).as_secs(), 30);
-        assert_eq!(file_v3_done_timeout(200 * 1024 * 1024).as_secs(), 31);
-        assert_eq!(file_v3_done_timeout(201 * 1024 * 1024).as_secs(), 32);
-        assert_eq!(file_v3_done_timeout(i64::MAX).as_secs(), 600);
-    }
-}
-
 impl FileTransferProtocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::V2 => "v2",
+            Self::V3 => "v3",
+        }
+    }
+
     fn offer_type(self) -> &'static str {
         match self {
             Self::V2 => FILE_OFFER_TYPE,
@@ -153,6 +114,26 @@ const FILE_V3_RELAY_ACK_INTERVAL: Duration = Duration::from_millis(500);
 const FILE_V3_RELAY_RETRANSMIT_TIMEOUT: Duration = Duration::from_secs(2);
 const FILE_V3_TERMINAL_RETRY_WINDOW: Duration = Duration::from_secs(2 * 60);
 const FILE_V3_RECENT_OUTGOING_RETENTION: Duration = Duration::from_secs(10 * 60);
+
+fn select_file_protocol(
+    peer_version: Option<&str>,
+    route_available: bool,
+    single_file: bool,
+    route_override: FileRouteOverride,
+    route_error: impl FnOnce() -> String,
+) -> AppResult<SelectedProtocol> {
+    let effective_supports_v4 = peer_version
+        .is_some_and(|version| supports_business_protocol_at_least(version, 1, 19, 0));
+    if effective_supports_v4 && route_override != FileRouteOverride::Auto && !route_available {
+        return Err(AppError::localized(route_error()));
+    }
+    Ok(select_protocol(
+        BUSINESS_PROTOCOL_VERSION,
+        peer_version,
+        route_available,
+        single_file,
+    ))
+}
 
 fn file_v3_done_timeout(file_size: i64) -> Duration {
     const STEP_BYTES: i64 = 200 * 1024 * 1024;
@@ -254,7 +235,46 @@ impl AppRuntime {
 
     pub async fn send_files(&self, payload: SendFilePayload) -> AppResult<Vec<FileTransferRecord>> {
         if payload.paths.is_empty() {
-            return Err(AppError::message(self.user_text(TextKey::SelectFiles)));
+            return Err(AppError::localized(self.user_text(TextKey::SelectFiles)));
+        }
+
+        let selected = payload.paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        if let Some(path) = selected.iter().find(|path| !path.exists()) {
+            return Err(AppError::localized(self.user_message(
+                TextKey::FileNotFound,
+                &[("path", path.to_string_lossy().to_string())],
+            )));
+        }
+        let single_file = selected.len() == 1 && selected[0].is_file();
+        let peer_version = self.peer_business_version(&payload.device_id);
+        let effective_supports_v4 = peer_version
+            .as_deref()
+            .is_some_and(|version| supports_business_protocol_at_least(version, 1, 19, 0));
+        let route_available = if effective_supports_v4 {
+            self.inner.file_v4.route_available(&payload.device_id).await
+        } else {
+            false
+        };
+        let protocol = select_file_protocol(
+            peer_version.as_deref(),
+            route_available,
+            single_file,
+            self.inner.lan.developer.file_route(&payload.device_id),
+            || self.user_text(TextKey::TransferForcedRouteUnavailable),
+        )?;
+        if protocol == SelectedProtocol::V4 {
+            let record = self
+                .inner
+                .file_v4
+                .offer(&payload.device_id, selected, None)
+                .await?;
+            return Ok(vec![record]);
+        }
+
+        if !single_file || protocol == SelectedProtocol::Unavailable {
+            return Err(AppError::localized(
+                self.user_text(TextKey::TransferUnsupportedSelection),
+            ));
         }
 
         let mut records = Vec::new();
@@ -262,7 +282,7 @@ impl AppRuntime {
         for (index, raw_path) in payload.paths.into_iter().enumerate() {
             let source_path = PathBuf::from(&raw_path);
             if !source_path.is_file() {
-                return Err(AppError::message(
+                return Err(AppError::localized(
                     self.user_message(TextKey::FileNotFound, &[("path", raw_path)]),
                 ));
             }
@@ -278,6 +298,45 @@ impl AppRuntime {
         Ok(records)
     }
 
+    pub(super) async fn send_filesystem_offer_from_path(
+        &self,
+        device_id: &str,
+        source_path: PathBuf,
+        correlation_id: String,
+    ) -> AppResult<FileTransferRecord> {
+        let peer_version = self.peer_business_version(device_id);
+        let single_file = source_path.is_file();
+        let effective_supports_v4 = peer_version
+            .as_deref()
+            .is_some_and(|version| supports_business_protocol_at_least(version, 1, 19, 0));
+        let route_available = if effective_supports_v4 {
+            self.inner.file_v4.route_available(device_id).await
+        } else {
+            false
+        };
+        if select_file_protocol(
+            peer_version.as_deref(),
+            route_available,
+            single_file,
+            self.inner.lan.developer.file_route(device_id),
+            || self.user_text(TextKey::TransferForcedRouteUnavailable),
+        )? == SelectedProtocol::V4
+        {
+            return self
+                .inner
+                .file_v4
+                .offer(device_id, vec![source_path], Some(correlation_id))
+                .await;
+        }
+        if !single_file {
+            return Err(AppError::localized(
+                self.user_text(TextKey::TransferDirectoryUnsupported),
+            ));
+        }
+        self.send_file_offer_from_path(device_id, source_path, Some(correlation_id))
+            .await
+    }
+
     pub(super) async fn send_file_offer_from_path(
         &self,
         device_id: &str,
@@ -285,7 +344,7 @@ impl AppRuntime {
         correlation_id: Option<String>,
     ) -> AppResult<FileTransferRecord> {
         if !source_path.is_file() {
-            return Err(AppError::message(
+            return Err(AppError::localized(
                 self.user_message(
                     TextKey::FileNotFound,
                     &[("path", source_path.to_string_lossy().to_string())],
@@ -294,8 +353,9 @@ impl AppRuntime {
         }
 
         let metadata = fs::metadata(&source_path)?;
-        let file_size = i64::try_from(metadata.len())
-            .map_err(|_| AppError::message("file is too large to transfer"))?;
+        let file_size = i64::try_from(metadata.len()).map_err(|_| {
+            AppError::localized(self.user_text(TextKey::TransferSelectionTooLarge))
+        })?;
         let chunk_size = FILE_CHUNK_SIZE as i64;
         let total_chunks = if file_size == 0 {
             0
@@ -309,17 +369,20 @@ impl AppRuntime {
         }
         let algorithm =
             select_file_checksum_algorithm(self.peer_business_version(device_id).as_deref())?;
-        let protocol = self
+        let protocol = if self
             .peer_business_version(device_id)
             .as_deref()
             .is_some_and(|version| supports_business_protocol_at_least(version, 1, 15, 0))
-            .then_some(FileTransferProtocol::V3)
-            .unwrap_or(FileTransferProtocol::V2);
+        {
+            FileTransferProtocol::V3
+        } else {
+            FileTransferProtocol::V2
+        };
         let checksum = build_file_checksum_with_algorithm(&source_path, algorithm)?;
         let file_name = source_path
             .file_name()
             .and_then(|value| value.to_str())
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::InvalidFileName)))?
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::InvalidFileName)))?
             .to_string();
         let file_id = Uuid::new_v4().to_string();
         let created_at = unix_now_millis();
@@ -336,7 +399,9 @@ impl AppRuntime {
             } else if self.inner.cloud.is_connected() {
                 TransferRoute::Cloud.as_str().to_string()
             } else {
-                return Err(AppError::message(self.user_text(TextKey::DeviceNotConnected)));
+                return Err(AppError::localized(
+                    self.user_text(TextKey::DeviceNotConnected),
+                ));
             }
         } else if self.inner.lan.is_available(device_id) {
             TransferRoute::Lan.as_str().to_string()
@@ -379,6 +444,13 @@ impl AppRuntime {
             temp_path: None,
             final_path: Some(source_path.to_string_lossy().to_string()),
             error: None,
+            protocol: protocol.as_str().to_string(),
+            item_count: 1,
+            file_count: 1,
+            dir_count: 0,
+            top_level_names: Vec::new(),
+            retry_count: 0,
+            result_json: None,
             created_at,
             updated_at: created_at,
         };
@@ -441,6 +513,9 @@ impl AppRuntime {
     }
 
     pub fn cancel_transfer(&self, file_id: &str) -> AppResult<()> {
+        if self.inner.file_v4.cancel(file_id)? {
+            return Ok(());
+        }
         let mut outgoing_target = None;
         let mut active_record = None;
         let mut ack_notify = None;
@@ -589,12 +664,18 @@ impl AppRuntime {
             } else {
                 "transfer".to_string()
             },
+            protocol: protocol.as_str().to_string(),
+            item_count: 1,
+            file_count: 1,
+            dir_count: 0,
+            top_level_names: Vec::new(),
+            skipped_count: 0,
         };
         let auto_accept_file_offers = self
             .inner
             .database
             .load_settings()?
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::SettingsNotInitialized)))?
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::SettingsNotInitialized)))?
             .auto_accept_file_offers;
         let session_id = payload.session_id.clone();
         self.inner
@@ -713,6 +794,14 @@ impl AppRuntime {
             accepted,
             destination_path,
         } = decision;
+        if self
+            .inner
+            .file_v4
+            .respond(&session_id, accepted, destination_path.as_deref())
+            .await?
+        {
+            return Ok(());
+        }
         let Some(pending) = self
             .inner
             .state
@@ -756,6 +845,7 @@ impl AppRuntime {
     }
 
     pub fn pending_file_offers(&self) -> Vec<FileOfferRequest> {
+        let mut v4 = self.inner.file_v4.pending_offers();
         let pending = self
             .inner
             .state
@@ -765,7 +855,7 @@ impl AppRuntime {
             .cloned()
             .collect::<Vec<_>>();
 
-        pending
+        let pending = pending
             .into_iter()
             .map(|item| FileOfferRequest {
                 session_id: item.payload.session_id,
@@ -778,8 +868,16 @@ impl AppRuntime {
                 } else {
                     "transfer".to_string()
                 },
+                protocol: item.protocol.as_str().to_string(),
+                item_count: 1,
+                file_count: 1,
+                dir_count: 0,
+                top_level_names: Vec::new(),
+                skipped_count: 0,
             })
-            .collect()
+            .collect::<Vec<_>>();
+        v4.extend(pending);
+        v4
     }
 
     async fn reject_file_offer(
@@ -827,12 +925,15 @@ impl AppRuntime {
         } = pending;
         let settings =
             self.inner.database.load_settings()?.ok_or_else(|| {
-                AppError::message(self.user_text(TextKey::SettingsNotInitialized))
+                AppError::localized(self.user_text(TextKey::SettingsNotInitialized))
             })?;
         let download_path = if let Some(destination) = filesystem_upload.as_ref() {
             destination.parent.clone()
         } else {
-            crate::service::validate_receive_directory(destination_path.unwrap_or(&settings.download_path))?
+            crate::service::validate_receive_directory(
+                destination_path.unwrap_or(&settings.download_path),
+                &settings.language,
+            )?
         };
         let verifier = Arc::new(AsyncMutex::new(FileChecksumVerifier::new(
             &payload.checksum,
@@ -859,6 +960,13 @@ impl AppRuntime {
             temp_path: Some(temp_path.to_string_lossy().to_string()),
             final_path: None,
             error: None,
+            protocol: protocol.as_str().to_string(),
+            item_count: 1,
+            file_count: 1,
+            dir_count: 0,
+            top_level_names: Vec::new(),
+            retry_count: 0,
+            result_json: None,
             created_at,
             updated_at: created_at,
         };
@@ -2886,7 +2994,7 @@ impl AppRuntime {
                 .values()
                 .filter(|pending| {
                     pending.route == route
-                        && device_id.map_or(true, |device_id| pending.device_id == device_id)
+                        && device_id.is_none_or(|device_id| pending.device_id == device_id)
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -3330,7 +3438,11 @@ impl AppRuntime {
         let had_unfinished = !unfinished.is_empty();
         for mut item in unfinished {
             if let Some(path) = item.temp_path.as_ref() {
-                let _ = fs::remove_file(path);
+                if item.protocol == "v4" {
+                    let _ = fs::remove_dir_all(path);
+                } else {
+                    let _ = fs::remove_file(path);
+                }
             }
             item.status = "failed".to_string();
             item.error = Some(self.user_text(TextKey::TransferGeneric));
@@ -3342,5 +3454,85 @@ impl AppRuntime {
             self.emit_transfers()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        file_v3_done_timeout, transfer_error_text_key, REASON_TRANSFER_CHECKSUM_MISMATCH,
+        REASON_TRANSFER_GENERIC, REASON_TRANSFER_STORAGE_FULL, REASON_TRANSFER_USER_CANCELLED,
+        REASON_TRANSFER_USER_REJECTED,
+    };
+    use crate::i18n;
+
+    #[test]
+    fn forced_routes_reject_unavailable_v4_before_legacy_dispatch() {
+        use super::{select_file_protocol, AppError, FileRouteOverride, TextKey};
+        for mode in [FileRouteOverride::TunnelOnly, FileRouteOverride::LanOnly] {
+            for single_file in [true, false] {
+                for language in ["en", "zh-CN", "ja", "ko", "zh-TW", "de", "es", "ru"] {
+                    let message = i18n::text(language, TextKey::TransferForcedRouteUnavailable);
+                    let result = select_file_protocol(Some("1.19.0"), false, single_file, mode, || message.into());
+                    assert!(matches!(result, Err(AppError::Localized(value)) if value == message));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auto_and_legacy_peers_keep_protocol_fallback() {
+        use super::{select_file_protocol, FileRouteOverride, SelectedProtocol};
+        for (version, mode, available, expected) in [
+            (Some("1.19.0"), FileRouteOverride::Auto, false, SelectedProtocol::V3),
+            (Some("1.18.9"), FileRouteOverride::TunnelOnly, false, SelectedProtocol::V3),
+            (Some("1.14.9"), FileRouteOverride::TunnelOnly, false, SelectedProtocol::V2),
+            (None, FileRouteOverride::TunnelOnly, false, SelectedProtocol::V2),
+            (Some("1.19.0"), FileRouteOverride::TunnelOnly, true, SelectedProtocol::V4),
+            (Some("1.19.0"), FileRouteOverride::LanOnly, true, SelectedProtocol::V4),
+        ] {
+            assert_eq!(select_file_protocol(version, available, true, mode, || panic!("unexpected route error")).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn maps_all_defined_transfer_reason_codes() {
+        let cases = [
+            (REASON_TRANSFER_USER_CANCELLED, "Transfer cancelled"),
+            (REASON_TRANSFER_USER_REJECTED, "Recipient rejected the transfer"),
+            (
+                REASON_TRANSFER_CHECKSUM_MISMATCH,
+                "File checksum verification failed",
+            ),
+            (REASON_TRANSFER_STORAGE_FULL, "Storage full at destination"),
+            (REASON_TRANSFER_GENERIC, "Transfer failed"),
+        ];
+
+        for (reason, expected) in cases {
+            let key = transfer_error_text_key(reason).expect("defined transfer reason");
+            assert_eq!(i18n::text("en", key), expected);
+        }
+    }
+
+    #[test]
+    fn localizes_protocol_reason_codes_in_each_supported_language() {
+        let key = transfer_error_text_key(REASON_TRANSFER_USER_CANCELLED)
+            .expect("defined transfer reason");
+        for language in ["zh-CN", "zh-TW", "ja", "ko", "de", "es", "ru"] {
+            assert_ne!(i18n::text(language, key), "Transfer cancelled");
+        }
+    }
+
+    #[test]
+    fn preserves_unknown_reason_codes_for_forward_compatibility() {
+        assert!(transfer_error_text_key("colink:transfer.future_reason.v1").is_none());
+    }
+
+    #[test]
+    fn file_v3_done_timeout_scales_and_is_capped() {
+        assert_eq!(file_v3_done_timeout(0).as_secs(), 30);
+        assert_eq!(file_v3_done_timeout(200 * 1024 * 1024).as_secs(), 31);
+        assert_eq!(file_v3_done_timeout(201 * 1024 * 1024).as_secs(), 32);
+        assert_eq!(file_v3_done_timeout(i64::MAX).as_secs(), 600);
     }
 }

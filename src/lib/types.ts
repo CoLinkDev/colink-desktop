@@ -9,7 +9,84 @@ export interface AppSettings {
   startMinimized: boolean
   downloadPath: string
   autoAcceptFileOffers: boolean
+  developerEnabled: boolean
+  recordTraffic: boolean
   language: string
+}
+
+export type MessageRouteOverride = 'auto' | 'lanOnly' | 'relayOnly'
+export type FileRouteOverride = 'auto' | 'lanOnly' | 'tunnelOnly'
+
+export interface RouteOverrides {
+  messageGlobal: MessageRouteOverride
+  messageDevices: Record<string, MessageRouteOverride>
+  fileGlobal: FileRouteOverride
+  fileDevices: Record<string, FileRouteOverride>
+}
+
+export interface SendFault { prefix: string; remaining: number; fired: number }
+export interface StreamFault { afterBytes: number | null; afterSeconds: number | null; repeat: 'once' | 'everyAttempt'; fired: number }
+export interface TunnelRestFault {
+  operation: 'availability' | 'allocate' | 'ticket' | 'cancel' | 'any'
+  error: 'code7001' | 'code7003' | 'code7005' | 'code7006' | 'code7007' | 'code7008' | 'code2020' | 'code2021' | 'code2022' | 'http503' | 'bare404' | 'invalidResponse'
+  remaining: number
+  fired: number
+}
+export interface NodeFault { closeCode: number | null; remaining: number; fired: number }
+export type ServerFaultError = 'http401' | 'http503' | 'timeout' | 'invalidResponse' | { code: number }
+export interface ServerFault { pathPrefix: string; error: ServerFaultError; remaining: number; fired: number }
+export interface FaultSettings {
+  lan: { send: SendFault | null; stream: StreamFault | null; bandwidthKbps: number }
+  cloud: { send: SendFault | null }
+  tunnel: { rest: TunnelRestFault | null; node: NodeFault | null; stream: StreamFault | null; bandwidthKbps: number }
+  server: ServerFault | null
+}
+
+export interface DeveloperSnapshot {
+  routes: RouteOverrides
+  faults: FaultSettings
+  activeItems: string[]
+}
+
+export type TrafficCategory = 'lan' | 'cloud' | 'tunnel' | 'server' | 'data' | 'other'
+
+export interface TrafficEvent {
+  id: number | null
+  createdAt: number
+  direction: 'out' | 'in'
+  category: TrafficCategory
+  peerDeviceId: string | null
+  peerName: string | null
+  route: string | null
+  kind: string
+  sizeBytes: number
+  status: string
+  durationMs: number
+  attempt: number | null
+  correlationId: string | null
+  sessionId: string | null
+  detail: string
+  body: string | null
+  isError: boolean
+  feature: string
+}
+
+export interface TrafficFilter {
+  category?: TrafficCategory
+  feature?: string
+  direction?: 'out' | 'in'
+  peerDeviceId?: string
+  errorsOnly: boolean
+  search: string
+  afterId?: number
+  beforeId?: number
+}
+
+export interface TrafficList {
+  events: TrafficEvent[]
+  matching: number
+  total: number
+  dropped: number
 }
 
 export interface SessionSummary {
@@ -147,6 +224,13 @@ export interface FileTransferRecord {
   tempPath: string | null
   finalPath: string | null
   error: string | null
+  protocol: string
+  itemCount: number
+  fileCount: number
+  dirCount: number
+  topLevelNames: string[]
+  retryCount: number
+  resultJson: string | null
   createdAt: number
   updatedAt: number
 }
@@ -158,6 +242,12 @@ export interface FileOfferRequest {
   fileName: string
   fileSize: number
   purpose: 'transfer' | 'filesystemDownload'
+  protocol: string
+  itemCount: number
+  fileCount: number
+  dirCount: number
+  topLevelNames: string[]
+  skippedCount: number
 }
 
 export interface SystemShareFile {
@@ -465,7 +555,25 @@ export const defaultSettings: AppSettings = {
   startMinimized: true,
   downloadPath: '',
   autoAcceptFileOffers: true,
+  developerEnabled: !isReleaseBuild,
+  recordTraffic: true,
   language: resolveLanguage(),
+}
+
+export const defaultDeveloperSnapshot: DeveloperSnapshot = {
+  routes: {
+    messageGlobal: 'auto',
+    messageDevices: {},
+    fileGlobal: 'auto',
+    fileDevices: {},
+  },
+  faults: {
+    lan: { send: null, stream: null, bandwidthKbps: 0 },
+    cloud: { send: null },
+    tunnel: { rest: null, node: null, stream: null, bandwidthKbps: 0 },
+    server: null,
+  },
+  activeItems: [],
 }
 
 export const defaultCloudStatus: CloudStatus = {

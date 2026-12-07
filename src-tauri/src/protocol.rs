@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const LAN_PROTOCOL_VERSION: &str = "1.4.0";
-pub const BUSINESS_PROTOCOL_VERSION: &str = "1.18.0";
+pub const BUSINESS_PROTOCOL_VERSION: &str = "1.19.0";
 pub const CLOUD_WEBSOCKET_PROTOCOL_VERSION: &str = "1.1.0";
 pub const TEXT_MESSAGE_TYPE: &str = "message.v1.text";
 pub const TEXT_MESSAGE_RECEIPT_TYPE: &str = "message.v1.receipt";
@@ -25,6 +25,16 @@ pub const FILE_V3_ACK_TYPE: &str = "file.v3.ack";
 pub const FILE_V3_RETRANSMIT_TYPE: &str = "file.v3.retransmit";
 pub const FILE_V3_FINISH_TYPE: &str = "file.v3.finish";
 pub const FILE_V3_DONE_TYPE: &str = "file.v3.done";
+pub const FILE_V4_OFFER_TYPE: &str = "file.v4.offer";
+pub const FILE_V4_ACCEPT_TYPE: &str = "file.v4.accept";
+pub const FILE_V4_REJECT_TYPE: &str = "file.v4.reject";
+pub const FILE_V4_READY_TYPE: &str = "file.v4.ready";
+pub const FILE_V4_ROUTE_TYPE: &str = "file.v4.route";
+pub const FILE_V4_ROUTE_FAILED_TYPE: &str = "file.v4.route-failed";
+pub const FILE_V4_CANCEL_TYPE: &str = "file.v4.cancel";
+pub const FILE_V4_RESULT_TYPE: &str = "file.v4.result";
+pub const FILE_V4_PROGRESS_TYPE: &str = "file.v4.progress";
+pub const FILE_V4_RECEIPT_TYPE: &str = "file.v4.receipt";
 pub const MUSIC_TRACK_TYPE: &str = "music.v1.track";
 pub const MUSIC_LYRIC_TYPE: &str = "music.v1.lyric";
 pub const MUSIC_PROGRESS_TYPE: &str = "music.v1.progress";
@@ -169,6 +179,131 @@ pub struct FileReadyPayload {
 pub struct FileV3ReadyPayload {
     pub session_id: String,
     pub cert_fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4TopLevelSummary {
+    pub name: String,
+    pub kind: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4OfferSummary {
+    pub top_level_count: i64,
+    pub top_level: Vec<FileV4TopLevelSummary>,
+    pub file_count: i64,
+    pub dir_count: i64,
+    pub total_bytes: i64,
+    pub skipped_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4OfferPayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub summary: FileV4OfferSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4AcceptPayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub transfer_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ReasonPayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub reason: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ReadyPayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub cert_fingerprint: String,
+    pub routes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4RoutePayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunnel_id: Option<String>,
+    pub attempt: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4RouteFailedPayload {
+    pub session_id: String,
+    pub message_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunnel_id: Option<String>,
+    pub reason: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ResultCounts {
+    pub files: i64,
+    pub dirs: i64,
+    pub succeeded_files: i64,
+    pub failed_files: i64,
+    pub failed_dirs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4Failure {
+    pub index: i64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ResultPayload {
+    pub session_id: String,
+    pub message_id: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub counts: FileV4ResultCounts,
+    pub failures: Vec<FileV4Failure>,
+    pub failures_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ProgressPayload {
+    pub session_id: String,
+    pub received_bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileV4ReceiptPayload {
+    pub session_id: String,
+    pub message_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unknown_session: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1108,6 +1243,22 @@ pub struct FsDownloadPayload {
 #[serde(rename_all = "camelCase")]
 pub struct FsUploadPayload {
     pub path: String,
+    #[serde(default, skip_serializing_if = "FsUploadKind::is_file")]
+    pub kind: FsUploadKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FsUploadKind {
+    #[default]
+    File,
+    Directory,
+}
+
+impl FsUploadKind {
+    fn is_file(&self) -> bool {
+        *self == Self::File
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1392,12 +1543,31 @@ mod tests {
     }
 
     #[test]
+    fn filesystem_upload_kind_is_strict_and_defaults_to_file() {
+        use super::FsUploadKind;
+        for (kind, expected) in [(None, FsUploadKind::File), (Some("file"), FsUploadKind::File), (Some("directory"), FsUploadKind::Directory)] {
+            let mut payload = serde_json::json!({"path": "/target"});
+            if let Some(kind) = kind { payload["kind"] = kind.into(); }
+            let decoded: FsUploadPayload = serde_json::from_value(payload).unwrap();
+            assert_eq!(decoded.kind, expected);
+            let encoded = serde_json::to_value(decoded).unwrap();
+            if expected == FsUploadKind::Directory {
+                assert_eq!(encoded["kind"], "directory");
+            } else {
+                assert!(encoded.get("kind").is_none());
+            }
+        }
+        assert!(serde_json::from_value::<FsUploadPayload>(serde_json::json!({"path": "/target", "kind": "dir"})).is_err());
+    }
+
+    #[test]
     fn serializes_filesystem_upload_messages() {
         assert_eq!(
             serde_json::json!({"type": "fs.v1.upload", "payload": {"path": "/remote/report.pdf"}}),
             serde_json::to_value(
                 BusinessEnvelope::from_payload(FS_UPLOAD_TYPE, FsUploadPayload {
                     path: "/remote/report.pdf".to_string(),
+                    kind: super::FsUploadKind::File,
                 })
                 .unwrap(),
             )

@@ -8,6 +8,10 @@ pub const LAN_PORT: u16 = 27_777;
 pub const MAX_TEXT_LENGTH: usize = 10_000;
 pub const FILE_CHUNK_SIZE: usize = 512 * 1024;
 
+fn default_developer_enabled() -> bool {
+    cfg!(debug_assertions)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -16,6 +20,8 @@ pub struct AppSettings {
     pub start_minimized: bool,
     pub download_path: String,
     pub auto_accept_file_offers: bool,
+    pub developer_enabled: bool,
+    pub record_traffic: bool,
     pub language: String,
 }
 
@@ -27,6 +33,8 @@ impl AppSettings {
             start_minimized: true,
             download_path,
             auto_accept_file_offers: true,
+            developer_enabled: default_developer_enabled(),
+            record_traffic: true,
             language: crate::i18n::default_language_code(),
         }
     }
@@ -304,6 +312,13 @@ pub struct FileTransferRecord {
     pub temp_path: Option<String>,
     pub final_path: Option<String>,
     pub error: Option<String>,
+    pub protocol: String,
+    pub item_count: i64,
+    pub file_count: i64,
+    pub dir_count: i64,
+    pub top_level_names: Vec<String>,
+    pub retry_count: i64,
+    pub result_json: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -317,6 +332,12 @@ pub struct FileOfferRequest {
     pub file_name: String,
     pub file_size: i64,
     pub purpose: String,
+    pub protocol: String,
+    pub item_count: i64,
+    pub file_count: i64,
+    pub dir_count: i64,
+    pub top_level_names: Vec<String>,
+    pub skipped_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -478,4 +499,25 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value
         .map(|item| item.trim().to_string())
         .filter(|item| !item.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn developer_settings_fields_are_required() {
+        let settings = serde_json::to_value(AppSettings::new("D:/downloads".to_string())).unwrap();
+        for field in [
+            "developerEnabled",
+            "recordTraffic",
+        ] {
+            let mut missing = settings.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<AppSettings>(missing).is_err(),
+                "{field} must be required"
+            );
+        }
+    }
 }

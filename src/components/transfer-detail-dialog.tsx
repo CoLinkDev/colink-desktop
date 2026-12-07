@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { transferDisplayName, transferErrorMessage, transferRouteLabel } from '../lib/transfer-display'
 import type { FileTransferRecord } from '../lib/types'
 import { formatBytes } from '../lib/utils'
 import { Button } from './ui/button'
@@ -37,20 +38,28 @@ export function TransferDetailDialog({ transfer, deviceName, onClose }: Transfer
   const directionLabel = transfer.direction === 'outbound'
     ? t('transfers.directionSend')
     : t('transfers.directionReceive')
-  const routeLabel = transfer.route === 'lan'
-    ? t('transfers.routeLan')
-    : transfer.route === 'cloud'
-      ? t('transfers.routeCloud')
-      : transfer.route || '-'
+  const routeLabel = transferRouteLabel(transfer.route, t)
   const localPath = transfer.finalPath || transfer.tempPath
+  const result = parseTransferResult(transfer.resultJson)
+  const displayName = transferDisplayName(transfer, t)
+  const transferError = transferErrorMessage(transfer.error, transfer.protocol, t)
+  const resultLabel = result
+    ? `${t(`transfers.status.${result.outcome === 'success' ? 'completed' : result.outcome}`, { defaultValue: result.outcome })} · ${t('transfers.failureCount', { count: result.failures.length })}`
+    : null
 
   const rows: DetailRowData[] = [
     { label: t('transfers.details.status'), value: statusLabel },
-    ...(transfer.error
-      ? [{ label: t('transfers.details.error'), value: transfer.error }]
+    ...(transferError
+      ? [{ label: t('transfers.details.error'), value: transferError }]
       : []),
     { label: t('transfers.details.time'), value: timeText },
     { label: t('transfers.details.fileSize'), value: formatBytes(transfer.fileSize) },
+    { label: t('transfers.details.protocol'), value: transfer.protocol.toUpperCase() },
+    { label: t('transfers.details.items'), value: String(transfer.itemCount) },
+    { label: t('transfers.details.retries'), value: String(transfer.retryCount) },
+    ...(resultLabel
+      ? [{ label: t('transfers.details.result'), value: resultLabel }]
+      : []),
     { label: t('transfers.details.localLocation'), value: localPath || t('common.none'), mono: true },
     { label: t('transfers.details.hashAlgorithm'), value: algorithmLabel },
     { label: t('transfers.details.hash'), value: hashLabel, mono: true },
@@ -65,7 +74,7 @@ export function TransferDetailDialog({ transfer, deviceName, onClose }: Transfer
         <div className="flex shrink-0 items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="break-words text-[16px] font-semibold text-[hsl(var(--text))] select-none">
-              {transfer.fileName || t('common.none')}
+              {displayName}
             </div>
             <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">{statusLabel}</div>
           </div>
@@ -96,6 +105,23 @@ export function TransferDetailDialog({ transfer, deviceName, onClose }: Transfer
     </div>,
     document.body,
   )
+}
+
+interface TransferResultSummary {
+  outcome: string
+  failures: Array<{ index: number; reason: string }>
+}
+
+function parseTransferResult(value: string | null): TransferResultSummary | null {
+  if (!value) return null
+  try {
+    const result = JSON.parse(value) as Partial<TransferResultSummary>
+    return typeof result.outcome === 'string' && Array.isArray(result.failures)
+      ? { outcome: result.outcome, failures: result.failures }
+      : null
+  } catch {
+    return null
+  }
 }
 
 function DetailRow({ row }: { row: DetailRowData }) {

@@ -8,6 +8,8 @@ import {
   File,
   FileText,
   FolderOpen,
+  Folder,
+  Files,
   Image,
   Info,
   LoaderCircle,
@@ -15,10 +17,12 @@ import {
   Video,
   X,
 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from './ui/button'
 import { cn, formatBytes, formatTimestamp } from '../lib/utils'
+import { showTransferRoute, transferDisplayName, transferErrorMessage, transferKind, transferProgress, transferRouteLabel } from '../lib/transfer-display'
 import type { FileOfferRequest, FileTransferRecord } from '../lib/types'
 
 interface TransferBubbleCardProps {
@@ -31,14 +35,18 @@ interface TransferBubbleCardProps {
   onDetails: (transfer: FileTransferRecord) => void
 }
 
-function fileIcon(fileName: string) {
-  const extension = fileName.split('.').pop()?.toLowerCase() ?? ''
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(extension)) return Image
-  if (['mp3', 'wav', 'flac', 'm4a', 'ogg'].includes(extension)) return Music
-  if (['mp4', 'mov', 'mkv', 'webm', 'avi'].includes(extension)) return Video
-  if (['zip', '7z', 'rar', 'tar', 'gz', 'bz2'].includes(extension)) return Archive
-  if (['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(extension)) return FileText
-  return File
+function TransferFileIcon({ transfer }: { transfer: FileTransferRecord | FileOfferRequest }) {
+  const extension = transfer.fileName.split('.').pop()?.toLowerCase() ?? ''
+  const className = 'h-4 w-4'
+  const kind = transferKind(transfer)
+  if (kind === 'collection') return <Files className={className} />
+  if (kind === 'folder') return <Folder className={className} />
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(extension)) return <Image className={className} />
+  if (['mp3', 'wav', 'flac', 'm4a', 'ogg'].includes(extension)) return <Music className={className} />
+  if (['mp4', 'mov', 'mkv', 'webm', 'avi'].includes(extension)) return <Video className={className} />
+  if (['zip', '7z', 'rar', 'tar', 'gz', 'bz2'].includes(extension)) return <Archive className={className} />
+  if (['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(extension)) return <FileText className={className} />
+  return <File className={className} />
 }
 
 export function TransferBubbleCard({
@@ -51,20 +59,27 @@ export function TransferBubbleCard({
   onDetails,
 }: TransferBubbleCardProps) {
   const { t } = useTranslation()
-  const Icon = fileIcon(transfer.fileName)
-  const active = ['offered', 'sending', 'receiving'].includes(transfer.status)
-  const inFlight = transfer.status === 'sending' || transfer.status === 'receiving'
-  const completed = transfer.status === 'completed'
+  const active = [
+    'offered',
+    'pending',
+    'waiting',
+    'connectingLan',
+    'connectingTunnel',
+    'transferring',
+    'serving',
+    'publishing',
+    'finalizing',
+    'sending',
+    'receiving',
+  ].includes(transfer.status)
+  const inFlight = ['transferring', 'sending', 'receiving'].includes(transfer.status)
+  const completed = ['completed', 'partial'].includes(transfer.status)
   const failed = ['failed', 'cancelled', 'rejected'].includes(transfer.status)
-  const progress = transfer.fileSize > 0
-    ? Math.max(0, Math.min(1, transfer.transferredBytes / transfer.fileSize))
-    : 0
+  const progress = transferProgress(transfer)
   const statusLabel = t(`transfers.status.${transfer.status}`, { defaultValue: transfer.status })
-  const routeLabel = transfer.route === 'lan'
-    ? t('transfers.routeLan')
-    : transfer.route === 'cloud'
-      ? t('transfers.routeCloud')
-      : transfer.route || '-'
+  const displayName = transferDisplayName(transfer, t)
+  const transferError = transferErrorMessage(transfer.error, transfer.protocol, t)
+  const routeLabel = transferRouteLabel(transfer.route, t)
   const canOpen = transfer.direction === 'inbound' && completed && Boolean(transfer.finalPath)
 
   return (
@@ -76,19 +91,23 @@ export function TransferBubbleCard({
     )}>
       <div className="flex items-start gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))]">
-          <Icon className="h-4 w-4" />
+          <TransferFileIcon transfer={transfer} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-semibold text-[hsl(var(--text))]" title={transfer.fileName}>
-                {transfer.fileName}
+              <div className="truncate text-[13px] font-semibold text-[hsl(var(--text))]" title={displayName}>
+                {displayName}
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted))]">
                 {transfer.direction === 'outbound' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
                 <span>{formatBytes(transfer.fileSize)}</span>
-                <span>·</span>
-                <span>{routeLabel}</span>
+                {showTransferRoute(transfer) && (
+                  <>
+                    <span>·</span>
+                    <span>{routeLabel}</span>
+                  </>
+                )}
               </div>
             </div>
             <Button aria-label={t('transfers.detailsTitle')} className="h-7 w-7 shrink-0 px-0" onClick={() => onDetails(transfer)} size="sm" title={t('transfers.detailsTitle')} variant="ghost">
@@ -100,8 +119,8 @@ export function TransferBubbleCard({
             <span className={cn(
               'truncate font-medium',
               completed ? 'text-[hsl(var(--success))]' : failed ? 'text-[hsl(var(--danger))]' : 'text-[hsl(var(--text-secondary))]',
-            )} title={failed ? (transfer.error || statusLabel) : statusLabel}>
-              {failed ? (transfer.error || statusLabel) : statusLabel}
+            )} title={failed ? (transferError || statusLabel) : statusLabel}>
+              {failed ? (transferError || statusLabel) : statusLabel}
             </span>
             <span className="shrink-0 text-[hsl(var(--muted))]">
               {formatBytes(transfer.transferredBytes)} / {formatBytes(transfer.fileSize)}
@@ -146,24 +165,46 @@ interface FileOfferBubbleProps {
   request: FileOfferRequest
   timestamp: number
   acting: boolean
-  onRespond: (request: FileOfferRequest, accepted: boolean) => void
+  onRespond: (request: FileOfferRequest, accepted: boolean, destination?: string) => void
+  onChooseDestination: () => Promise<string | null>
 }
 
-export function FileOfferBubble({ request, timestamp, acting, onRespond }: FileOfferBubbleProps) {
+export function FileOfferBubble({ request, timestamp, acting, onRespond, onChooseDestination }: FileOfferBubbleProps) {
   const { t, i18n } = useTranslation()
+  const [destination, setDestination] = useState<string | null>(null)
+  const displayName = transferDisplayName(request, t)
   return (
     <div className="max-w-[min(88%,560px)] rounded-2xl rounded-bl-md border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.45)] px-3.5 py-3 shadow-sm">
       <div className="flex items-start gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))] text-[hsl(var(--accent))]"><ArrowDown className="h-4 w-4" /></div>
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))] text-[hsl(var(--accent))]"><TransferFileIcon transfer={request} /></div>
         <div className="min-w-0 flex-1">
           <div className="text-[12px] font-medium text-[hsl(var(--text-secondary))]">{t('fileOffers.description', { name: request.deviceName || request.deviceId })}</div>
-          <div className="mt-2 truncate text-[13px] font-semibold text-[hsl(var(--text))]" title={request.fileName}>{request.fileName}</div>
-          <div className="mt-1 text-[11px] text-[hsl(var(--muted))]">{formatBytes(request.fileSize)}</div>
+          <div className="mt-2 truncate text-[13px] font-semibold text-[hsl(var(--text))]" title={displayName}>{displayName}</div>
+          <div className="mt-1 text-[11px] text-[hsl(var(--muted))]">
+            {formatBytes(request.fileSize)}
+            {request.itemCount > 1 ? ` · ${t('files.itemCount', { count: request.itemCount })}` : ''}
+          </div>
+          {destination && (
+            <div className="mt-1 truncate text-[11px] text-[hsl(var(--text-secondary))]" title={destination}>
+              {destination}
+            </div>
+          )}
           <div className="mt-3 flex items-center justify-between gap-2">
             <span className="text-[10px] text-[hsl(var(--muted))]">{formatTimestamp(timestamp, i18n.language)}</span>
             <div className="flex gap-2">
               <Button disabled={acting} onClick={() => onRespond(request, false)} size="sm" variant="secondary">{t('common.cancel')}</Button>
-              <Button disabled={acting} onClick={() => onRespond(request, true)} size="sm">{acting ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}{t('fileOffers.accept')}</Button>
+              <Button
+                disabled={acting}
+                onClick={() => void onChooseDestination().then((selected) => {
+                  if (selected) setDestination(selected)
+                })}
+                size="sm"
+                variant="secondary"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t('fileOffers.changeDestination')}
+              </Button>
+              <Button disabled={acting} onClick={() => onRespond(request, true, destination ?? undefined)} size="sm">{acting ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}{t('fileOffers.accept')}</Button>
             </div>
           </div>
         </div>

@@ -19,6 +19,7 @@ import {
   FileVideo,
   Folder,
   FolderOpen,
+  FolderUp,
   HardDrive,
   LoaderCircle,
   LockKeyhole,
@@ -37,6 +38,7 @@ import {
   listRemoteFilesystemUploads,
   listRemoteFilesystemRoots,
   openReceivedFile,
+  pickFolders,
   revealReceivedFile,
   uploadRemoteFilesystemFile,
 } from '../lib/api'
@@ -116,7 +118,7 @@ export function FilesPage() {
         setLoading(false)
       }
     }
-  }, [selectedDeviceId])
+  }, [selectedDeviceId, t])
 
   const loadDirectory = useCallback(async (path: string, append = false) => {
     if (!selectedDeviceId) {
@@ -168,7 +170,7 @@ export function FilesPage() {
         }
       }
     }
-  }, [entries.length, selectedDeviceId])
+  }, [entries.length, selectedDeviceId, t])
 
   const refresh = useCallback(() => {
     if (currentPath) {
@@ -181,18 +183,24 @@ export function FilesPage() {
   useEffect(() => {
     generationRef.current += 1
     if (!selectedDeviceKey) {
-      setRoots([])
-      setEntries([])
-      setCurrentPath(null)
-      setTotal(0)
-      setHasMore(false)
-      setUnsupported(false)
-      setError(null)
-      setLoading(false)
-      setLoadingMore(false)
-      return
+      let disposed = false
+      void Promise.resolve().then(() => {
+        if (disposed) return
+        setRoots([])
+        setEntries([])
+        setCurrentPath(null)
+        setTotal(0)
+        setHasMore(false)
+        setUnsupported(false)
+        setError(null)
+        setLoading(false)
+        setLoadingMore(false)
+      })
+      return () => {
+        disposed = true
+      }
     }
-    void loadRoots()
+    void Promise.resolve().then(loadRoots)
   }, [loadRoots, selectedDeviceKey])
 
   useEffect(() => {
@@ -316,6 +324,22 @@ export function FilesPage() {
     }
   }, [currentPath, pickFiles, selectedDeviceId, t])
 
+  const requestFolderUpload = useCallback(async () => {
+    if (!selectedDeviceId || !currentPath) return
+    try {
+      const paths = await pickFolders(true)
+      for (const sourcePath of paths) {
+        const name = sourcePath.split(/[\\/]/).filter(Boolean).at(-1)
+        if (name) {
+          const upload = await uploadRemoteFilesystemFile(selectedDeviceId, remoteChild(currentPath, name), sourcePath)
+          setUploads((current) => mergeUpload(current, upload))
+        }
+      }
+    } catch (requestError) {
+      setError(remoteFilesystemErrorMessage(requestError, t))
+    }
+  }, [currentPath, selectedDeviceId, t])
+
   const requestUploadCancel = useCallback((fileId: string) => {
     void cancelTransfer(fileId).catch((requestError) => {
       setError(remoteFilesystemErrorMessage(requestError, t))
@@ -336,6 +360,16 @@ export function FilesPage() {
           <Upload className="h-4 w-4" />
         </button>
         <button
+          aria-label={t('transfers.selectFolderBtn')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
+          disabled={!selectedDevice || !currentPath || loading || loadingMore || unsupported}
+          onClick={() => void requestFolderUpload()}
+          title={t('transfers.selectFolderBtn')}
+          type="button"
+        >
+          <FolderUp className="h-4 w-4" />
+        </button>
+        <button
           aria-label={t('common.refresh')}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
           disabled={!selectedDevice || loading || loadingMore || unsupported}
@@ -348,7 +382,7 @@ export function FilesPage() {
       </div>,
     )
     return () => setHeaderActions(null)
-  }, [currentPath, loading, loadingMore, refresh, requestUpload, selectedDevice, setHeaderActions, t, unsupported])
+  }, [currentPath, loading, loadingMore, refresh, requestFolderUpload, requestUpload, selectedDevice, setHeaderActions, t, unsupported])
 
   function navigateUp() {
     const parent = currentPath ? remoteParent(currentPath) : null
@@ -659,18 +693,18 @@ function FileEntryRow({
   const sessionId = download?.sessionId
   const transfer = sessionId ? transfers.find((item) => item.fileId === sessionId) : undefined
   const hasDownloadError = Boolean(download?.error)
-  const failed = hasDownloadError || ['failed', 'rejected', 'cancelled'].includes(transfer?.status ?? '')
+  const failed = hasDownloadError || ['failed', 'partial', 'rejected', 'cancelled'].includes(transfer?.status ?? '')
   const completed = transfer?.status === 'completed'
-  const terminal = completed || transfer?.status === 'unconfirmed'
+  const terminal = completed || ['partial', 'unconfirmed'].includes(transfer?.status ?? '')
   const waitingForOffer = Boolean(download) && !sessionId && !hasDownloadError
   const waitingForApproval = Boolean(sessionId) && !transfer && !hasDownloadError
   const active = Boolean(transfer) && !failed && !terminal
   const uploadSessionId = upload?.sessionId
   const uploadTransfer = uploadSessionId ? transfers.find((item) => item.fileId === uploadSessionId) : undefined
   const uploadStatus = uploadTransfer?.status
-  const uploadFailed = Boolean(upload?.error) || ['failed', 'rejected', 'cancelled'].includes(uploadStatus ?? '')
+  const uploadFailed = Boolean(upload?.error) || ['failed', 'partial', 'rejected', 'cancelled'].includes(uploadStatus ?? '')
   const uploadCompleted = uploadStatus === 'completed'
-  const uploadTerminal = uploadCompleted || uploadStatus === 'unconfirmed'
+  const uploadTerminal = uploadCompleted || ['partial', 'unconfirmed'].includes(uploadStatus ?? '')
   const uploadWaitingForOffer = Boolean(upload) && !uploadSessionId && !upload?.error
   const uploadWaitingForApproval = Boolean(uploadSessionId) && !uploadTransfer && !upload?.error
   const uploadActive = Boolean(uploadTransfer) && !uploadFailed && !uploadTerminal
@@ -729,9 +763,8 @@ function FileEntryRow({
       </td>
       <td className="px-4 py-3.5 text-[12px] text-[hsl(var(--muted))]">{entry.modified ? formatTimestamp(entry.modified) : '—'}</td>
       <td className="px-4 py-3.5 text-right text-[12px] text-[hsl(var(--muted))]">{hasByteCount(entry.size) ? formatBytes(entry.size) : '—'}</td>
-      <td className="px-5 py-3.5">
-        {entry.kind === 'file' && (
-          <div className="flex justify-end gap-1.5">
+      <td className="px-5 py-3.5" onClick={(event) => event.stopPropagation()}>
+        <div className="flex justify-end gap-1.5">
             {upload ? (
               <>
                 {(uploadActive || uploadWaitingForOffer || uploadWaitingForApproval) && (
@@ -754,7 +787,6 @@ function FileEntryRow({
               <ActionButton icon={Download} label={t('files.download')} onClick={onDownload} />
             )}
           </div>
-        )}
       </td>
     </tr>
   )
@@ -775,24 +807,20 @@ function ActionButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label:
 }
 
 function EntryIcon({ entry }: { entry: RemoteFilesystemEntry }) {
-  const Icon = iconForEntry(entry)
-  return <Icon className="h-4 w-4" />
+  const className = 'h-4 w-4'
+  if (entry.kind === 'directory') return <Folder className={className} />
+  const extension = entry.name.split('.').pop()?.toLowerCase() ?? ''
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) return <FileImage className={className} />
+  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', '3gp'].includes(extension)) return <FileVideo className={className} />
+  if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'wma'].includes(extension)) return <FileAudio className={className} />
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(extension)) return <Archive className={className} />
+  if (['kt', 'java', 'py', 'js', 'ts', 'tsx', 'html', 'css', 'json', 'xml', 'cpp', 'c', 'sh', 'bat'].includes(extension)) return <FileCode2 className={className} />
+  if (['pdf', 'doc', 'docx', 'txt', 'rtf', 'odt', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'odp'].includes(extension)) return <FileText className={className} />
+  return <File className={className} />
 }
 
 function EmptyContent({ message }: { message: string }) {
   return <div className="py-20 text-center text-[13px] text-[hsl(var(--muted))]">{message}</div>
-}
-
-function iconForEntry(entry: RemoteFilesystemEntry) {
-  if (entry.kind === 'directory') return Folder
-  const extension = entry.name.split('.').pop()?.toLowerCase() ?? ''
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) return FileImage
-  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', '3gp'].includes(extension)) return FileVideo
-  if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'wma'].includes(extension)) return FileAudio
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(extension)) return Archive
-  if (['kt', 'java', 'py', 'js', 'ts', 'tsx', 'html', 'css', 'json', 'xml', 'cpp', 'c', 'sh', 'bat'].includes(extension)) return FileCode2
-  if (['pdf', 'doc', 'docx', 'txt', 'rtf', 'odt', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'odp'].includes(extension)) return FileText
-  return File
 }
 
 function downloadStatus(
@@ -890,7 +918,7 @@ function remoteFilesystemErrorMessage(error: unknown, t: TFunction) {
   const message = readErrorMessage(error)
   const match = /^colink:fs\.([a-z_]+)\.v1$/.exec(message)
   if (!match) {
-    return message || t('files.errors.generic')
+    return t('files.errors.generic')
   }
   return t(`files.errors.${match[1]}`, { defaultValue: t('files.errors.generic') })
 }

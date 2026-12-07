@@ -1,8 +1,8 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowUpDown, Camera, Cast, Computer, FolderOpen, Laptop, LogIn, LogOut, Moon, Save, Settings2, SquarePen, Sun, Terminal } from 'lucide-react'
+import { ArrowUpDown, Camera, Cast, Code2, Computer, FolderOpen, Laptop, LogIn, LogOut, Moon, Save, Settings2, SquarePen, Sun, Terminal } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { PropsWithChildren } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { NavLink, useNavigate, useLocation, useBlocker } from 'react-router-dom'
 import { createPortal } from 'react-dom'
@@ -14,6 +14,7 @@ import { useAppState, readErrorMessage } from '../hooks/use-app-state'
 import { cn } from '../lib/utils'
 import { AuthDialog } from './auth-dialog'
 import { DestinationDeviceDialog } from './destination-device-dialog'
+import { DeveloperActivePopup } from './developer-active-popup'
 import { FileOfferDialog } from './file-offer-dialog'
 import { Button } from './ui/button'
 
@@ -28,10 +29,12 @@ export function AppLayout({ children }: PropsWithChildren) {
     theme,
     setTheme,
     settingsDirty,
+    settings,
     notesDraftDirty,
     notesDraftBusy,
     discardNotesDraft,
     terminalSessionActive,
+    trafficStayOnPage,
     headerActions,
   } = useAppState()
   const { t } = useTranslation()
@@ -61,9 +64,15 @@ export function AppLayout({ children }: PropsWithChildren) {
 
   const terminalRouteActive = terminalSessionActive && location.pathname === '/terminal'
   const notesRouteBlocked = (notesDraftDirty || notesDraftBusy) && location.pathname === '/notes'
+  const trafficStayBlocked = trafficStayOnPage && location.pathname === '/developer/traffic'
+  const trafficStayBlockedRef = useRef(trafficStayBlocked)
+  useEffect(() => {
+    trafficStayBlockedRef.current = trafficStayBlocked
+  }, [trafficStayBlocked])
+
   const blocker = useBlocker(({ nextLocation }) =>
     nextLocation.pathname !== location.pathname && (
-      (settingsDirty && isSettingsRoute) || terminalRouteActive || notesRouteBlocked
+      trafficStayBlocked || (settingsDirty && isSettingsRoute) || terminalRouteActive || notesRouteBlocked
     )
   )
 
@@ -81,6 +90,10 @@ export function AppLayout({ children }: PropsWithChildren) {
   }
 
   useEffect(() => {
+    if (blocker.state === 'blocked' && trafficStayBlocked) {
+      blocker.reset()
+      return
+    }
     if (
       blocker.state === 'blocked' &&
       location.pathname === '/notes' &&
@@ -89,7 +102,7 @@ export function AppLayout({ children }: PropsWithChildren) {
     ) {
       blocker.proceed()
     }
-  }, [blocker, location.pathname, notesDraftBusy, notesDraftDirty])
+  }, [blocker, location.pathname, notesDraftBusy, notesDraftDirty, trafficStayBlocked])
 
   useEffect(() => {
     let unlisten: (() => void) | null = null
@@ -97,6 +110,7 @@ export function AppLayout({ children }: PropsWithChildren) {
     void (async () => {
       try {
         unlisten = await listen<string>('shell-navigate', (event) => {
+          if (trafficStayBlockedRef.current) return
           navigate(event.payload)
         })
       } catch {
@@ -148,6 +162,13 @@ export function AppLayout({ children }: PropsWithChildren) {
           title: t('nav.settings'),
           description: t('navDesc.settings'),
           icon: Settings2,
+        }
+      case '/developer':
+      case '/developer/traffic':
+        return {
+          title: t('developer.title'),
+          description: t('developer.description'),
+          icon: Code2,
         }
       case '/castboard':
         return {
@@ -207,6 +228,9 @@ export function AppLayout({ children }: PropsWithChildren) {
           <SidebarLink icon={Terminal} label={t('nav.terminal')} to="/terminal" />
           <SidebarLink icon={Camera} label={t('nav.camera')} to="/camera" />
           <SidebarLink icon={Settings2} label={t('nav.settings')} to="/settings" />
+          {settings.developerEnabled && (
+            <SidebarLink icon={Code2} label={t('nav.developer')} to="/developer" />
+          )}
         </nav>
 
         {/* Bottom area */}
@@ -350,6 +374,8 @@ export function AppLayout({ children }: PropsWithChildren) {
       </div>
     </div>
 
+      <DeveloperActivePopup />
+
       {/* Theme Modal */}
       {showThemeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
@@ -427,7 +453,7 @@ export function AppLayout({ children }: PropsWithChildren) {
         document.body,
       )}
 
-      {blocker.state === 'blocked' && createPortal(
+      {blocker.state === 'blocked' && !trafficStayBlocked && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
             <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">

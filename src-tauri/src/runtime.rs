@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 mod camera;
 mod camera_capture;
+pub(crate) mod file_v4;
 mod filesystem;
 mod progress;
 mod route;
@@ -100,7 +101,7 @@ pub const FILE_OFFER_REQUESTED_EVENT: &str = "file-offer-requested";
 pub const FILE_OFFER_ENDED_EVENT: &str = "file-offer-ended";
 pub const REMOTE_FILESYSTEM_DOWNLOADS_UPDATED_EVENT: &str = "remote-filesystem-downloads-updated";
 pub const REMOTE_FILESYSTEM_UPLOADS_UPDATED_EVENT: &str = "remote-filesystem-uploads-updated";
-const TRANSFER_PROGRESS_INTERVAL_MS: i64 = 500;
+pub(crate) const TRANSFER_PROGRESS_INTERVAL_MS: i64 = 500;
 const FILE_ACK_INTERVAL_CHUNKS: i64 = 7;
 const LAN_SEND_WINDOW_CHUNKS: i64 = 8;
 const RELAY_SEND_WINDOW_CHUNKS: i64 = FILE_ACK_INTERVAL_CHUNKS;
@@ -125,6 +126,7 @@ struct RuntimeInner {
     terminal: TerminalManager,
     camera: CameraManager,
     camera_capture: CameraCaptureService,
+    file_v4: file_v4::FileV4Runtime,
     indicator: TrayIndicator,
     state: Mutex<RuntimeState>,
 }
@@ -232,7 +234,6 @@ pub(super) struct PendingFilesystemRequest {
 
 pub(super) struct PendingFilesystemUpload {
     pub(super) device_id: String,
-    pub(super) route: String,
     pub(super) destination: filesystem::FilesystemUploadDestination,
 }
 
@@ -241,16 +242,31 @@ impl AppRuntime {
         app: AppHandle,
         database: Database,
         http: HttpClient,
+        developer: crate::developer::DeveloperState,
     ) -> (Self, CloudConnectionManager) {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let lan = LanManager::new(database.clone(), event_tx.clone());
+        let lan = LanManager::new(database.clone(), event_tx.clone()).with_developer(developer.clone());
         let cloud = CloudConnectionManager::new(
             app.clone(),
             database.clone(),
             http.clone(),
             event_tx.clone(),
         );
-        let transport = TransportManager::new(database.clone(), lan.clone(), cloud.clone());
+        let transport = TransportManager::new(
+            database.clone(),
+            lan.clone(),
+            cloud.clone(),
+            developer.clone(),
+        );
+        let file_v4 = file_v4::FileV4Runtime::new(
+            app.clone(),
+            database.clone(),
+            lan.clone(),
+            cloud.clone(),
+            http.clone(),
+            transport.clone(),
+            developer,
+        );
         let indicator = TrayIndicator::new(app.clone());
         let music = MusicService::new(
             app.clone(),
@@ -271,6 +287,7 @@ impl AppRuntime {
                 terminal: TerminalManager::new(),
                 camera: CameraManager::new(),
                 camera_capture: CameraCaptureService::new(event_tx.clone()),
+                file_v4,
                 indicator,
                 state: Mutex::new(RuntimeState {
                     outgoing_files: HashMap::new(),
@@ -388,10 +405,10 @@ impl AppRuntime {
     pub async fn send_text(&self, payload: SendTextPayload) -> AppResult<TextMessageRecord> {
         let text = payload.text.trim().to_string();
         if text.is_empty() {
-            return Err(AppError::message(self.user_text(TextKey::MessageEmpty)));
+            return Err(AppError::localized(self.user_text(TextKey::MessageEmpty)));
         }
         if text.chars().count() > MAX_TEXT_LENGTH {
-            return Err(AppError::message(self.user_text(TextKey::MessageTooLong)));
+            return Err(AppError::localized(self.user_text(TextKey::MessageTooLong)));
         }
 
         let message_id = Uuid::new_v4().to_string();
@@ -427,6 +444,19 @@ impl AppRuntime {
             dialog.pick_files().unwrap_or_default()
         } else {
             dialog.pick_file().into_iter().collect()
+        };
+        Ok(paths
+            .into_iter()
+            .map(|item| item.to_string_lossy().to_string())
+            .collect())
+    }
+
+    pub fn pick_folder_paths(&self, multiple: bool) -> AppResult<Vec<String>> {
+        let dialog = FileDialog::new();
+        let paths = if multiple {
+            dialog.pick_folders().unwrap_or_default()
+        } else {
+            dialog.pick_folder().into_iter().collect()
         };
         Ok(paths
             .into_iter()
@@ -927,6 +957,42 @@ impl AppRuntime {
         message: BusinessEnvelope,
     ) {
         self.inner.indicator.trigger(&message.message_type);
+        if message.message_type.starts_with("file.v4.") {
+            let is_offer = message.message_type == crate::protocol::FILE_V4_OFFER_TYPE;
+            let correlation = correlation_id.as_deref().or(envelope_id.as_deref());
+            let filesystem_download_id = is_offer
+                .then(|| {
+                    message
+                        .payload
+                        .get("sessionId")
+                        .and_then(|value| value.as_str())
+                })
+                .flatten()
+                .and_then(|session_id| {
+                    self.associate_remote_filesystem_file_offer(from, correlation, session_id)
+                });
+            let filesystem_upload = is_offer
+                .then(|| self.consume_filesystem_upload(from, correlation))
+                .flatten();
+            let purpose = (filesystem_download_id.is_some() || filesystem_upload.is_some())
+                .then(|| "filesystemDownload".to_string());
+            let filesystem_request_id = filesystem_download_id.clone();
+            if let Err(error) = self
+                .inner
+                .file_v4
+                .handle(from, correlation_id, filesystem_upload, purpose, message)
+                .await
+            {
+                if let Some(request_id) = filesystem_request_id {
+                    self.fail_remote_filesystem_download(
+                        &request_id,
+                        self.user_text(crate::i18n::TextKey::TransferGeneric),
+                    );
+                }
+                tracing::warn!(%from, %error, "file.v4 message handling failed");
+            }
+            return;
+        }
         match message.message_type.as_str() {
             TEXT_MESSAGE_TYPE => {
                 if let Ok(payload) = serde_json::from_value::<TextMessagePayload>(message.payload) {
@@ -1676,7 +1742,7 @@ impl AppRuntime {
     ) -> AppResult<()> {
         let settings =
             self.inner.database.load_settings()?.ok_or_else(|| {
-                AppError::message(self.user_text(TextKey::SettingsNotInitialized))
+                AppError::localized(self.user_text(TextKey::SettingsNotInitialized))
             })?;
         let title = i18n::message(&settings.language, title_key, title_args);
         self.inner
@@ -1765,6 +1831,10 @@ impl AppRuntime {
             &self.inner.lan.peer_endpoints(),
         )?;
         Ok(devices)
+    }
+
+    pub fn developer_disconnect_lan(&self, device_id: Option<&str>) -> usize {
+        self.inner.lan.disconnect_for_developer(device_id)
     }
 
     pub fn lan_is_active(&self) -> bool {

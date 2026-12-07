@@ -220,7 +220,7 @@ export function DeviceSidebar(props: DeviceSidebarProps) {
 
       {devices.length === 0 ? (
         <div className="px-1 py-8 text-center text-[13px] text-[hsl(var(--muted))]">
-          {emptyText ?? t('common.empty', { defaultValue: 'No devices' })}
+          {emptyText ?? t('common.empty')}
         </div>
       ) : (
         <div className="space-y-1">

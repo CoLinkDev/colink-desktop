@@ -1,5 +1,13 @@
 use std::path::PathBuf;
 
+mod traffic;
+
+#[cfg(test)]
+mod transfer_counts_tests;
+
+#[cfg(test)]
+mod transfer_names_tests;
+
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -154,6 +162,41 @@ const MIGRATIONS: &[Migration] = &[
         name: "add_text_delivery_receipts_and_unconfirmed_transfers",
         run: migrate_25_add_text_delivery_receipts,
     },
+    Migration {
+        version: 26,
+        name: "add_file_transfer_v4_session_metadata",
+        run: migrate_26_add_file_transfer_v4_session_metadata,
+    },
+    Migration {
+        version: 27,
+        name: "add_traffic_monitor",
+        run: migrate_27_add_traffic_monitor,
+    },
+    Migration {
+        version: 28,
+        name: "add_developer_settings_fields",
+        run: migrate_28_add_developer_settings_fields,
+    },
+    Migration {
+        version: 29,
+        name: "map_traffic_categories_to_transports",
+        run: migrate_29_map_traffic_categories_to_transports,
+    },
+    Migration {
+        version: 30,
+        name: "remove_include_message_bodies_setting",
+        run: migrate_30_remove_include_message_bodies_setting,
+    },
+    Migration {
+        version: 31,
+        name: "add_file_transfer_counts",
+        run: migrate_31_add_file_transfer_counts,
+    },
+    Migration {
+        version: 32,
+        name: "add_file_transfer_top_level_names",
+        run: migrate_32_add_file_transfer_top_level_names,
+    },
 ];
 
 const BASELINE_SCHEMA_SQL: &str = "
@@ -284,7 +327,8 @@ impl Database {
 
     pub fn initialize(&self) -> AppResult<()> {
         let mut connection = self.open()?;
-        run_migrations(&mut connection)
+        run_migrations(&mut connection)?;
+        validate_transfer_records(&connection)
     }
 
     pub fn ensure_settings(&self, default_settings: AppSettings) -> AppResult<AppSettings> {
@@ -302,6 +346,69 @@ impl Database {
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<()> {
         self.save_record(SETTINGS_KEY, &settings.clone().normalize())
+    }
+
+    pub fn insert_traffic_events(
+        &self,
+        events: &[crate::developer::TrafficEvent],
+    ) -> AppResult<()> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.open()?;
+        let transaction = connection.transaction()?;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO traffic_events
+                 (created_at, direction, category, peer_device_id, peer_name, route, kind,
+                  size_bytes, status, duration_ms, attempt, correlation_id, session_id, detail, body)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?;
+            for event in events {
+                statement.execute(params![
+                    event.created_at,
+                    event.direction,
+                    event.category,
+                    event.peer_device_id,
+                    event.peer_name,
+                    event.route,
+                    event.kind,
+                    event.size_bytes,
+                    event.status,
+                    event.duration_ms,
+                    event.attempt,
+                    event.correlation_id,
+                    event.session_id,
+                    event.detail,
+                    event.body,
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn count_traffic_events(&self) -> AppResult<i64> {
+        self.open()?.query_row("SELECT COUNT(*) FROM traffic_events", [], |row| row.get(0)).map_err(Into::into)
+    }
+
+    pub fn clear_traffic_events(&self) -> AppResult<()> {
+        self.open()?.execute("DELETE FROM traffic_events", [])?;
+        Ok(())
+    }
+
+    pub fn trim_traffic_events(&self, now_ms: i64) -> AppResult<()> {
+        let connection = self.open()?;
+        connection.execute(
+            "DELETE FROM traffic_events WHERE created_at < ?",
+            [now_ms.saturating_sub(7 * 24 * 60 * 60 * 1000)],
+        )?;
+        connection.execute(
+            "DELETE FROM traffic_events WHERE id NOT IN
+             (SELECT id FROM traffic_events ORDER BY created_at DESC, id DESC LIMIT 50000)",
+            [],
+        )?;
+        Ok(())
     }
 
     pub fn load_session(&self) -> AppResult<Option<SessionRecord>> {
@@ -650,8 +757,15 @@ impl Database {
                 temp_path,
                 final_path,
                 error,
+                protocol,
+                item_count,
+                retry_count,
+                result_json,
                 created_at,
-                updated_at
+                updated_at,
+                file_count,
+                dir_count,
+                top_level_names
             FROM file_transfers
             ORDER BY updated_at DESC
             LIMIT ?1
@@ -691,8 +805,15 @@ impl Database {
                     temp_path,
                     final_path,
                     error,
+                    protocol,
+                    item_count,
+                    retry_count,
+                    result_json,
                     created_at,
-                    updated_at
+                    updated_at,
+                    file_count,
+                    dir_count,
+                    top_level_names
                 FROM file_transfers
                 WHERE file_id = ?1
                 ",
@@ -704,6 +825,7 @@ impl Database {
     }
 
     pub fn save_transfer(&self, transfer: &FileTransferRecord) -> AppResult<()> {
+        validate_transfer_counts(transfer)?;
         let connection = self.open()?;
         connection.execute(
             "
@@ -721,10 +843,17 @@ impl Database {
                 temp_path,
                 final_path,
                 error,
+                protocol,
+                item_count,
+                retry_count,
+                result_json,
                 created_at,
-                updated_at
+                updated_at,
+                file_count,
+                dir_count,
+                top_level_names
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
             ON CONFLICT(file_id) DO UPDATE SET
                 device_id = excluded.device_id,
                 direction = excluded.direction,
@@ -738,6 +867,13 @@ impl Database {
                 temp_path = excluded.temp_path,
                 final_path = excluded.final_path,
                 error = excluded.error,
+                protocol = excluded.protocol,
+                item_count = excluded.item_count,
+                file_count = excluded.file_count,
+                dir_count = excluded.dir_count,
+                top_level_names = excluded.top_level_names,
+                retry_count = excluded.retry_count,
+                result_json = excluded.result_json,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at
             ",
@@ -755,8 +891,15 @@ impl Database {
                 transfer.temp_path,
                 transfer.final_path,
                 transfer.error,
+                transfer.protocol,
+                transfer.item_count,
+                transfer.retry_count,
+                transfer.result_json,
                 transfer.created_at,
-                transfer.updated_at
+                transfer.updated_at,
+                transfer.file_count,
+                transfer.dir_count,
+                serde_json::to_string(&transfer.top_level_names)?
             ],
         )?;
         Ok(())
@@ -802,8 +945,15 @@ impl Database {
                 temp_path,
                 final_path,
                 error,
+                protocol,
+                item_count,
+                retry_count,
+                result_json,
                 created_at,
-                updated_at
+                updated_at,
+                file_count,
+                dir_count,
+                top_level_names
             FROM file_transfers
             WHERE status IN ('pending', 'offered', 'sending', 'receiving')
             ORDER BY updated_at DESC
@@ -897,8 +1047,33 @@ impl Database {
     }
 }
 
+fn validate_transfer_records(connection: &Connection) -> AppResult<()> {
+    let mut statement = connection.prepare(
+        "SELECT file_id, device_id, direction, file_name, file_size, transferred_bytes,
+                total_chunks, status, checksum, route, temp_path, final_path, error,
+                protocol, item_count, retry_count, result_json, created_at, updated_at,
+                file_count, dir_count, top_level_names FROM file_transfers",
+    )?;
+    for record in statement.query_map([], map_file_transfer_row)? {
+        validate_transfer_counts(&record?)?;
+    }
+    Ok(())
+}
+
+fn validate_transfer_counts(record: &FileTransferRecord) -> AppResult<()> {
+    if record.item_count < 1 || record.file_count < 0 || record.dir_count < 0
+        || record.file_count.checked_add(record.dir_count).is_none_or(|total| total < record.item_count)
+    {
+        return Err(AppError::message("invalid persisted transfer counts"));
+    }
+    if record.top_level_names.len() > 32 || record.top_level_names.len() as i64 > record.item_count {
+        return Err(AppError::message("invalid persisted transfer names"));
+    }
+    Ok(())
+}
+
 fn map_file_transfer_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileTransferRecord> {
-    Ok(FileTransferRecord {
+    let record = FileTransferRecord {
         file_id: row.get(0)?,
         device_id: row.get(1)?,
         direction: row.get(2)?,
@@ -912,9 +1087,22 @@ fn map_file_transfer_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileTransf
         temp_path: row.get(10)?,
         final_path: row.get(11)?,
         error: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
-    })
+        protocol: row.get(13)?,
+        item_count: row.get(14)?,
+        retry_count: row.get(15)?,
+        result_json: row.get(16)?,
+        created_at: row.get(17)?,
+        updated_at: row.get(18)?,
+        file_count: row.get(19)?,
+        dir_count: row.get(20)?,
+        top_level_names: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(21)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(21, rusqlite::types::Type::Text, Box::new(error))
+        })?,
+    };
+    validate_transfer_counts(&record).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(21, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    Ok(record)
 }
 
 fn load_trusted_peer_keys_from_connection(
@@ -1477,6 +1665,131 @@ fn migrate_25_add_text_delivery_receipts(transaction: &Transaction<'_>) -> AppRe
     Ok(())
 }
 
+fn migrate_26_add_file_transfer_v4_session_metadata(
+    transaction: &Transaction<'_>,
+) -> AppResult<()> {
+    if !table_exists(transaction, "file_transfers")? {
+        return Ok(());
+    }
+    for (column, definition) in [
+        ("protocol", "TEXT NOT NULL DEFAULT 'legacy'"),
+        ("item_count", "INTEGER NOT NULL DEFAULT 1"),
+        ("retry_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("result_json", "TEXT"),
+    ] {
+        if !table_has_column(transaction, "file_transfers", column)? {
+            transaction.execute(
+                &format!("ALTER TABLE file_transfers ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn migrate_31_add_file_transfer_counts(transaction: &Transaction<'_>) -> AppResult<()> {
+    if !table_has_column(transaction, "file_transfers", "file_count")? {
+        transaction.execute(
+            "ALTER TABLE file_transfers ADD COLUMN file_count INTEGER NOT NULL DEFAULT 1 CHECK(file_count >= 0)",
+            [],
+        )?;
+        // Old summaries were not persisted: conservatively treat each top-level item as a file.
+        transaction.execute(
+            "UPDATE file_transfers SET file_count = CASE WHEN protocol = 'v4' THEN item_count ELSE 1 END",
+            [],
+        )?;
+    }
+    if !table_has_column(transaction, "file_transfers", "dir_count")? {
+        transaction.execute(
+            "ALTER TABLE file_transfers ADD COLUMN dir_count INTEGER NOT NULL DEFAULT 0 CHECK(dir_count >= 0)",
+            [],
+        )?;
+    }
+    // v31 predates the names column. Supply the explicit v32 backfill only while
+    // validating this historical migration; normal reads require the stored column.
+    let mut statement = transaction.prepare(
+        "SELECT file_id, device_id, direction, file_name, file_size, transferred_bytes,
+                total_chunks, status, checksum, route, temp_path, final_path, error,
+                protocol, item_count, retry_count, result_json, created_at, updated_at,
+                file_count, dir_count, '[]' FROM file_transfers",
+    )?;
+    for record in statement.query_map([], map_file_transfer_row)? {
+        record?;
+    }
+    Ok(())
+}
+
+fn migrate_32_add_file_transfer_top_level_names(transaction: &Transaction<'_>) -> AppResult<()> {
+    if !table_has_column(transaction, "file_transfers", "top_level_names")? {
+        transaction.execute(
+            "ALTER TABLE file_transfers ADD COLUMN top_level_names TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )?;
+    }
+    validate_transfer_records(transaction)
+}
+
+fn migrate_27_add_traffic_monitor(transaction: &Transaction<'_>) -> AppResult<()> {
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS traffic_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at INTEGER NOT NULL,
+            direction TEXT NOT NULL,
+            category TEXT NOT NULL,
+            peer_device_id TEXT,
+            peer_name TEXT,
+            route TEXT,
+            kind TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            attempt INTEGER,
+            correlation_id TEXT,
+            session_id TEXT,
+            detail TEXT NOT NULL,
+            body TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_traffic_events_created_at
+            ON traffic_events (created_at);",
+    )?;
+    Ok(())
+}
+
+fn migrate_28_add_developer_settings_fields(transaction: &Transaction<'_>) -> AppResult<()> {
+    migrate_json_record(transaction, SETTINGS_KEY, add_developer_settings_fields_json)
+}
+
+/// Traffic categories moved from message kinds (`message`, `ws`, `rest`) to
+/// transports (`lan`, `cloud`, `tunnel`, `server`). Old envelope and WebSocket
+/// rows are mapped by their stored `route`; a row whose route does not identify
+/// the transport becomes `other` instead of being guessed. `tunnel`, `data`, and
+/// `other` rows keep their category.
+fn migrate_29_map_traffic_categories_to_transports(transaction: &Transaction<'_>) -> AppResult<()> {
+    transaction.execute_batch(
+        "UPDATE traffic_events SET category = CASE
+            WHEN category IN ('message', 'ws') THEN CASE
+                WHEN route = 'lan' THEN 'lan'
+                WHEN route IN ('relay', 'cloud') THEN 'cloud'
+                WHEN category = 'ws' AND route = 'server' THEN 'cloud'
+                WHEN route = 'tunnel' THEN 'tunnel'
+                ELSE 'other' END
+            WHEN category = 'rest' THEN 'server'
+            ELSE category END
+         WHERE category IN ('message', 'ws', 'rest');",
+    )?;
+    Ok(())
+}
+
+fn migrate_30_remove_include_message_bodies_setting(
+    transaction: &Transaction<'_>,
+) -> AppResult<()> {
+    migrate_json_record(
+        transaction,
+        SETTINGS_KEY,
+        remove_include_message_bodies_setting_json,
+    )
+}
+
 fn canonicalize_music_providers(providers: &[MusicProviderConfig]) -> Vec<MusicProviderConfig> {
     let mut normalized = Vec::new();
     for provider in providers {
@@ -1566,6 +1879,28 @@ fn normalize_current_settings_json(value: Value) -> AppResult<Value> {
         .entry("autoAcceptFileOffers".to_string())
         .or_insert(Value::Bool(true));
     object.remove("clipboardSync");
+    serde_json::from_value::<AppSettingsBeforeDeveloper>(Value::Object(object.clone()))?;
+    Ok(Value::Object(object))
+}
+
+fn add_developer_settings_fields_json(value: Value) -> AppResult<Value> {
+    let mut object = into_object(value, SETTINGS_KEY)?;
+    object
+        .entry("developerEnabled".to_string())
+        .or_insert(Value::Bool(cfg!(debug_assertions)));
+    object
+        .entry("recordTraffic".to_string())
+        .or_insert(Value::Bool(true));
+    object
+        .entry("includeMessageBodies".to_string())
+        .or_insert(Value::Bool(false));
+    serde_json::from_value::<AppSettingsWithIncludeBodies>(Value::Object(object.clone()))?;
+    Ok(Value::Object(object))
+}
+
+fn remove_include_message_bodies_setting_json(value: Value) -> AppResult<Value> {
+    let mut object = into_object(value, SETTINGS_KEY)?;
+    object.remove("includeMessageBodies");
     serde_json::from_value::<AppSettings>(Value::Object(object.clone()))?;
     Ok(Value::Object(object))
 }
@@ -1612,6 +1947,33 @@ struct AppSettingsWithClipboard {
     download_path: String,
     clipboard_sync: bool,
     auto_accept_file_offers: bool,
+    language: String,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettingsBeforeDeveloper {
+    server_url: String,
+    auto_start: bool,
+    start_minimized: bool,
+    download_path: String,
+    auto_accept_file_offers: bool,
+    language: String,
+}
+
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettingsWithIncludeBodies {
+    server_url: String,
+    auto_start: bool,
+    start_minimized: bool,
+    download_path: String,
+    auto_accept_file_offers: bool,
+    developer_enabled: bool,
+    record_traffic: bool,
+    include_message_bodies: bool,
     language: String,
 }
 
@@ -1904,6 +2266,13 @@ mod tests {
                 temp_path: None,
                 final_path: Some("D:/downloads/a.txt".to_string()),
                 error: None,
+                protocol: "v3".to_string(),
+                item_count: 1,
+                file_count: 1,
+                dir_count: 0,
+                top_level_names: Vec::new(),
+                retry_count: 0,
+                result_json: None,
                 created_at: 1,
                 updated_at: 2,
             })
@@ -2080,7 +2449,10 @@ mod tests {
             )
             .expect("restore legacy scope");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (22, 23, 24, 25)", [])
+            .execute(
+                "DELETE FROM schema_migrations WHERE version IN (22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                [],
+            )
             .expect("remove v22 marker");
         drop(connection);
 
@@ -2116,7 +2488,10 @@ mod tests {
             )
             .expect("restore legacy tag index");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (23, 24, 25)", [])
+            .execute(
+                "DELETE FROM schema_migrations WHERE version IN (23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                [],
+            )
             .expect("remove v23 marker");
         drop(connection);
 
@@ -2240,7 +2615,10 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24, 25)", [])
+            .execute(
+                "DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                [],
+            )
             .expect("remove v21 marker");
         connection
             .execute(
@@ -2290,6 +2668,13 @@ mod tests {
             temp_path: None,
             final_path: None,
             error: None,
+            protocol: "v3".to_string(),
+            item_count: 1,
+            file_count: 1,
+            dir_count: 0,
+            top_level_names: Vec::new(),
+            retry_count: 0,
+            result_json: None,
             created_at: 1,
             updated_at: 1,
         };
@@ -2317,15 +2702,12 @@ mod tests {
 
     #[test]
     fn migration_18_discards_legacy_ui_logs() {
-        let path = temp_db_path();
+        let (_root, database) = super::transfer_counts_tests::fixture(17);
+        let path = database.path.clone();
         let connection = Connection::open(&path).expect("open legacy database");
         connection
             .execute_batch(
                 "
-                CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-                CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
-                INSERT INTO schema_migrations (version, name, applied_at) VALUES (17, 'add_auto_accept_file_offers_setting', 0);
-                CREATE TABLE messages (message_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL, route TEXT NOT NULL, created_at INTEGER NOT NULL);
                 CREATE TABLE app_logs (id TEXT PRIMARY KEY, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL, created_at INTEGER NOT NULL);
                 INSERT INTO app_logs (id, level, source, message, created_at) VALUES ('legacy', 'info', 'test', 'legacy log', 0);
                 ",
@@ -2347,6 +2729,386 @@ mod tests {
     }
 
     #[test]
+    fn migration_28_upgrades_developer_settings_and_preserves_unknown_fields() {
+        let path = temp_db_path();
+        seed_pre_developer_settings_migration(
+            &path,
+            Some(
+                r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":false,"language":"en","futureSetting":{"nested":true}}"#,
+            ),
+        );
+
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v28");
+
+        let raw: String = Connection::open(&path)
+            .expect("open migrated db")
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load raw settings");
+        let value: Value = serde_json::from_str(&raw).expect("parse migrated settings");
+        assert_eq!(value, serde_json::json!({
+            "serverUrl": "https://example.com",
+            "autoStart": true,
+            "startMinimized": false,
+            "downloadPath": "D:/downloads",
+            "autoAcceptFileOffers": false,
+            "language": "en",
+            "futureSetting": {"nested": true},
+            "developerEnabled": cfg!(debug_assertions),
+            "recordTraffic": true,
+        }));
+
+        let settings = database
+            .load_settings()
+            .expect("load settings")
+            .expect("settings");
+        assert_eq!(settings.developer_enabled, cfg!(debug_assertions));
+        assert!(settings.record_traffic);
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_28_preserves_existing_developer_settings_values() {
+        let path = temp_db_path();
+        seed_pre_developer_settings_migration(
+            &path,
+            Some(
+                r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"developerEnabled":false,"recordTraffic":false,"includeMessageBodies":true,"language":"en"}"#,
+            ),
+        );
+
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v28");
+        let settings = database
+            .load_settings()
+            .expect("load settings")
+            .expect("settings");
+        assert!(!settings.developer_enabled);
+        assert!(!settings.record_traffic);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_28_applies_incrementally_without_settings() {
+        let path = temp_db_path();
+        seed_pre_developer_settings_migration(&path, None);
+        assert_eq!(migration_versions(&path).last(), Some(&27));
+
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v28");
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert!(database.load_settings().expect("load settings").is_none());
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_28_does_not_rerun_after_it_is_applied() {
+        let path = temp_db_path();
+        seed_pre_developer_settings_migration(
+            &path,
+            Some(
+                r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"language":"en"}"#,
+            ),
+        );
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v28");
+
+        let connection = Connection::open(&path).expect("open migrated db");
+        connection
+            .execute(
+                "UPDATE schema_migrations SET applied_at = 123 WHERE version = 28",
+                [],
+            )
+            .expect("mark migration");
+        drop(connection);
+
+        database.initialize().expect("repeat startup");
+        let connection = Connection::open(&path).expect("open repeated db");
+        let (count, applied_at): (i64, i64) = connection
+            .query_row(
+                "SELECT COUNT(*), MAX(applied_at) FROM schema_migrations WHERE version = 28",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("load v28 marker");
+        assert_eq!(count, 1);
+        assert_eq!(applied_at, 123);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_28_rolls_back_on_corrupt_settings_json() {
+        let path = temp_db_path();
+        seed_pre_developer_settings_migration(&path, Some("{"));
+
+        let database = Database::new(path.clone());
+        assert!(database.initialize().is_err());
+
+        let connection = Connection::open(&path).expect("open failed db");
+        let migration_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 28",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count v28 markers");
+        let raw: String = connection
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load corrupt settings");
+        assert_eq!(migration_count, 0);
+        assert_eq!(raw, "{");
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_28_rolls_back_settings_when_marker_insert_fails() {
+        let path = temp_db_path();
+        let original = r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"language":"en"}"#;
+        seed_pre_developer_settings_migration(&path, Some(original));
+        let connection = Connection::open(&path).expect("open v27 db");
+        connection.execute_batch(
+            "CREATE TRIGGER reject_v28 BEFORE INSERT ON schema_migrations
+             WHEN NEW.version = 28
+             BEGIN SELECT RAISE(ABORT, 'forced v28 marker failure'); END;",
+        ).expect("reject migration marker");
+        drop(connection);
+
+        let database = Database::new(path.clone());
+        let error = database.initialize().expect_err("marker insert must fail");
+        assert!(error.to_string().contains("forced v28 marker failure"));
+        assert_eq!(migration_versions(&path).last(), Some(&27));
+        let connection = Connection::open(&path).expect("open rolled back db");
+        let (raw, updated_at): (String, i64) = connection.query_row(
+            "SELECT value, updated_at FROM kv_store WHERE key = 'settings'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).expect("load rolled back settings");
+        assert_eq!(raw, original);
+        assert_eq!(updated_at, 0);
+
+        connection.execute_batch("DROP TRIGGER reject_v28;").expect("allow retry");
+        drop(connection);
+        database.initialize().expect("retry v28");
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert!(database.load_settings().expect("strict settings").is_some());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_30_removes_include_message_bodies_and_preserves_unknown_fields() {
+        let path = temp_db_path();
+        seed_pre_remove_include_bodies_migration(
+            &path,
+            Some(
+                r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"developerEnabled":true,"recordTraffic":true,"includeMessageBodies":true,"language":"en","futureSetting":{"nested":true}}"#,
+            ),
+        );
+        assert_eq!(migration_versions(&path).last(), Some(&29));
+
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v30");
+
+        let raw: String = Connection::open(&path)
+            .expect("open migrated db")
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load raw settings");
+        let value: Value = serde_json::from_str(&raw).expect("parse migrated settings");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "serverUrl": "https://example.com",
+                "autoStart": true,
+                "startMinimized": false,
+                "downloadPath": "D:/downloads",
+                "autoAcceptFileOffers": true,
+                "developerEnabled": true,
+                "recordTraffic": true,
+                "language": "en",
+                "futureSetting": {"nested": true},
+            })
+        );
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+
+        let connection = Connection::open(&path).expect("open migrated db");
+        connection
+            .execute("UPDATE schema_migrations SET applied_at = 456 WHERE version = 30", [])
+            .expect("mark v30");
+        drop(connection);
+        database.initialize().expect("repeat startup");
+        let applied_at: i64 = Connection::open(&path)
+            .expect("open repeated db")
+            .query_row(
+                "SELECT applied_at FROM schema_migrations WHERE version = 30",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load v30 applied_at");
+        assert_eq!(applied_at, 456);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_30_rolls_back_when_marker_insert_fails() {
+        let path = temp_db_path();
+        let original = r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"developerEnabled":true,"recordTraffic":true,"includeMessageBodies":true,"language":"en"}"#;
+        seed_pre_remove_include_bodies_migration(&path, Some(original));
+        let connection = Connection::open(&path).expect("open v29 db");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_v30 BEFORE INSERT ON schema_migrations
+                 WHEN NEW.version = 30
+                 BEGIN SELECT RAISE(ABORT, 'forced v30 marker failure'); END;",
+            )
+            .expect("reject v30 marker");
+        drop(connection);
+
+        let database = Database::new(path.clone());
+        let error = database.initialize().expect_err("v30 marker must fail");
+        assert!(error.to_string().contains("forced v30 marker failure"));
+        assert_eq!(migration_versions(&path).last(), Some(&29));
+        let raw: String = Connection::open(&path)
+            .expect("open rolled back db")
+            .query_row(
+                "SELECT value FROM kv_store WHERE key = 'settings'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load rolled back settings");
+        assert_eq!(raw, original);
+
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TRIGGER reject_v30;")
+            .expect("allow retry");
+        database.initialize().expect("retry v30");
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+        let _ = fs::remove_file(path);
+    }
+
+    fn seed_pre_transport_traffic_migration(path: &std::path::Path) {
+        let database = Database::new(path.to_path_buf());
+        database.initialize().expect("initialize current schema");
+        let connection = Connection::open(path).expect("open seeded db");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version >= 29", [])
+            .expect("remove v29 marker");
+        for (category, route, kind) in [
+            ("message", Some("lan"), "message.v1.text"),
+            ("message", Some("relay"), "file.v4.offer"),
+            ("message", None, "message.v1.text"),
+            ("ws", Some("lan"), "lan connect"),
+            ("ws", Some("server"), "cloud connect"),
+            ("ws", Some("tunnel"), "tunnel node connect"),
+            ("rest", Some("server"), "GET /api/v1/devices"),
+            ("tunnel", Some("server"), "POST /api/v1/tunnels"),
+            ("data", Some("lan"), "GET /transfer/v4/x"),
+            ("other", None, "misc"),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO traffic_events (created_at, direction, category, route, kind, size_bytes, status, duration_ms, detail)
+                     VALUES (1, 'out', ?1, ?2, ?3, 7, 'ok', 3, '{\"kept\":true}')",
+                    params![category, route, kind],
+                )
+                .expect("seed legacy traffic row");
+        }
+    }
+
+    fn traffic_categories(path: &std::path::Path) -> Vec<(String, String)> {
+        let connection = Connection::open(path).expect("open db");
+        let mut statement = connection
+            .prepare("SELECT kind, category FROM traffic_events ORDER BY id")
+            .expect("prepare categories");
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("query categories")
+            .collect::<Result<_, _>>()
+            .expect("collect categories")
+    }
+
+    #[test]
+    fn migration_29_maps_traffic_categories_to_transports_and_keeps_rows() {
+        let path = temp_db_path();
+        seed_pre_transport_traffic_migration(&path);
+        assert_eq!(migration_versions(&path).last(), Some(&28));
+
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v29");
+        let categories: Vec<String> = traffic_categories(&path).into_iter().map(|(_, category)| category).collect();
+        assert_eq!(
+            categories,
+            ["lan", "cloud", "other", "lan", "cloud", "tunnel", "server", "tunnel", "data", "other"]
+        );
+        let (count, kept): (i64, i64) = Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*), SUM(detail = '{\"kept\":true}' AND size_bytes = 7 AND duration_ms = 3) FROM traffic_events",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((count, kept), (10, 10));
+        assert_eq!(migration_versions(&path).last(), Some(&32));
+
+        // Repeated startup does not rerun the mapping.
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE traffic_events SET category = 'message' WHERE kind = 'misc'", [])
+            .unwrap();
+        database.initialize().expect("repeat startup");
+        assert_eq!(traffic_categories(&path).last().unwrap().1, "message");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_29_rolls_back_when_marker_insert_fails() {
+        let path = temp_db_path();
+        seed_pre_transport_traffic_migration(&path);
+        let connection = Connection::open(&path).expect("open v28 db");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_v29 BEFORE INSERT ON schema_migrations
+                 WHEN NEW.version = 29
+                 BEGIN SELECT RAISE(ABORT, 'forced v29 marker failure'); END;",
+            )
+            .expect("reject migration marker");
+        drop(connection);
+
+        let database = Database::new(path.clone());
+        let error = database.initialize().expect_err("marker insert must fail");
+        assert!(error.to_string().contains("forced v29 marker failure"));
+        assert_eq!(migration_versions(&path).last(), Some(&28));
+        assert_eq!(traffic_categories(&path)[0].1, "message");
+
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TRIGGER reject_v29;")
+            .expect("allow retry");
+        database.initialize().expect("retry v29");
+        assert_eq!(traffic_categories(&path)[0].1, "lan");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn save_settings_normalizes_at_storage_boundary() {
         let path = temp_db_path();
         let database = Database::new(path.clone());
@@ -2359,6 +3121,8 @@ mod tests {
                 start_minimized: true,
                 download_path: " D:/downloads ".to_string(),
                 auto_accept_file_offers: true,
+                developer_enabled: false,
+                record_traffic: true,
                 language: "unknown".to_string(),
             })
             .expect("save settings");
@@ -2507,7 +3271,10 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2523,7 +3290,10 @@ mod tests {
 
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2539,7 +3309,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
+                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
                 [],
             )
             .expect("remove v13 marker");
@@ -2563,7 +3333,10 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2604,7 +3377,10 @@ mod tests {
         assert!(settings.auto_accept_file_offers);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2620,7 +3396,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
+                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
                 [],
             )
             .expect("remove v3 marker");
@@ -2655,7 +3431,10 @@ mod tests {
         assert_eq!(devices[0].public_key_updated_at, None);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2724,7 +3503,10 @@ mod tests {
         assert_eq!(legacy_count, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2740,7 +3522,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
+                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
                 [],
             )
             .expect("remove v5 marker");
@@ -2783,7 +3565,10 @@ mod tests {
         assert_eq!(old_table_exists, 0);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2799,7 +3584,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
+                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
                 [],
             )
             .expect("remove v6 marker");
@@ -2837,7 +3622,10 @@ mod tests {
         );
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2901,7 +3689,10 @@ mod tests {
         assert!(!cloud.trusted_by_cloud);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2979,7 +3770,10 @@ mod tests {
         assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -2993,7 +3787,10 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (24, 25)", [])
+            .execute(
+                "DELETE FROM schema_migrations WHERE version IN (24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                [],
+            )
             .expect("remove v24 marker");
         connection
             .execute(
@@ -3027,7 +3824,10 @@ mod tests {
         assert!(value.get("clipboardSync").is_none());
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -3043,7 +3843,7 @@ mod tests {
         connection
             .execute_batch(
                 "
-                DELETE FROM schema_migrations WHERE version = 25;
+                DELETE FROM schema_migrations WHERE version IN (25, 26, 27, 28, 29, 30, 31, 32);
                 ALTER TABLE messages RENAME TO messages_with_delivery;
                 CREATE TABLE messages (
                     message_id TEXT PRIMARY KEY,
@@ -3071,8 +3871,70 @@ mod tests {
         assert_eq!(messages[0].delivered_at, None);
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn adds_file_transfer_v4_metadata_to_existing_rows() {
+        let path = temp_db_path();
+        let database = Database::new(path.clone());
+        database.initialize().expect("db init");
+
+        let connection = Connection::open(&path).expect("open db");
+        connection
+            .execute_batch(
+                "
+                DELETE FROM schema_migrations WHERE version IN (26, 27, 28, 29, 30, 31, 32);
+                ALTER TABLE file_transfers RENAME TO file_transfers_with_v4;
+                CREATE TABLE file_transfers (
+                    file_id TEXT PRIMARY KEY,
+                    device_id TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    file_size INTEGER NOT NULL,
+                    transferred_bytes INTEGER NOT NULL,
+                    total_chunks INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    checksum TEXT NOT NULL,
+                    route TEXT NOT NULL,
+                    temp_path TEXT,
+                    final_path TEXT,
+                    error TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO file_transfers (
+                    file_id, device_id, direction, file_name, file_size,
+                    transferred_bytes, total_chunks, status, checksum, route,
+                    temp_path, final_path, error, created_at, updated_at
+                ) VALUES (
+                    'legacy-transfer', 'peer-1', 'inbound', 'legacy.txt', 4,
+                    4, 1, 'completed', 'none:', 'lan', NULL,
+                    'C:/Downloads/legacy.txt', NULL, 1, 2
+                );
+                DROP TABLE file_transfers_with_v4;
+                ",
+            )
+            .expect("seed v25 file transfer");
+        drop(connection);
+
+        database.initialize().expect("run v26 migration");
+        database.initialize().expect("v26 migration is idempotent");
+        let transfer = database
+            .load_transfer("legacy-transfer")
+            .expect("load legacy transfer")
+            .expect("legacy transfer exists");
+        assert_eq!(transfer.protocol, "legacy");
+        assert_eq!(transfer.item_count, 1);
+        assert_eq!(transfer.retry_count, 0);
+        assert_eq!(transfer.result_json, None);
+        assert_eq!(migration_versions(&path).last(), Some(&32));
 
         let _ = fs::remove_file(path);
     }
@@ -3085,7 +3947,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24, 25)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)", [])
             .expect("remove v17 and v18 markers");
         connection
             .execute(
@@ -3129,7 +3991,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)", [])
             .expect("remove v15 marker");
         connection
             .execute(
@@ -3189,7 +4051,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25)",
+                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
                 [],
             )
             .expect("remove v9 marker");
@@ -3224,7 +4086,10 @@ mod tests {
         assert_eq!(devices[0].lan_state, "alive");
         assert_eq!(
             migration_versions(&path),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32
+            ]
         );
 
         let _ = fs::remove_file(path);
@@ -3607,6 +4472,75 @@ mod tests {
                 [],
             )
             .expect("insert message");
+    }
+
+    #[test]
+    fn traffic_retention_trims_age_and_row_limit() {
+        let path = temp_db_path();
+        let database = Database::new(path.clone());
+        database.initialize().expect("db init");
+        let now = crate::models::unix_now_millis();
+        let connection = Connection::open(&path).unwrap();
+        let transaction = connection.unchecked_transaction().unwrap();
+        for index in 0..50_010 {
+            transaction.execute(
+                "INSERT INTO traffic_events (created_at, direction, category, kind, size_bytes, status, duration_ms, detail)
+                 VALUES (?, 'out', 'message', 'test', 0, 'ok', 0, '{}')",
+                [now + index],
+            ).unwrap();
+        }
+        transaction.execute(
+            "INSERT INTO traffic_events (created_at, direction, category, kind, size_bytes, status, duration_ms, detail)
+             VALUES (?, 'out', 'message', 'old', 0, 'ok', 0, '{}')",
+            [now - 8 * 24 * 60 * 60 * 1000],
+        ).unwrap();
+        transaction.commit().unwrap();
+        database.trim_traffic_events(now).unwrap();
+        let count: i64 = Connection::open(&path).unwrap().query_row(
+            "SELECT COUNT(*) FROM traffic_events", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count, 50_000);
+        let _ = fs::remove_file(path);
+    }
+
+    fn seed_pre_developer_settings_migration(
+        path: &std::path::Path,
+        settings_json: Option<&str>,
+    ) {
+        let database = Database::new(path.to_path_buf());
+        database.initialize().expect("initialize current schema");
+        let connection = Connection::open(path).expect("open seeded db");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version >= 28", [])
+            .expect("remove v28 and later markers");
+        if let Some(settings_json) = settings_json {
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES ('settings', ?1, 0)",
+                    params![settings_json],
+                )
+                .expect("seed pre-v28 settings");
+        }
+    }
+
+    fn seed_pre_remove_include_bodies_migration(
+        path: &std::path::Path,
+        settings_json: Option<&str>,
+    ) {
+        let database = Database::new(path.to_path_buf());
+        database.initialize().expect("initialize current schema");
+        let connection = Connection::open(path).expect("open seeded db");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version >= 30", [])
+            .expect("remove v30 and later markers");
+        if let Some(settings_json) = settings_json {
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES ('settings', ?1, 0)",
+                    params![settings_json],
+                )
+                .expect("seed pre-v30 settings");
+        }
     }
 
     fn migration_versions(path: &std::path::Path) -> Vec<i64> {

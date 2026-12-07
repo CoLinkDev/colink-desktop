@@ -11,6 +11,7 @@ mod update;
 mod terminal;
 mod camera;
 mod context_menu;
+mod developer;
 
 pub use app::bootstrap_app;
 pub use auth::{
@@ -29,8 +30,9 @@ pub use device::{
 };
 pub use message::{
     cancel_transfer, clear_transfers, open_received_file, pending_file_offers, pick_files,
-    respond_file_offer, reveal_received_file, send_files, send_text,
+    pick_folders, respond_file_offer, reveal_received_file, send_files, send_text,
 };
+pub(crate) use message::open_path;
 pub use filesystem::{
     download_remote_filesystem_file, upload_remote_filesystem_file, list_remote_filesystem, list_remote_filesystem_downloads, list_remote_filesystem_uploads,
     list_remote_filesystem_roots,
@@ -50,3 +52,4 @@ pub use camera::{
     get_remote_camera_transport_hint, list_remote_cameras, open_remote_camera, send_camera_alive,
 };
 pub use context_menu::{get_pending_share_files, parse_send_args, SYSTEM_SHARE_FILES_EVENT};
+pub use developer::{disconnect_developer_transport, clear_traffic_events, export_traffic_events, get_developer_snapshot, list_traffic_events, open_log_folder, reset_developer_overrides, update_developer_faults, update_developer_routes};

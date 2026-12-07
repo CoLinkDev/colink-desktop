@@ -23,7 +23,7 @@ use crate::{
     protocol::{
         BusinessEnvelope, FsDownloadPayload, FsEntry, FsErrorPayload, FsListPayload,
         FsListResultPayload, FsRootEntry, FsRootsPayload, FsRootsResultPayload, FsStatPayload,
-        FsStatResultPayload, FsUploadPayload, FsUploadReadyPayload, FS_DOWNLOAD_TYPE, FS_ERROR_TYPE,
+        FsStatResultPayload, FsUploadKind, FsUploadPayload, FsUploadReadyPayload, FS_DOWNLOAD_TYPE, FS_ERROR_TYPE,
         FS_LIST_RESULT_TYPE, FS_LIST_TYPE, FS_ROOTS_RESULT_TYPE, FS_ROOTS_TYPE, FS_STAT_RESULT_TYPE,
         FS_STAT_TYPE, FS_UPLOAD_READY_TYPE, FS_UPLOAD_TYPE,
     },
@@ -45,6 +45,7 @@ pub const REMOTE_FILESYSTEM_UPLOAD_UNSUPPORTED_ERROR: &str = "colink:filesystem.
 pub(crate) struct FilesystemUploadDestination {
     pub(super) parent: PathBuf,
     pub(super) target: PathBuf,
+    pub(super) kind: FsUploadKind,
 }
 
 #[derive(Debug)]
@@ -157,10 +158,11 @@ impl AppRuntime {
         source_path: PathBuf,
     ) -> AppResult<RemoteFilesystemUpload> {
         self.require_remote_filesystem_upload_support(device_id)?;
-        if !source_path.is_file() {
-            return Err(AppError::message("Selected file no longer exists"));
+        if !source_path.is_file() && !source_path.is_dir() {
+            return Err(AppError::message("Selected item no longer exists"));
         }
 
+        let kind = if source_path.is_dir() { FsUploadKind::Directory } else { FsUploadKind::File };
         let upload = RemoteFilesystemUpload {
             request_id: Uuid::new_v4().to_string(),
             device_id: device_id.to_string(),
@@ -176,16 +178,22 @@ impl AppRuntime {
         let device_id = device_id.to_string();
         tauri::async_runtime::spawn(async move {
             let result = async {
+                if kind == FsUploadKind::Directory {
+                    runtime.require_directory_upload_route(&device_id).await?;
+                }
                 let (request_id, _) = runtime
                     .request_remote_filesystem_with_id(
                         &device_id,
-                        BusinessEnvelope::from_payload(FS_UPLOAD_TYPE, FsUploadPayload { path })?,
+                        BusinessEnvelope::from_payload(FS_UPLOAD_TYPE, FsUploadPayload { path, kind })?,
                         FS_UPLOAD_READY_TYPE,
                         FILESYSTEM_DOWNLOAD_OFFER_TIMEOUT,
                     )
                     .await?;
+                if kind == FsUploadKind::Directory {
+                    runtime.require_directory_upload_route(&device_id).await?;
+                }
                 runtime
-                    .send_file_offer_from_path(&device_id, source_path, Some(request_id))
+                    .send_filesystem_offer_from_path(&device_id, source_path, request_id)
                     .await
             }
             .await;
@@ -203,6 +211,15 @@ impl AppRuntime {
         Ok(upload)
     }
 
+    async fn require_directory_upload_route(&self, device_id: &str) -> AppResult<()> {
+        let version = self.peer_business_version(device_id);
+        if directory_upload_available(version.as_deref(), self.inner.file_v4.route_available(device_id).await) {
+            Ok(())
+        } else {
+            Err(AppError::localized(self.user_text(crate::i18n::TextKey::TransferDirectoryUnsupported)))
+        }
+    }
+
     pub fn remote_filesystem_downloads(&self) -> Vec<RemoteFilesystemDownload> {
         let mut downloads = self
             .inner
@@ -212,7 +229,7 @@ impl AppRuntime {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        downloads.sort_by(|left, right| right.requested_at.cmp(&left.requested_at));
+        downloads.sort_by_key(|item| std::cmp::Reverse(item.requested_at));
         downloads
     }
 
@@ -225,7 +242,7 @@ impl AppRuntime {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        uploads.sort_by(|left, right| right.requested_at.cmp(&left.requested_at));
+        uploads.sort_by_key(|item| std::cmp::Reverse(item.requested_at));
         uploads
     }
 
@@ -300,12 +317,12 @@ impl AppRuntime {
                     .unwrap_or_else(|error| Err(FilesystemError::generic(error.to_string())));
                 match result {
                     Ok(path) => match self
-                        .send_file_offer_from_path(from, path.clone(), Some(request_id.clone()))
+                        .send_filesystem_offer_from_path(from, path.clone(), request_id.clone())
                         .await
                     {
                         Ok(_) => {
                             let _ = self.emit_transfers();
-                            info!(%from, request_id = %request_id, "remote filesystem file offer sent");
+                            info!(%from, request_id = %request_id, "remote filesystem item offer sent");
                         }
                         Err(error) => {
                             warn!(%from, %error, path = %path.display(), "filesystem download offer failed");
@@ -331,11 +348,22 @@ impl AppRuntime {
                         return;
                     }
                 };
+                if request.kind == FsUploadKind::Directory
+                    && self.require_directory_upload_route(from).await.is_err()
+                {
+                    self.send_filesystem_error(from, &request_id, FilesystemError {
+                        reason: "transfer_unavailable",
+                        message: "Directory transfer is unavailable".to_string(),
+                    }).await;
+                    return;
+                }
+                let kind = request.kind;
                 let result = tokio::task::spawn_blocking(move || prepare_filesystem_upload(&request.path))
                     .await
                     .unwrap_or_else(|error| Err(FilesystemError::generic(error.to_string())));
                 match result {
-                    Ok(destination) => {
+                    Ok(mut destination) => {
+                        destination.kind = kind;
                         if !self.reserve_filesystem_upload(from, route, &request_id, destination) {
                             self.send_filesystem_error(
                                 from,
@@ -425,10 +453,11 @@ impl AppRuntime {
         let request_id = correlation_id?;
         let matched = {
             let mut state = self.inner.state.lock_unpoisoned();
-            let Some(download) = state.remote_filesystem_downloads.get_mut(request_id) else {
-                return None;
-            };
-            if download.device_id != device_id || download.session_id.is_some() || download.error.is_some() {
+            let download = state.remote_filesystem_downloads.get_mut(request_id)?;
+            if download.device_id != device_id
+                || download.session_id.is_some()
+                || download.error.is_some()
+            {
                 return None;
             }
             download.session_id = Some(session_id.to_string());
@@ -618,7 +647,7 @@ impl AppRuntime {
                     .values()
                     .map(|item| (item.request_id.clone(), item.requested_at))
                     .collect::<Vec<_>>();
-                stale.sort_by(|left, right| right.1.cmp(&left.1));
+                stale.sort_by_key(|item| std::cmp::Reverse(item.1));
                 for (request_id, _) in stale.into_iter().skip(100) {
                     state.remote_filesystem_downloads.remove(&request_id);
                 }
@@ -710,7 +739,7 @@ impl AppRuntime {
     fn reserve_filesystem_upload(
         &self,
         device_id: &str,
-        route: &str,
+        _route: &str,
         request_id: &str,
         destination: FilesystemUploadDestination,
     ) -> bool {
@@ -726,7 +755,6 @@ impl AppRuntime {
             request_id.to_string(),
             PendingFilesystemUpload {
                 device_id: device_id.to_string(),
-                route: route.to_string(),
                 destination,
             },
         );
@@ -755,30 +783,47 @@ impl AppRuntime {
         correlation_id: Option<&str>,
     ) -> Option<FilesystemUploadDestination> {
         let request_id = correlation_id?;
-        let mut state = self.inner.state.lock_unpoisoned();
-        let pending = state.pending_filesystem_uploads.get(request_id)?;
-        if pending.device_id != device_id {
-            return None;
-        }
-        state
-            .pending_filesystem_uploads
-            .remove(request_id)
-            .map(|pending| pending.destination)
+        consume_filesystem_upload_authorization(
+            &mut self.inner.state.lock_unpoisoned().pending_filesystem_uploads,
+            device_id,
+            request_id,
+        )
     }
 
-    pub(super) fn clear_filesystem_uploads(&self, device_id: &str, route: &str) {
-        self.inner.state.lock_unpoisoned().pending_filesystem_uploads.retain(|_, pending| {
-            pending.device_id != device_id || pending.route != route
-        });
+    pub(super) fn clear_filesystem_uploads(&self, _device_id: &str, _route: &str) {
+        preserve_upload_authorizations_across_transport_changes(
+            &mut self.inner.state.lock_unpoisoned().pending_filesystem_uploads,
+        );
     }
 
-    pub(super) fn clear_filesystem_uploads_for_route(&self, route: &str) {
-        self.inner
-            .state
-            .lock_unpoisoned()
-            .pending_filesystem_uploads
-            .retain(|_, pending| pending.route != route);
+    pub(super) fn clear_filesystem_uploads_for_route(&self, _route: &str) {
+        preserve_upload_authorizations_across_transport_changes(
+            &mut self.inner.state.lock_unpoisoned().pending_filesystem_uploads,
+        );
     }
+}
+
+fn consume_filesystem_upload_authorization(
+    pending: &mut std::collections::HashMap<String, PendingFilesystemUpload>,
+    device_id: &str,
+    request_id: &str,
+) -> Option<FilesystemUploadDestination> {
+    if pending.get(request_id)?.device_id != device_id {
+        return None;
+    }
+    pending.remove(request_id).map(|pending| pending.destination)
+}
+
+fn preserve_upload_authorizations_across_transport_changes(
+    _pending: &mut std::collections::HashMap<String, PendingFilesystemUpload>,
+) {
+    // Upload authorization is device-bound and expires independently of route changes.
+}
+
+fn directory_upload_available(peer_version: Option<&str>, route_available: bool) -> bool {
+    super::file_v4::select_protocol(
+        crate::protocol::BUSINESS_PROTOCOL_VERSION, peer_version, route_available, false,
+    ) == super::file_v4::SelectedProtocol::V4
 }
 
 fn decode_request<T: DeserializeOwned>(message: &BusinessEnvelope) -> Result<T, FilesystemError> {
@@ -933,10 +978,10 @@ fn filesystem_stat(request: FsStatPayload) -> Result<FsStatResultPayload, Filesy
 fn filesystem_download_path(request: FsDownloadPayload) -> Result<PathBuf, FilesystemError> {
     let path = absolute_path(&request.path)?;
     let metadata = fs::metadata(&path).map_err(FilesystemError::from_io)?;
-    if !metadata.is_file() {
+    if !metadata.is_file() && !metadata.is_dir() {
         return Err(FilesystemError {
-            reason: "not_file",
-            message: "path is not a regular file".to_string(),
+            reason: "invalid_type",
+            message: "path is not a regular file or directory".to_string(),
         });
     }
     Ok(path)
@@ -955,14 +1000,14 @@ fn prepare_filesystem_upload(path: &str) -> Result<FilesystemUploadDestination, 
     let parent = validate_upload_parent(parent)?;
     let target = parent.join(file_name);
     require_absent_upload_target(&target)?;
-    Ok(FilesystemUploadDestination { parent, target })
+    Ok(FilesystemUploadDestination { parent, target, kind: FsUploadKind::File })
 }
 
 pub(super) fn create_filesystem_upload_temp(
     destination: &FilesystemUploadDestination,
     expected_size: i64,
 ) -> Result<PathBuf, FilesystemError> {
-    let parent = revalidate_upload_parent(destination)?;
+    let parent = revalidate_upload_parent(&destination.parent)?;
     if expected_size < 0 || u64::try_from(expected_size).ok().is_none_or(|size| available_space(&parent) < size) {
         return Err(FilesystemError { reason: "io_error", message: "insufficient storage for upload".to_string() });
     }
@@ -975,7 +1020,7 @@ pub(super) fn commit_filesystem_upload(
     destination: &FilesystemUploadDestination,
     temp_path: &Path,
 ) -> Result<PathBuf, FilesystemError> {
-    let parent = revalidate_upload_parent(destination)?;
+    let parent = revalidate_upload_parent(&destination.parent)?;
     let target = parent.join(destination.target.file_name().unwrap_or_default());
     require_absent_upload_target(&target)?;
     fs::rename(temp_path, &target).map_err(FilesystemError::from_io)?;
@@ -990,9 +1035,9 @@ fn validate_upload_parent(parent: &Path) -> Result<PathBuf, FilesystemError> {
     fs::canonicalize(parent).map_err(FilesystemError::from_io)
 }
 
-fn revalidate_upload_parent(destination: &FilesystemUploadDestination) -> Result<PathBuf, FilesystemError> {
-    let parent = validate_upload_parent(&destination.parent)?;
-    if parent != destination.parent {
+pub(super) fn revalidate_upload_parent(expected_parent: &Path) -> Result<PathBuf, FilesystemError> {
+    let parent = validate_upload_parent(expected_parent)?;
+    if parent != expected_parent {
         return Err(FilesystemError { reason: "invalid_path", message: "upload directory changed after authorization".to_string() });
     }
     Ok(parent)
@@ -1026,7 +1071,7 @@ fn trim_remote_filesystem_uploads(
         .values()
         .map(|upload| (upload.request_id.clone(), upload.requested_at))
         .collect::<Vec<_>>();
-    stale.sort_by(|left, right| right.1.cmp(&left.1));
+    stale.sort_by_key(|item| std::cmp::Reverse(item.1));
     for (request_id, _) in stale.into_iter().skip(100) {
         uploads.remove(&request_id);
     }
@@ -1113,15 +1158,27 @@ fn is_hidden(name: &str, _metadata: &Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{collections::HashMap, fs};
 
     use uuid::Uuid;
 
     use super::{
-        commit_filesystem_upload, compare_filesystem_entries, create_filesystem_upload_temp,
-        filesystem_error_token, filesystem_list, prepare_filesystem_upload, FsEntry, FsErrorPayload,
-        FsListPayload,
+        commit_filesystem_upload, compare_filesystem_entries,
+        consume_filesystem_upload_authorization, create_filesystem_upload_temp,
+        filesystem_download_path, filesystem_error_token, filesystem_list,
+        prepare_filesystem_upload, preserve_upload_authorizations_across_transport_changes,
+        FsDownloadPayload, FsEntry, FsErrorPayload, FsListPayload,
     };
+    use crate::runtime::PendingFilesystemUpload;
+
+    #[test]
+    fn directory_upload_requires_v4_version_and_route() {
+        assert!(!super::directory_upload_available(Some("1.18.0"), true));
+        assert!(!super::directory_upload_available(Some("1.19.0"), false));
+        assert!(!super::directory_upload_available(None, true));
+        assert!(super::directory_upload_available(Some("1.19.0"), true));
+        assert!(!super::directory_upload_available(Some("2.0.0"), true));
+    }
     #[cfg(windows)]
     use super::volume_label_from_utf16;
 
@@ -1211,7 +1268,7 @@ mod tests {
         names.sort();
         assert_eq!(names, ["alpha.txt", "bravo.txt", "zebra"]);
 
-        fs::remove_dir_all(PathBuf::from(root)).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1257,6 +1314,61 @@ mod tests {
         let committed = commit_filesystem_upload(&destination, &temp).unwrap();
         assert_eq!(fs::read(&committed).unwrap(), b"hello");
         assert!(prepare_filesystem_upload(&target.to_string_lossy()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn directory_download_and_upload_authorization_use_exact_paths() {
+        let root = std::env::temp_dir().join(format!("colink-directory-fs-test-{}", Uuid::new_v4()));
+        let source = root.join("Source");
+        fs::create_dir_all(&source).unwrap();
+        let selected = filesystem_download_path(FsDownloadPayload {
+            path: source.to_string_lossy().to_string(),
+        })
+        .unwrap();
+        assert_eq!(selected, source);
+
+        let target = root.join("Uploaded Directory");
+        let destination = prepare_filesystem_upload(&target.to_string_lossy()).unwrap();
+        assert_eq!(
+            destination.target,
+            fs::canonicalize(&root).unwrap().join("Uploaded Directory")
+        );
+        fs::create_dir(&destination.target).unwrap();
+        let error = prepare_filesystem_upload(&target.to_string_lossy()).unwrap_err();
+        assert_eq!(error.reason, "already_exists");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn device_bound_upload_authorization_survives_transport_changes() {
+        let root = std::env::temp_dir().join(format!("colink-upload-auth-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let destination = prepare_filesystem_upload(&root.join("target").to_string_lossy()).unwrap();
+        let mut pending = HashMap::from([(
+            "request".to_string(),
+            PendingFilesystemUpload {
+                device_id: "device-a".to_string(),
+                destination: destination.clone(),
+            },
+        )]);
+
+        preserve_upload_authorizations_across_transport_changes(&mut pending);
+        assert!(pending.contains_key("request"));
+        assert!(consume_filesystem_upload_authorization(
+            &mut pending,
+            "device-b",
+            "request"
+        )
+        .is_none());
+        assert!(pending.contains_key("request"));
+        assert_eq!(
+            consume_filesystem_upload_authorization(&mut pending, "device-a", "request")
+                .unwrap()
+                .target,
+            destination.target
+        );
+        assert!(pending.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

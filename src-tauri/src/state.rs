@@ -20,6 +20,7 @@ pub struct AppState {
     pub http: HttpClient,
     pub cloud: CloudConnectionManager,
     pub runtime: AppRuntime,
+    pub developer: crate::developer::DeveloperState,
     pending_share_files: Mutex<Vec<String>>,
 }
 
@@ -32,9 +33,19 @@ impl AppState {
         database.initialize()?;
 
         let default_download_path = resolve_download_path(&app_dir)?;
-        database.ensure_settings(AppSettings::new(default_download_path).normalize())?;
-        let http = HttpClient::new()?;
-        let (runtime, cloud) = AppRuntime::build(app.clone(), database.clone(), http.clone());
+        let settings = database.ensure_settings(AppSettings::new(default_download_path).normalize())?;
+        crate::developer::initialize_traffic(
+            database.clone(),
+            settings.developer_enabled && settings.record_traffic,
+        );
+        let developer = crate::developer::DeveloperState::default();
+        let http = HttpClient::new()?.with_developer(developer.clone());
+        let (runtime, cloud) = AppRuntime::build(
+            app.clone(),
+            database.clone(),
+            http.clone(),
+            developer.clone(),
+        );
 
         Ok(Self {
             app: app.clone(),
@@ -42,6 +53,7 @@ impl AppState {
             http,
             cloud,
             runtime,
+            developer,
             pending_share_files: Mutex::new(Vec::new()),
         })
     }

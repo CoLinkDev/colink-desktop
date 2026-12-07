@@ -9,6 +9,7 @@ mod castboard_plugins;
 mod commands;
 mod crypto;
 mod dev_log;
+mod developer;
 mod device_cache;
 mod device_presence;
 mod error;
@@ -40,7 +41,7 @@ use commands::{
     list_remote_filesystem, list_remote_filesystem_downloads, list_remote_filesystem_uploads, list_remote_filesystem_roots, login, logout,
     install_tauri_update, open_castboard_on_monitor, open_received_file, open_update_download,
     pending_file_offers,
-    pick_castboard_plugin, pick_download_directory, pick_files, register_account, respond_file_offer,
+    pick_castboard_plugin, pick_download_directory, pick_files, pick_folders, register_account, respond_file_offer,
     respond_lan_pairing, reveal_received_file, rotate_device_key, save_saved_login, send_files,
     send_text, start_lan_pairing, stop_castboard, update_device_name, update_music_providers,
     update_castboard_plugin_config, update_settings, toggle_castboard_plugin,
@@ -49,6 +50,7 @@ use commands::{
     get_remote_camera_support, get_remote_camera_transport_hint, list_remote_cameras, open_remote_camera, send_camera_alive,
     close_remote_camera, configure_remote_camera,
     get_pending_share_files, parse_send_args, SYSTEM_SHARE_FILES_EVENT,
+    disconnect_developer_transport, clear_traffic_events, export_traffic_events, get_developer_snapshot, list_traffic_events, open_log_folder, reset_developer_overrides, update_developer_faults, update_developer_routes,
     notes_list, notes_get, notes_upsert, notes_delete, notes_new_id,
     notes_tags_list, notes_tags_create, notes_tags_rename, notes_tags_delete,
     notes_attachments_stage, notes_attachments_list, notes_attachments_delete,
@@ -174,6 +176,15 @@ fn main() {
             respond_lan_pairing,
             get_settings,
             update_settings,
+            disconnect_developer_transport,
+            get_developer_snapshot,
+            update_developer_routes,
+            update_developer_faults,
+            reset_developer_overrides,
+            open_log_folder,
+            list_traffic_events,
+            clear_traffic_events,
+            export_traffic_events,
             get_music_providers,
             update_music_providers,
             list_available_music_providers,
@@ -195,6 +206,7 @@ fn main() {
             pick_download_directory,
             send_text,
             pick_files,
+            pick_folders,
             send_files,
             cancel_transfer,
             open_received_file,
@@ -235,4 +247,26 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("failed to run CoLink desktop")
+}
+
+#[cfg(test)]
+mod command_permission_tests {
+    #[test]
+    fn every_invoke_handler_command_is_allowed_by_a_permission() {
+        let main = include_str!("main.rs");
+        let start = main.find("generate_handler![").expect("handler list") + "generate_handler![".len();
+        let end = start + main[start..].find(']').expect("handler list end");
+        let permissions = [
+            include_str!("../permissions/main.toml"),
+            include_str!("../permissions/castboard.toml"),
+        ]
+        .concat();
+        let missing: Vec<&str> = main[start..end]
+            .split(',')
+            .map(|name| name.trim().rsplit("::").next().unwrap_or_default())
+            .filter(|name| !name.is_empty())
+            .filter(|name| !permissions.contains(&format!("\"{name}\"")))
+            .collect();
+        assert!(missing.is_empty(), "commands missing from permissions: {missing:?}");
+    }
 }

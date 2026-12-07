@@ -5,7 +5,7 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-import { resolveLanguage } from '../i18n'
+import { resolveLanguage } from '../i18n.ts'
 
 export function formatLastSeen(value: string | null, fallback = 'Never connected', language?: string) {
   if (!value) {
@@ -42,7 +42,7 @@ export function formatBytes(value: number | null | undefined) {
   }
 
   if (value < 1024) {
-    return `${value} B`
+    return `${Math.round(value)} B`
   }
 
   if (value < 1024 * 1024) {

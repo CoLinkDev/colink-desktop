@@ -1,4 +1,7 @@
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use hostname::get;
 use reqwest::StatusCode;
@@ -8,11 +11,11 @@ use tracing::warn;
 use url::{form_urlencoded, Url};
 
 #[cfg(target_os = "windows")]
+use sha2::{Digest, Sha256};
+#[cfg(target_os = "windows")]
 use tauri::Emitter;
 #[cfg(target_os = "windows")]
 use tauri_plugin_updater::UpdaterExt;
-#[cfg(target_os = "windows")]
-use sha2::{Digest, Sha256};
 
 use crate::{
     api::{DeviceListResponse, DEVICES_PATH},
@@ -212,7 +215,7 @@ pub async fn update_device_name(
 ) -> AppResult<Vec<DeviceInfo>> {
     let name = payload.name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::message(user_text(
+        return Err(AppError::localized(user_text(
             state,
             TextKey::DeviceNameEmpty,
         )));
@@ -260,7 +263,7 @@ pub async fn delete_device(
 ) -> AppResult<DeviceDeleteOutcome> {
     if let Some(identity) = state.database.load_device_identity()? {
         if identity.device_id == payload.device_id {
-            return Err(AppError::message(user_text(
+            return Err(AppError::localized(user_text(
                 state,
                 TextKey::CannotDeleteLocalDevice,
             )));
@@ -338,22 +341,28 @@ pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<App
     let normalized = settings.normalize();
 
     if normalized.download_path.is_empty() {
-        return Err(AppError::message(user_text(
+        return Err(AppError::localized(user_text(
             state,
             TextKey::DownloadPathEmpty,
         )));
     }
     if !Path::new(&normalized.download_path).is_absolute() {
-        return Err(AppError::message(user_text(
+        return Err(AppError::localized(user_text(
             state,
             TextKey::DownloadPathMustBeAbsolute,
         )));
     }
 
     Url::parse(&normalized.server_url)?;
-    validate_receive_directory(&normalized.download_path)?;
+    validate_receive_directory(&normalized.download_path, &normalized.language)?;
 
     state.database.save_settings(&normalized)?;
+    crate::developer::configure_traffic(
+        normalized.developer_enabled && normalized.record_traffic,
+    );
+    if current.developer_enabled && !normalized.developer_enabled {
+        state.developer.reset();
+    }
     shell::apply_auto_start(normalized.auto_start)?;
     if current.language != normalized.language {
         shell::refresh_tray_menu_labels(&state.app, &normalized.language)?;
@@ -373,18 +382,22 @@ pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<App
     Ok(normalized)
 }
 
-pub(crate) fn validate_receive_directory(path: &str) -> AppResult<PathBuf> {
+pub(crate) fn validate_receive_directory(path: &str, language: &str) -> AppResult<PathBuf> {
+    let error = |key| AppError::localized(crate::i18n::text(language, key));
     let directory = PathBuf::from(path.trim());
     if directory.as_os_str().is_empty() {
-        return Err(AppError::message("File receiving path cannot be empty"));
+        return Err(error(TextKey::DownloadPathEmpty));
     }
     if !directory.is_absolute() {
-        return Err(AppError::message("File receiving path must be an absolute path"));
+        return Err(error(TextKey::DownloadPathMustBeAbsolute));
     }
 
-    fs::create_dir_all(&directory)?;
-    if !fs::metadata(&directory)?.is_dir() {
-        return Err(AppError::message("File receiving path is not a directory"));
+    fs::create_dir_all(&directory).map_err(|_| error(TextKey::DownloadPathNotWritable))?;
+    if !fs::metadata(&directory)
+        .map_err(|_| error(TextKey::DownloadPathNotWritable))?
+        .is_dir()
+    {
+        return Err(error(TextKey::DownloadPathNotDirectory));
     }
 
     let probe = directory.join(format!(
@@ -395,8 +408,9 @@ pub(crate) fn validate_receive_directory(path: &str) -> AppResult<PathBuf> {
     fs::OpenOptions::new()
         .create_new(true)
         .write(true)
-        .open(&probe)?;
-    fs::remove_file(probe)?;
+        .open(&probe)
+        .map_err(|_| error(TextKey::DownloadPathNotWritable))?;
+    let _ = fs::remove_file(probe);
     Ok(directory)
 }
 
@@ -494,7 +508,9 @@ pub async fn install_tauri_update(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (state, app, window);
-        Err(AppError::message("automatic updates are only supported on Windows"))
+        Err(AppError::message(
+            "automatic updates are only supported on Windows",
+        ))
     }
 }
 
@@ -662,7 +678,7 @@ async fn current_session(state: &AppState) -> AppResult<SessionRecord> {
     let session = state
         .database
         .load_session()?
-        .ok_or_else(|| AppError::message(user_text(state, TextKey::NotLoggedIn)))?;
+        .ok_or_else(|| AppError::localized(user_text(state, TextKey::NotLoggedIn)))?;
     let settings = load_settings(state)?;
 
     auth::refresh_session_if_needed(&state.database, &state.http, &settings, session).await
@@ -899,7 +915,7 @@ async fn fetch_devices(state: &AppState, session: &SessionRecord) -> AppResult<V
     Ok(response.into_devices())
 }
 
-fn is_auth_error(error: &AppError) -> bool {
+pub(crate) fn is_auth_error(error: &AppError) -> bool {
     match error {
         AppError::Network(network) => network.status() == Some(StatusCode::UNAUTHORIZED),
         AppError::HttpStatus { status } => *status == StatusCode::UNAUTHORIZED,
@@ -915,7 +931,10 @@ fn is_auth_error(error: &AppError) -> bool {
 
 fn detect_device_name() -> String {
     detect_device_name_from(
-        get().ok().and_then(|value| value.into_string().ok()).as_deref(),
+        get()
+            .ok()
+            .and_then(|value| value.into_string().ok())
+            .as_deref(),
         cfg!(debug_assertions),
     )
 }
@@ -965,7 +984,7 @@ mod tests {
 
     #[test]
     fn rejects_relative_receive_directory() {
-        assert!(validate_receive_directory("1321123321").is_err());
+        assert!(validate_receive_directory("1321123321", "en").is_err());
     }
 }
 

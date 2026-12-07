@@ -32,11 +32,23 @@ pub enum TextKey {
     FileSaved,
     FileReceiveFailedTitle,
     FileChecksumFailed,
+    FileReceivePartial,
+    FileReceiveFailed,
+    TransferSelectionEmpty,
+    TransferSelectionTooLarge,
+    TransferSelectionUnreadable,
+    TransferSelectionConflict,
+    DownloadPathNotDirectory,
+    DownloadPathNotWritable,
     TransferUserCancelled,
     TransferUserRejected,
     TransferChecksumMismatch,
     TransferStorageFull,
     TransferGeneric,
+    TransferItems,
+    TransferUnsupportedSelection,
+    TransferForcedRouteUnavailable,
+    TransferDirectoryUnsupported,
     TransferRelayInactive,
     TransferConnectionClosed,
     TransferSizeMismatch,
@@ -174,11 +186,27 @@ fn text_en(key: TextKey) -> &'static str {
         TextKey::FileSaved => "Saved {file}",
         TextKey::FileReceiveFailedTitle => "File receive failed",
         TextKey::FileChecksumFailed => "{file} checksum verification failed",
+        TextKey::FileReceivePartial => "Some items in {file} could not be received",
+        TextKey::FileReceiveFailed => "{file} could not be received",
+        TextKey::TransferSelectionEmpty => "There is nothing transferable in the selection",
+        TextKey::TransferSelectionTooLarge => "The selection is too large to transfer",
+        TextKey::TransferSelectionUnreadable => "Some selected items cannot be read",
+        TextKey::TransferSelectionConflict => "Selected items have conflicting names",
+        TextKey::DownloadPathNotDirectory => "File receiving path is not a folder",
+        TextKey::DownloadPathNotWritable => "File receiving path is not writable",
         TextKey::TransferUserCancelled => "Transfer cancelled",
         TextKey::TransferUserRejected => "Recipient rejected the transfer",
         TextKey::TransferChecksumMismatch => "File checksum verification failed",
         TextKey::TransferStorageFull => "Storage full at destination",
         TextKey::TransferGeneric => "Transfer failed",
+        TextKey::TransferItems => "Multiple items",
+        TextKey::TransferForcedRouteUnavailable => "No transfer route is available under the current routing policy",
+        TextKey::TransferUnsupportedSelection => {
+            "The selected content cannot be transferred to this device"
+        }
+        TextKey::TransferDirectoryUnsupported => {
+            "The remote device does not support directory transfer"
+        }
         TextKey::TransferRelayInactive => "Transfer timed out due to inactivity",
         TextKey::TransferConnectionClosed => "Connection closed",
         TextKey::TransferSizeMismatch => "File size mismatch",
@@ -232,11 +260,23 @@ fn text_zh_cn(key: TextKey) -> &'static str {
         TextKey::FileSaved => "已保存 {file}",
         TextKey::FileReceiveFailedTitle => "文件接收失败",
         TextKey::FileChecksumFailed => "{file} 校验失败",
+        TextKey::FileReceivePartial => "{file} 中有部分项目未能接收",
+        TextKey::FileReceiveFailed => "{file} 接收失败",
+        TextKey::TransferSelectionEmpty => "所选内容中没有可传输的项目",
+        TextKey::TransferSelectionTooLarge => "所选内容过大，无法传输",
+        TextKey::TransferSelectionUnreadable => "部分所选项目无法读取",
+        TextKey::TransferSelectionConflict => "所选项目存在重名",
+        TextKey::DownloadPathNotDirectory => "文件接收路径不是文件夹",
+        TextKey::DownloadPathNotWritable => "文件接收路径不可写入",
         TextKey::TransferUserCancelled => "传输已取消",
         TextKey::TransferUserRejected => "接收方拒绝了文件传输",
         TextKey::TransferChecksumMismatch => "文件校验失败",
         TextKey::TransferStorageFull => "接收方存储空间不足",
         TextKey::TransferGeneric => "传输失败",
+        TextKey::TransferItems => "多个项目",
+        TextKey::TransferForcedRouteUnavailable => "当前路由策略下没有可用的传输路由",
+        TextKey::TransferUnsupportedSelection => "所选内容无法传输到此设备",
+        TextKey::TransferDirectoryUnsupported => "远程设备不支持目录传输",
         TextKey::TransferRelayInactive => "传输超时，网络不活跃",
         TextKey::TransferConnectionClosed => "连接已断开",
         TextKey::TransferSizeMismatch => "文件大小不匹配",
@@ -290,11 +330,23 @@ fn text_zh_tw(key: TextKey) -> &'static str {
         TextKey::FileSaved => "已儲存 {file}",
         TextKey::FileReceiveFailedTitle => "檔案接收失敗",
         TextKey::FileChecksumFailed => "{file} 校驗失敗",
+        TextKey::FileReceivePartial => "{file} 中有部分項目未能接收",
+        TextKey::FileReceiveFailed => "{file} 接收失敗",
+        TextKey::TransferSelectionEmpty => "所選內容中沒有可傳輸的項目",
+        TextKey::TransferSelectionTooLarge => "所選內容過大，無法傳輸",
+        TextKey::TransferSelectionUnreadable => "部分所選項目無法讀取",
+        TextKey::TransferSelectionConflict => "所選項目存在重名",
+        TextKey::DownloadPathNotDirectory => "檔案接收路徑不是資料夾",
+        TextKey::DownloadPathNotWritable => "檔案接收路徑無法寫入",
         TextKey::TransferUserCancelled => "傳輸已取消",
         TextKey::TransferUserRejected => "接收方拒絕了檔案傳輸",
         TextKey::TransferChecksumMismatch => "檔案校驗失敗",
         TextKey::TransferStorageFull => "接收方儲存空間不足",
         TextKey::TransferGeneric => "傳輸失敗",
+        TextKey::TransferItems => "多個項目",
+        TextKey::TransferForcedRouteUnavailable => "目前路由策略下沒有可用的傳輸路由",
+        TextKey::TransferUnsupportedSelection => "所選內容無法傳輸到此設備",
+        TextKey::TransferDirectoryUnsupported => "遠端設備不支援目錄傳輸",
         TextKey::TransferRelayInactive => "傳輸逾時，網路不活躍",
         TextKey::TransferConnectionClosed => "連線已中斷",
         TextKey::TransferSizeMismatch => "檔案大小不符",
@@ -348,11 +400,25 @@ fn text_ja(key: TextKey) -> &'static str {
         TextKey::FileSaved => "{file} を保存しました",
         TextKey::FileReceiveFailedTitle => "ファイル受信に失敗しました",
         TextKey::FileChecksumFailed => "{file} のチェックサム検証に失敗しました",
+        TextKey::FileReceivePartial => "{file} の一部の項目を受信できませんでした",
+        TextKey::FileReceiveFailed => "{file} を受信できませんでした",
+        TextKey::TransferSelectionEmpty => "選択した内容に転送できる項目がありません",
+        TextKey::TransferSelectionTooLarge => "選択した内容が大きすぎて転送できません",
+        TextKey::TransferSelectionUnreadable => "選択した項目の一部を読み取れません",
+        TextKey::TransferSelectionConflict => "選択した項目の名前が重複しています",
+        TextKey::DownloadPathNotDirectory => "ファイル受信先がフォルダーではありません",
+        TextKey::DownloadPathNotWritable => "ファイル受信先に書き込めません",
         TextKey::TransferUserCancelled => "転送がキャンセルされました",
         TextKey::TransferUserRejected => "受信者が転送を拒否しました",
         TextKey::TransferChecksumMismatch => "ファイルのチェックサム検証に失敗しました",
         TextKey::TransferStorageFull => "送信先のストレージ容量が不足しています",
         TextKey::TransferGeneric => "転送に失敗しました",
+        TextKey::TransferItems => "複数の項目",
+        TextKey::TransferForcedRouteUnavailable => "現在のルーティング設定では利用可能な転送経路がありません",
+        TextKey::TransferUnsupportedSelection => "選択した内容をこのデバイスに転送できません",
+        TextKey::TransferDirectoryUnsupported => {
+            "リモートデバイスはディレクトリ転送に対応していません"
+        }
         TextKey::TransferRelayInactive => "非アクティブのため転送がタイムアウトしました",
         TextKey::TransferConnectionClosed => "接続が切断されました",
         TextKey::TransferSizeMismatch => "ファイルサイズが一致しません",
@@ -406,11 +472,23 @@ fn text_ko(key: TextKey) -> &'static str {
         TextKey::FileSaved => "{file} 저장됨",
         TextKey::FileReceiveFailedTitle => "파일 받기 실패",
         TextKey::FileChecksumFailed => "{file} 체크섬 검증 실패",
+        TextKey::FileReceivePartial => "{file}의 일부 항목을 받지 못했습니다",
+        TextKey::FileReceiveFailed => "{file}을(를) 받지 못했습니다",
+        TextKey::TransferSelectionEmpty => "선택한 항목 중 전송할 수 있는 항목이 없습니다",
+        TextKey::TransferSelectionTooLarge => "선택한 항목이 너무 커서 전송할 수 없습니다",
+        TextKey::TransferSelectionUnreadable => "선택한 항목 일부를 읽을 수 없습니다",
+        TextKey::TransferSelectionConflict => "선택한 항목의 이름이 중복됩니다",
+        TextKey::DownloadPathNotDirectory => "파일 수신 경로가 폴더가 아닙니다",
+        TextKey::DownloadPathNotWritable => "파일 수신 경로에 쓸 수 없습니다",
         TextKey::TransferUserCancelled => "전송이 취소되었습니다",
         TextKey::TransferUserRejected => "수신자가 전송을 거절했습니다",
         TextKey::TransferChecksumMismatch => "파일 체크섬 검증에 실패했습니다",
         TextKey::TransferStorageFull => "대상 기기의 저장 공간이 부족합니다",
         TextKey::TransferGeneric => "전송에 실패했습니다",
+        TextKey::TransferItems => "여러 항목",
+        TextKey::TransferForcedRouteUnavailable => "현재 라우팅 정책에서 사용 가능한 전송 경로가 없습니다",
+        TextKey::TransferUnsupportedSelection => "선택한 항목을 이 기기로 전송할 수 없습니다",
+        TextKey::TransferDirectoryUnsupported => "원격 기기가 디렉터리 전송을 지원하지 않습니다",
         TextKey::TransferRelayInactive => "활동이 없어 전송 시간이 초과되었습니다",
         TextKey::TransferConnectionClosed => "연결이 끊어졌습니다",
         TextKey::TransferSizeMismatch => "파일 크기가 일치하지 않습니다",
@@ -464,11 +542,33 @@ fn text_es(key: TextKey) -> &'static str {
         TextKey::FileSaved => "{file} guardado",
         TextKey::FileReceiveFailedTitle => "Error al recibir archivo",
         TextKey::FileChecksumFailed => "La verificación de {file} falló",
+        TextKey::FileReceivePartial => "No se pudieron recibir algunos elementos de {file}",
+        TextKey::FileReceiveFailed => "No se pudo recibir {file}",
+        TextKey::TransferSelectionEmpty => "La selección no contiene nada transferible",
+        TextKey::TransferSelectionTooLarge => "La selección es demasiado grande para transferirla",
+        TextKey::TransferSelectionUnreadable => "No se pueden leer algunos elementos seleccionados",
+        TextKey::TransferSelectionConflict => {
+            "Los elementos seleccionados tienen nombres en conflicto"
+        }
+        TextKey::DownloadPathNotDirectory => "La ruta de recepción de archivos no es una carpeta",
+        TextKey::DownloadPathNotWritable => {
+            "No se puede escribir en la ruta de recepción de archivos"
+        }
         TextKey::TransferUserCancelled => "Transferencia cancelada",
         TextKey::TransferUserRejected => "El destinatario rechazó la transferencia",
-        TextKey::TransferChecksumMismatch => "Error al verificar la suma de comprobación del archivo",
+        TextKey::TransferChecksumMismatch => {
+            "Error al verificar la suma de comprobación del archivo"
+        }
         TextKey::TransferStorageFull => "Almacenamiento lleno en el destino",
         TextKey::TransferGeneric => "Transferencia fallida",
+        TextKey::TransferItems => "Varios elementos",
+        TextKey::TransferForcedRouteUnavailable => "No hay ninguna ruta de transferencia disponible con la política de enrutamiento actual",
+        TextKey::TransferUnsupportedSelection => {
+            "El contenido seleccionado no se puede transferir a este dispositivo"
+        }
+        TextKey::TransferDirectoryUnsupported => {
+            "El dispositivo remoto no admite la transferencia de directorios"
+        }
         TextKey::TransferRelayInactive => "Tiempo de transferencia agotado por inactividad",
         TextKey::TransferConnectionClosed => "Conexión cerrada",
         TextKey::TransferSizeMismatch => "El tamaño del archivo no coincide",
@@ -522,12 +622,32 @@ fn text_de(key: TextKey) -> &'static str {
         TextKey::FileSaved => "{file} gespeichert",
         TextKey::FileReceiveFailedTitle => "Dateiempfang fehlgeschlagen",
         TextKey::FileChecksumFailed => "Prüfsummenprüfung für {file} fehlgeschlagen",
+        TextKey::FileReceivePartial => "Einige Elemente von {file} konnten nicht empfangen werden",
+        TextKey::FileReceiveFailed => "{file} konnte nicht empfangen werden",
+        TextKey::TransferSelectionEmpty => "Die Auswahl enthält nichts Übertragbares",
+        TextKey::TransferSelectionTooLarge => "Die Auswahl ist zu groß für eine Übertragung",
+        TextKey::TransferSelectionUnreadable => {
+            "Einige ausgewählte Elemente können nicht gelesen werden"
+        }
+        TextKey::TransferSelectionConflict => "Ausgewählte Elemente haben widersprüchliche Namen",
+        TextKey::DownloadPathNotDirectory => "Dateiempfangspfad ist kein Ordner",
+        TextKey::DownloadPathNotWritable => "Dateiempfangspfad ist nicht beschreibbar",
         TextKey::TransferUserCancelled => "Übertragung abgebrochen",
         TextKey::TransferUserRejected => "Empfänger hat die Übertragung abgelehnt",
         TextKey::TransferChecksumMismatch => "Dateiprüfsummenprüfung fehlgeschlagen",
         TextKey::TransferStorageFull => "Speicherplatz am Zielort voll",
         TextKey::TransferGeneric => "Übertragung fehlgeschlagen",
-        TextKey::TransferRelayInactive => "Zeitüberschreitung bei der Übertragung wegen Inaktivität",
+        TextKey::TransferItems => "Mehrere Elemente",
+        TextKey::TransferForcedRouteUnavailable => "Unter der aktuellen Routingrichtlinie ist kein Übertragungsweg verfügbar",
+        TextKey::TransferUnsupportedSelection => {
+            "Die ausgewählten Inhalte können nicht an dieses Gerät übertragen werden"
+        }
+        TextKey::TransferDirectoryUnsupported => {
+            "Das entfernte Gerät unterstützt keine Verzeichnisübertragung"
+        }
+        TextKey::TransferRelayInactive => {
+            "Zeitüberschreitung bei der Übertragung wegen Inaktivität"
+        }
         TextKey::TransferConnectionClosed => "Verbindung geschlossen",
         TextKey::TransferSizeMismatch => "Dateigröße stimmt nicht überein",
         TextKey::TransferHttpsIncomplete => "HTTPS-Übertragung wurde nicht abgeschlossen",
@@ -580,11 +700,27 @@ fn text_ru(key: TextKey) -> &'static str {
         TextKey::FileSaved => "{file} сохранен",
         TextKey::FileReceiveFailedTitle => "Не удалось получить файл",
         TextKey::FileChecksumFailed => "Проверка контрольной суммы {file} не удалась",
+        TextKey::FileReceivePartial => "Не удалось получить некоторые элементы {file}",
+        TextKey::FileReceiveFailed => "Не удалось получить {file}",
+        TextKey::TransferSelectionEmpty => "В выбранном нет данных для передачи",
+        TextKey::TransferSelectionTooLarge => "Выбранные данные слишком велики для передачи",
+        TextKey::TransferSelectionUnreadable => "Не удается прочитать некоторые выбранные элементы",
+        TextKey::TransferSelectionConflict => "У выбранных элементов конфликтующие имена",
+        TextKey::DownloadPathNotDirectory => "Путь для получения файлов не является папкой",
+        TextKey::DownloadPathNotWritable => "Нет доступа на запись в путь для получения файлов",
         TextKey::TransferUserCancelled => "Передача отменена",
         TextKey::TransferUserRejected => "Получатель отклонил передачу",
         TextKey::TransferChecksumMismatch => "Не удалось проверить контрольную сумму файла",
         TextKey::TransferStorageFull => "Недостаточно места на целевом устройстве",
         TextKey::TransferGeneric => "Не удалось выполнить передачу",
+        TextKey::TransferItems => "Несколько элементов",
+        TextKey::TransferForcedRouteUnavailable => "При текущей политике маршрутизации нет доступного маршрута передачи",
+        TextKey::TransferUnsupportedSelection => {
+            "Выбранные данные невозможно передать на это устройство"
+        }
+        TextKey::TransferDirectoryUnsupported => {
+            "Удалённое устройство не поддерживает передачу каталогов"
+        }
         TextKey::TransferRelayInactive => "Превышено время передачи из-за неактивности",
         TextKey::TransferConnectionClosed => "Соединение закрыто",
         TextKey::TransferSizeMismatch => "Размер файла не совпадает",

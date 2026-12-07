@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
-import { ArrowUpDown, HardDriveUpload, Paperclip, Send } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowUpDown, FolderUp, HardDriveUpload, Paperclip, Send } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -8,8 +8,9 @@ import { FileOfferBubble, TransferBubbleCard } from '../components/transfer-bubb
 import { TransferDetailDialog } from '../components/transfer-detail-dialog'
 import { DeviceSidebar, useTargetDevices } from '../components/device-sidebar'
 import { Button } from '../components/ui/button'
-import { readErrorMessage, useAppState } from '../hooks/use-app-state'
-import { openReceivedFile, pendingFileOffers, respondFileOffer, revealReceivedFile } from '../lib/api'
+import { localizedErrorMessage } from '../lib/command-error'
+import { useAppState } from '../hooks/use-app-state'
+import { openReceivedFile, pendingFileOffers, pickFolders, respondFileOffer, revealReceivedFile } from '../lib/api'
 import { cn, formatTimestamp } from '../lib/utils'
 import type { FileOfferRequest, FileTransferRecord, TextMessageRecord, TransferPreparingPayload } from '../lib/types'
 
@@ -34,6 +35,7 @@ export function TransfersPage() {
     transferSpeeds,
     settings,
     pickFiles,
+    pickDownloadDirectory,
     sendText,
     sendFiles,
     cancelTransfer,
@@ -49,7 +51,6 @@ export function TransfersPage() {
   })
   const [text, setText] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [preparing, setPreparing] = useState<TransferPreparingPayload | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [detailTransfer, setDetailTransfer] = useState<FileTransferRecord | null>(null)
@@ -57,6 +58,25 @@ export function TransfersPage() {
   const [actingOfferId, setActingOfferId] = useState<string | null>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
   const selectedDeviceIdRef = useRef('')
+
+  const sendPaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return
+    const currentDeviceId = selectedDeviceIdRef.current
+    if (!currentDeviceId) {
+      toast.error(t('transfers.errorSelectDevice'))
+      return
+    }
+    setSubmitting(true)
+    setPreparing(null)
+    try {
+      await sendFiles({ deviceId: currentDeviceId, paths })
+    } catch (cause) {
+      toast.error(localizedErrorMessage(cause, t('common.requestFailed')))
+    } finally {
+      setSubmitting(false)
+      setPreparing(null)
+    }
+  }, [sendFiles, t])
 
   useEffect(() => {
     selectedDeviceIdRef.current = selectedDeviceId
@@ -121,7 +141,7 @@ export function TransfersPage() {
       disposed = true
       unlisteners.forEach((unlisten) => unlisten())
     }
-  }, [])
+  }, [sendPaths])
 
   const timelineItems = useMemo<TimelineItem[]>(() => {
     const items: TimelineItem[] = [
@@ -147,32 +167,21 @@ export function TransfersPage() {
     if (element) element.scrollTop = element.scrollHeight
   }, [selectedDeviceId, timelineItems])
 
-  async function sendPaths(paths: string[]) {
-    if (!paths.length) return
-    const currentDeviceId = selectedDeviceIdRef.current
-    if (!currentDeviceId) {
-      setError(t('transfers.errorSelectDevice'))
-      return
-    }
-    setSubmitting(true)
-    setPreparing(null)
-    setError(null)
-    try {
-      await sendFiles({ deviceId: currentDeviceId, paths })
-    } catch (cause) {
-      setError(readErrorMessage(cause))
-    } finally {
-      setSubmitting(false)
-      setPreparing(null)
-    }
-  }
-
   async function handlePickFiles() {
     try {
       const paths = await pickFiles(true)
       await sendPaths(paths)
     } catch (cause) {
-      setError(readErrorMessage(cause))
+      toast.error(localizedErrorMessage(cause, t('common.requestFailed')))
+    }
+  }
+
+  async function handlePickFolders() {
+    try {
+      const paths = await pickFolders(true)
+      await sendPaths(paths)
+    } catch (cause) {
+      toast.error(localizedErrorMessage(cause, t('common.requestFailed')))
     }
   }
 
@@ -191,7 +200,7 @@ export function TransfersPage() {
       await sendText({ deviceId: selectedDeviceId, text: value })
       setText('')
     } catch (cause) {
-      toast.error(readErrorMessage(cause))
+      toast.error(localizedErrorMessage(cause, t('common.requestFailed')))
     } finally {
       setSubmitting(false)
     }
@@ -204,24 +213,24 @@ export function TransfersPage() {
     }
   }
 
-  async function handleOffer(request: FileOfferRequest, accepted: boolean) {
+  async function handleOffer(request: FileOfferRequest, accepted: boolean, destination?: string) {
     setActingOfferId(request.sessionId)
     try {
-      await respondFileOffer(request.sessionId, accepted, accepted ? settings.downloadPath : undefined)
+      await respondFileOffer(request.sessionId, accepted, accepted ? destination ?? settings.downloadPath : undefined)
       setPendingOffers((current) => current.filter((item) => item.request.sessionId !== request.sessionId))
     } catch (cause) {
-      toast.error(readErrorMessage(cause))
+      toast.error(localizedErrorMessage(cause, t('common.requestFailed')))
     } finally {
       setActingOfferId(null)
     }
   }
 
   async function handleOpen(fileId: string) {
-    try { await openReceivedFile(fileId) } catch (cause) { toast.error(readErrorMessage(cause)) }
+    try { await openReceivedFile(fileId) } catch (cause) { toast.error(localizedErrorMessage(cause, t('common.requestFailed'))) }
   }
 
   async function handleReveal(fileId: string) {
-    try { await revealReceivedFile(fileId) } catch (cause) { toast.error(readErrorMessage(cause)) }
+    try { await revealReceivedFile(fileId) } catch (cause) { toast.error(localizedErrorMessage(cause, t('common.requestFailed'))) }
   }
 
   return (
@@ -268,7 +277,14 @@ export function TransfersPage() {
                 ) : item.kind === 'transfer' ? (
                   <TransferBubbleCard key={item.id} onCancel={(fileId) => void cancelTransfer(fileId)} onDetails={setDetailTransfer} onOpen={(fileId) => void handleOpen(fileId)} onReveal={(fileId) => void handleReveal(fileId)} speed={transferSpeeds[item.data.fileId]} transfer={item.data} />
                 ) : (
-                  <FileOfferBubble acting={actingOfferId === item.data.sessionId} key={item.id} onRespond={(request, accepted) => void handleOffer(request, accepted)} request={item.data} timestamp={item.timestamp} />
+                  <FileOfferBubble
+                    acting={actingOfferId === item.data.sessionId}
+                    key={item.id}
+                    onChooseDestination={pickDownloadDirectory}
+                    onRespond={(request, accepted, destination) => void handleOffer(request, accepted, destination)}
+                    request={item.data}
+                    timestamp={item.timestamp}
+                  />
                 ))}
               </div>
             )}
@@ -276,10 +292,10 @@ export function TransfersPage() {
         </div>
 
         <div className="shrink-0 rounded-xl border bg-[hsl(var(--panel))] p-3">
-          {error && <div className="mb-2 text-[12px] text-[hsl(var(--danger))]">{error}</div>}
           <div className="flex items-end gap-2">
             <textarea aria-label={t('messages.inputPlaceholder')} className="max-h-32 min-h-9 flex-1 resize-none rounded-lg border border-transparent bg-[hsl(var(--panel-2))] px-3 py-2 text-[13px] text-[hsl(var(--text))] outline-none placeholder:text-[hsl(var(--muted))] focus:border-[hsl(var(--border))]" disabled={submitting || !selectedDeviceId || !selectedDevice?.online} onChange={(event) => setText(event.target.value)} onKeyDown={handleTextKeyDown} placeholder={t('messages.inputPlaceholder')} value={text} />
             <Button aria-label={t('transfers.selectBtn')} className="h-9 w-9 shrink-0 px-0" disabled={submitting || !selectedDeviceId || !selectedDevice?.online} onClick={() => void handlePickFiles()} title={submitLabel} variant="secondary"><Paperclip className="h-4 w-4" /></Button>
+            <Button aria-label={t('transfers.selectFolderBtn')} className="h-9 w-9 shrink-0 px-0" disabled={submitting || !selectedDeviceId || !selectedDevice?.online} onClick={() => void handlePickFolders()} title={t('transfers.selectFolderBtn')} variant="secondary"><FolderUp className="h-4 w-4" /></Button>
             <Button aria-label={t('messages.send')} className="h-9 w-9 shrink-0 px-0" disabled={submitting || !selectedDeviceId || !selectedDevice?.online || !text.trim()} onClick={() => void handleSendText()} title={t('messages.send')}><Send className="h-4 w-4" /></Button>
           </div>
         </div>

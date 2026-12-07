@@ -4,6 +4,7 @@ import type {
   AppSettings,
   AppUpdateRelease,
   FileOfferRequest,
+  FaultSettings,
   FileTransferRecord,
   BootstrapPayload,
   DeviceInfo,
@@ -29,6 +30,8 @@ import type {
   SendTextPayload,
   SystemShareFile,
   TextMessageRecord,
+  TrafficFilter,
+  TrafficList,
   ConflictResolutionPayload,
   NoteAttachmentRecord,
   NoteRecord,
@@ -38,6 +41,8 @@ import type {
   NotesSyncOutcome,
   AttachmentDeleteOutcome,
   DeviceDeleteOutcome,
+  DeveloperSnapshot,
+  RouteOverrides,
 } from './types'
 
 export function bootstrapApp() {
@@ -135,6 +140,39 @@ export function updateSettings(settings: AppSettings) {
   return invoke<AppSettings>('update_settings', { settings })
 }
 
+export function getDeveloperSnapshot() {
+  return invoke<DeveloperSnapshot>('get_developer_snapshot')
+}
+
+export function updateDeveloperRoutes(routes: RouteOverrides) {
+  return invoke<DeveloperSnapshot>('update_developer_routes', { routes })
+}
+
+export function updateDeveloperFaults(faults: FaultSettings) {
+  return invoke<DeveloperSnapshot>('update_developer_faults', { faults })
+}
+
+export function resetDeveloperOverrides() {
+  return invoke<DeveloperSnapshot>('reset_developer_overrides')
+}
+
+export function listTrafficEvents(filter: TrafficFilter, limit = 200) {
+  return invoke<TrafficList>('list_traffic_events', { filter, limit })
+}
+
+export function clearTrafficEvents() {
+  return invoke<void>('clear_traffic_events')
+}
+
+/** Resolves to the written path, or null when the save dialog was cancelled. */
+export function exportTrafficEvents(filter: TrafficFilter) {
+  return invoke<string | null>('export_traffic_events', { filter })
+}
+
+export function openLogFolder() {
+  return invoke<void>('open_log_folder')
+}
+
 export function getPendingShareFiles() {
   return invoke<SystemShareFile[]>('get_pending_share_files')
 }
@@ -217,6 +255,10 @@ export function sendText(payload: SendTextPayload) {
 
 export function pickFiles(multiple = true) {
   return invoke<string[]>('pick_files', { multiple })
+}
+
+export function pickFolders(multiple = true) {
+  return invoke<string[]>('pick_folders', { multiple })
 }
 
 export function sendFiles(payload: SendFilePayload) {

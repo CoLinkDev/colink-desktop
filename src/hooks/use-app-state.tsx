@@ -19,6 +19,10 @@ import {
   clearTransfers as clearTransfersRequest,
   deleteDevice as deleteDeviceRequest,
   getSettings,
+  getDeveloperSnapshot,
+  resetDeveloperOverrides as resetDeveloperOverridesRequest,
+  updateDeveloperRoutes as updateDeveloperRoutesRequest,
+  updateDeveloperFaults as updateDeveloperFaultsRequest,
   refreshDevices as refreshDevicesRequest,
   login as loginRequest,
   logout as logoutRequest,
@@ -36,18 +40,22 @@ import {
 } from '../lib/api'
 import {
   defaultCloudStatus,
+  defaultDeveloperSnapshot,
   defaultSettings,
   type AppSettings,
   type BootstrapPayload,
   type CloudStatus,
   type DeviceInfo,
+  type DeveloperSnapshot,
   type FileTransferRecord,
+  type FaultSettings,
   type LocalDeviceSummary,
   type LoginPayload,
   type NoteRecord,
   type NoteTagRecord,
   type NotesSyncOutcome,
   type RegisterPayload,
+  type RouteOverrides,
   type SendFilePayload,
   type SendTextPayload,
   type SessionSummary,
@@ -63,6 +71,7 @@ interface AppStateValue {
   bootstrapError: string | null
   session: SessionSummary | null
   settings: AppSettings
+  developer: DeveloperSnapshot
   device: LocalDeviceSummary | null
   devices: DeviceInfo[]
   cloud: CloudStatus
@@ -89,6 +98,10 @@ interface AppStateValue {
   deleteDevice: (deviceId: string) => Promise<boolean>
   rotateDeviceKey: (deviceId: string) => Promise<void>
   saveSettings: (settings: AppSettings) => Promise<void>
+  refreshDeveloper: () => Promise<void>
+  updateDeveloperRoutes: (routes: RouteOverrides) => Promise<void>
+  updateDeveloperFaults: (faults: FaultSettings) => Promise<void>
+  resetDeveloperOverrides: () => Promise<void>
   pickDownloadDirectory: () => Promise<string | null>
   sendText: (payload: SendTextPayload) => Promise<void>
   pickFiles: (multiple?: boolean) => Promise<string[]>
@@ -105,6 +118,8 @@ interface AppStateValue {
   discardNotesDraft: () => Promise<boolean>
   terminalSessionActive: boolean
   setTerminalSessionActive: (active: boolean) => void
+  trafficStayOnPage: boolean
+  setTrafficStayOnPage: (stay: boolean) => void
   headerActions: ReactNode
   setHeaderActions: (actions: ReactNode) => void
 }
@@ -112,11 +127,11 @@ interface AppStateValue {
 const AppStateContext = createContext<AppStateValue | null>(null)
 
 function isTransferInFlight(record: FileTransferRecord) {
-  return record.status === 'sending' || record.status === 'receiving'
+  return ['sending', 'receiving', 'transferring'].includes(record.status)
 }
 
 function isTransferTerminal(record: FileTransferRecord) {
-  return record.status === 'completed' || record.status === 'unconfirmed' || record.status === 'failed' || record.status === 'cancelled' || record.status === 'rejected'
+  return ['completed', 'partial', 'unconfirmed', 'failed', 'cancelled', 'rejected'].includes(record.status)
 }
 
 function mergeTransferRecord(current: FileTransferRecord[], nextRecord: FileTransferRecord) {
@@ -191,11 +206,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [bootstrapError, setBootstrapError] = useState<string | null>(null)
   const [session, setSession] = useState<SessionSummary | null>(null)
   const [settings, setSettings] = useState<AppSettings>(defaultSettings)
+  const [developer, setDeveloper] = useState<DeveloperSnapshot>(defaultDeveloperSnapshot)
   const [settingsDirty, setSettingsDirty] = useState(false)
   const [notesDraftDirty, setNotesDraftDirty] = useState(false)
   const [notesDraftBusy, setNotesDraftBusy] = useState(false)
   const notesDiscardHandlerRef = useRef<(() => Promise<boolean>) | null>(null)
   const [terminalSessionActive, setTerminalSessionActive] = useState(false)
+  const [trafficStayOnPage, setTrafficStayOnPage] = useState(false)
   const [headerActions, setHeaderActions] = useState<ReactNode>(null)
   const [device, setDevice] = useState<LocalDeviceSummary | null>(null)
   const [devices, setDevices] = useState<DeviceInfo[]>([])
@@ -317,6 +334,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, [session?.userId, syncNotes])
 
 
+  useEffect(() => {
+    if (!settings.developerEnabled) return
+    let disposed = false
+    const timer = window.setInterval(() => {
+      void getDeveloperSnapshot().then((snapshot) => { if (!disposed) setDeveloper(snapshot) }).catch(() => {})
+    }, 1000)
+    return () => { disposed = true; window.clearInterval(timer) }
+  }, [settings.developerEnabled])
+
   const [theme, setThemeState] = useState<'light' | 'dark' | 'auto'>(() => {
     const saved = localStorage.getItem('colink-theme')
     if (saved === 'light' || saved === 'dark' || saved === 'auto') {
@@ -391,8 +417,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     setBootstrapError(null)
 
     try {
-      const payload = await bootstrapApp()
+      const [payload, developerSnapshot] = await Promise.all([
+        bootstrapApp(),
+        getDeveloperSnapshot(),
+      ])
       applyBootstrap(payload)
+      setDeveloper(developerSnapshot)
     } catch (error) {
       setBootstrapError(readErrorMessage(error))
 
@@ -553,7 +583,26 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       await i18n.changeLanguage(language)
     }
     setSettings({ ...saved, language })
+    if (!saved.developerEnabled) {
+      setDeveloper(defaultDeveloperSnapshot)
+    }
     setBootstrapError(null)
+  }, [])
+
+  const refreshDeveloper = useCallback(async () => {
+    setDeveloper(await getDeveloperSnapshot())
+  }, [])
+
+  const resetDeveloperOverrides = useCallback(async () => {
+    setDeveloper(await resetDeveloperOverridesRequest())
+  }, [])
+
+  const updateDeveloperRoutes = useCallback(async (routes: RouteOverrides) => {
+    setDeveloper(await updateDeveloperRoutesRequest(routes))
+  }, [])
+
+  const updateDeveloperFaults = useCallback(async (faults: FaultSettings) => {
+    setDeveloper(await updateDeveloperFaultsRequest(faults))
   }, [])
 
   const pickDownloadDirectory = useCallback(async () => {
@@ -586,6 +635,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       bootstrapError,
       session,
       settings,
+      developer,
       device,
       devices,
       cloud,
@@ -612,6 +662,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       deleteDevice,
       rotateDeviceKey,
       saveSettings,
+      refreshDeveloper,
+      updateDeveloperRoutes,
+      updateDeveloperFaults,
+      resetDeveloperOverrides,
       pickDownloadDirectory,
       sendText,
       pickFiles,
@@ -628,6 +682,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       discardNotesDraft,
       terminalSessionActive,
       setTerminalSessionActive,
+      trafficStayOnPage,
+      setTrafficStayOnPage,
       headerActions,
       setHeaderActions,
     }),
@@ -636,6 +692,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       bootstrapError,
       session,
       settings,
+      developer,
       device,
       devices,
       cloud,
@@ -653,6 +710,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       deleteDevice,
       rotateDeviceKey,
       saveSettings,
+      refreshDeveloper,
+      updateDeveloperRoutes,
+      updateDeveloperFaults,
+      resetDeveloperOverrides,
       pickDownloadDirectory,
       sendText,
       pickFiles,
@@ -675,6 +736,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       registerNotesDiscardHandler,
       discardNotesDraft,
       terminalSessionActive,
+      trafficStayOnPage,
       headerActions,
     ],
   )

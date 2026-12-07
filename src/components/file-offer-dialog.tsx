@@ -5,8 +5,10 @@ import { Download, FileArchive } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { localizedErrorMessage } from '../lib/command-error'
 import { pendingFileOffers, respondFileOffer } from '../lib/api'
 import { useAppState } from '../hooks/use-app-state'
+import { transferDisplayName } from '../lib/transfer-display'
 import type { FileOfferRequest } from '../lib/types'
 import { Button } from './ui/button'
 
@@ -77,6 +79,8 @@ export function FileOfferDialog() {
     return null
   }
 
+  const displayName = transferDisplayName(request, t)
+
   async function respond(accepted: boolean) {
     if (!request) return
     setActing(true)
@@ -85,7 +89,7 @@ export function FileOfferDialog() {
       setRequests((current) => current.filter((item) => item.sessionId !== request.sessionId))
       setActing(false)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error))
+      toast.error(localizedErrorMessage(error, t('common.requestFailed')))
       setActing(false)
     }
   }
@@ -112,11 +116,17 @@ export function FileOfferDialog() {
             <FileArchive className="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--muted))]" />
             <div className="min-w-0">
               <div className="break-words text-[14px] font-medium text-[hsl(var(--text))]">
-                {request.fileName}
+                {displayName}
               </div>
               <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
                 {formatBytes(request.fileSize)}
+                {request.itemCount > 1 ? ` · ${t('files.itemCount', { count: request.itemCount })}` : ''}
               </div>
+              {request.itemCount > 1 && (
+                <div className="mt-1 text-[11px] text-[hsl(var(--muted))]">
+                  {t('fileOffers.itemSummary', { files: request.fileCount, folders: request.dirCount })}
+                </div>
+              )}
             </div>
           </div>
         </div>

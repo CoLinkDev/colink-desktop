@@ -17,7 +17,7 @@ use tokio::{
 };
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{handshake::client::Response, Message},
+    tungstenite::{handshake::client::Response, protocol::CloseFrame, Message},
     MaybeTlsStream, WebSocketStream,
 };
 use tracing::{debug, error, info, warn};
@@ -92,6 +92,7 @@ enum ConnectionExit {
 }
 
 enum CloudCommand {
+    Disconnect,
     Relay {
         to: String,
         envelope_id: Option<String>,
@@ -268,6 +269,10 @@ impl CloudConnectionManager {
         let _ = self.event_tx.send(RuntimeEvent::CloudUnavailable);
     }
 
+    pub fn disconnect_for_developer(&self) -> AppResult<()> {
+        self.send_command(CloudCommand::Disconnect)
+    }
+
     pub fn send_relay(
         &self,
         to: &str,
@@ -275,6 +280,9 @@ impl CloudConnectionManager {
         envelope_id: Option<String>,
         correlation_id: Option<String>,
     ) -> AppResult<()> {
+        if self.http.developer.consume_send_fault(false, &message.message_type) {
+            return Err(AppError::localized(self.user_text(TextKey::CloudUnavailable)));
+        }
         debug!(to, message_type = %message.message_type, "queueing cloud relay");
         self.send_command(CloudCommand::Relay {
             to: to.to_string(),
@@ -499,10 +507,26 @@ impl CloudConnectionManager {
         )
         .map_err(|error| ConnectionFailure::Retryable(error.to_string()))?;
         debug!(url = %ws_url, "connecting cloud websocket");
-        let (stream, _) = open_websocket(ws_url.as_str(), WS_CONNECT_TIMEOUT)
-            .await
-            .map_err(ConnectionFailure::Retryable)?;
+        let (stream, handshake) = match open_websocket(ws_url.as_str(), WS_CONNECT_TIMEOUT).await {
+            Ok(connected) => connected,
+            Err(error) => {
+                if crate::developer::traffic_enabled() {
+                    crate::developer::record_traffic(crate::developer::TrafficEvent {
+                        created_at: crate::models::unix_now_millis(),
+                        direction: "out".into(),
+                        category: "cloud".into(),
+                        route: Some("server".into()),
+                        kind: "cloud connect".into(),
+                        status: "failed".into(),
+                        detail: serde_json::json!({"error": error}).to_string(),
+                        ..Default::default()
+                    });
+                }
+                return Err(ConnectionFailure::Retryable(error));
+            }
+        };
         let connected_at = Instant::now();
+        let mut traffic_guard = CloudTrafficGuard::connected(&handshake);
 
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
         let (camera_tx, mut camera_rx) = mpsc::channel(1);
@@ -574,6 +598,13 @@ impl CloudConnectionManager {
                     };
 
                     let outbound = match command {
+                        CloudCommand::Disconnect => {
+                            tracing::warn!(transport = "cloud", fault = "disconnect", "developer fault fired");
+                            return Ok(ConnectionExit::Disconnected {
+                                connected_for: connected_at.elapsed(),
+                                reason: Some("cloud connection disconnected".to_string()),
+                            });
+                        }
                         CloudCommand::Relay { to, envelope_id, correlation_id, message } => {
                             debug!(to, message_type = %message.message_type, "sending cloud relay");
                             CloudClientEnvelope {
@@ -608,7 +639,8 @@ impl CloudConnectionManager {
                                 }
                             }
                         }
-                        Some(Ok(Message::Close(_))) => {
+                        Some(Ok(Message::Close(frame))) => {
+                            traffic_guard.closed(frame.as_ref());
                             info!("cloud websocket closed by server");
                             return Ok(ConnectionExit::Disconnected {
                                 connected_for: connected_at.elapsed(),
@@ -625,6 +657,7 @@ impl CloudConnectionManager {
                         }
                         Some(Ok(_)) => {}
                         Some(Err(error)) => {
+                            traffic_guard.failed(&error.to_string());
                             warn!(%error, "cloud websocket read failed");
                             return Ok(ConnectionExit::Disconnected {
                                 connected_for: connected_at.elapsed(),
@@ -698,6 +731,22 @@ impl CloudConnectionManager {
                 let Ok(business) = serde_json::from_value::<BusinessEnvelope>(payload) else {
                     return None;
                 };
+                if crate::developer::traffic_enabled() {
+                    crate::developer::record_traffic(crate::developer::TrafficEvent {
+                        created_at: crate::models::unix_now_millis(),
+                        direction: "in".into(),
+                        category: "cloud".into(),
+                        peer_device_id: Some(from.clone()),
+                        route: Some("relay".into()),
+                        kind: business.message_type.clone(),
+                        size_bytes: raw.len() as i64,
+                        status: "ok".into(),
+                        detail: "{}".into(),
+                        body: Some(raw.to_string()),
+                        correlation_id: message.correlation_id.clone(),
+                        ..Default::default()
+                    });
+                }
                 let _ = self.event_tx.send(RuntimeEvent::CloudRelay {
                     from,
                     envelope_id: message.id,
@@ -754,7 +803,9 @@ impl CloudConnectionManager {
         if payload.auto_copy.unwrap_or(false) {
             let copy = payload.copy.as_deref().unwrap_or(body);
             if !copy.is_empty() {
-                if let Err(error) = ClipboardContext::new().and_then(|context| context.set_text(copy.to_string())) {
+                if let Err(error) =
+                    ClipboardContext::new().and_then(|context| context.set_text(copy.to_string()))
+                {
                     warn!(%error, "failed to apply cloud push clipboard content");
                 }
             }
@@ -826,16 +877,16 @@ impl CloudConnectionManager {
             return inner
                 .camera_tx
                 .as_ref()
-                .ok_or_else(|| AppError::message(self.user_text(TextKey::CloudNotConnected)))?
+                .ok_or_else(|| AppError::localized(self.user_text(TextKey::CloudNotConnected)))?
                 .try_send(command)
                 .map_err(|_| AppError::message("camera transport is congested"));
         }
         inner
             .command_tx
             .as_ref()
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::CloudNotConnected)))?
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::CloudNotConnected)))?
             .send(command)
-            .map_err(|_| AppError::message(self.user_text(TextKey::CloudUnavailable)))
+            .map_err(|_| AppError::localized(self.user_text(TextKey::CloudUnavailable)))
     }
 
     fn install_command_senders(
@@ -879,10 +930,9 @@ impl CloudConnectionManager {
             return;
         }
 
-        if let Err(error) = crate::notes::service::release_current_account_data(
-            &self.app,
-            &self.database,
-        ) {
+        if let Err(error) =
+            crate::notes::service::release_current_account_data(&self.app, &self.database)
+        {
             error!(%error, "failed to release notes during auth invalidation");
             return;
         }
@@ -1045,6 +1095,77 @@ where
     writer.send(Message::Text(payload.into())).await
 }
 
+struct CloudTrafficGuard {
+    connected_at: Instant,
+    status: Option<String>,
+    detail: Option<String>,
+}
+
+impl CloudTrafficGuard {
+    fn connected(handshake: &tokio_tungstenite::tungstenite::handshake::client::Response) -> Self {
+        let enabled = crate::developer::traffic_enabled();
+        if enabled {
+            let resp_headers = crate::developer::headers_to_json(
+                handshake
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_bytes())),
+            );
+            crate::developer::record_traffic(crate::developer::TrafficEvent {
+                created_at: crate::models::unix_now_millis(),
+                direction: "out".into(),
+                category: "cloud".into(),
+                route: Some("server".into()),
+                kind: "cloud connect".into(),
+                status: handshake.status().as_u16().to_string(),
+                detail: crate::developer::http_detail_json(None, Some(resp_headers), None),
+                ..Default::default()
+            });
+        }
+        Self {
+            connected_at: Instant::now(),
+            status: enabled.then(|| "closed".to_string()),
+            detail: enabled.then(|| "{}".to_string()),
+        }
+    }
+
+    fn closed(&mut self, frame: Option<&CloseFrame>) {
+        if self.status.is_some() {
+            if let Some(frame) = frame {
+                self.status = Some(u16::from(frame.code).to_string());
+                self.detail =
+                    Some(serde_json::json!({"reason": frame.reason.to_string()}).to_string());
+            }
+        }
+    }
+
+    fn failed(&mut self, error: &str) {
+        if self.status.is_some() {
+            self.status = Some("error".to_string());
+            self.detail = Some(serde_json::json!({"error": error}).to_string());
+        }
+    }
+}
+
+impl Drop for CloudTrafficGuard {
+    fn drop(&mut self) {
+        let Some(status) = self.status.take() else {
+            return;
+        };
+        crate::developer::record_traffic(crate::developer::TrafficEvent {
+            created_at: crate::models::unix_now_millis(),
+            direction: "in".into(),
+            category: "cloud".into(),
+            route: Some("server".into()),
+            kind: "cloud disconnect".into(),
+            status,
+            duration_ms: self.connected_at.elapsed().as_millis() as i64,
+            detail: self.detail.take().unwrap_or_else(|| "{}".to_string()),
+            ..Default::default()
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1083,7 +1204,8 @@ mod tests {
 
     #[test]
     fn builds_secure_websocket_url_from_https_base_url() {
-        let url = build_ws_url("https://example.com", "ticket", "business.v1", "1.1.0").expect("url");
+        let url =
+            build_ws_url("https://example.com", "ticket", "business.v1", "1.1.0").expect("url");
 
         assert_eq!(url.scheme(), "wss");
         assert_eq!(url.path(), WS_CONNECT_PATH);

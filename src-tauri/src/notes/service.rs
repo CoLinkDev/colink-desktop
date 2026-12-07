@@ -454,7 +454,7 @@ pub async fn remove_attachment(
     if record.sync_state != NOTE_STATE_PENDING && state.database.load_session()?.is_some() {
         let settings = load_settings(state)?;
         let session = current_session(state, &settings).await?;
-        let http = NotesHttpClient::new()?;
+        let http = NotesHttpClient::new()?.with_developer(state.developer.clone());
         let path = format!("{NOTE_ATTACHMENTS_PATH}/{id}");
         if let Err(error) = http
             .delete_ok(&settings.server_url, &path, &session.access_token)
@@ -482,7 +482,7 @@ pub async fn remove_attachment(
 pub async fn fetch_storage(state: &AppState) -> AppResult<NotesStorageInfo> {
     let settings = load_settings(state)?;
     let session = current_session(state, &settings).await?;
-    let http = NotesHttpClient::new()?;
+    let http = NotesHttpClient::new()?.with_developer(state.developer.clone());
     let dto: StorageDto = http
         .get(&settings.server_url, NOTES_STORAGE_PATH, &session.access_token)
         .await?;
@@ -525,7 +525,7 @@ pub async fn resolve_attachment_path(state: &AppState, id: &str) -> AppResult<St
         }
         let settings = load_settings(state)?;
         let session = current_session(state, &settings).await?;
-        let http = NotesHttpClient::new()?;
+        let http = NotesHttpClient::new()?.with_developer(state.developer.clone());
         let content_path = format!("{NOTE_ATTACHMENTS_PATH}/{id}/content");
         let response = match http
             .download_attachment(
@@ -638,7 +638,7 @@ async fn run_sync(state: &AppState) -> AppResult<NotesSyncOutcome> {
     };
 
     let mut context = SyncContext {
-        http: NotesHttpClient::new()?,
+        http: NotesHttpClient::new()?.with_developer(state.developer.clone()),
         base_url: settings.server_url.clone(),
         token: session.access_token.clone(),
         pushed_notes: 0,

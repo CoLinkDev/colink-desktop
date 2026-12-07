@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    io::{self, SeekFrom},
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -11,33 +11,27 @@ use std::{
 use std::ffi::c_void;
 
 use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine};
+use bytes::Bytes;
 use futures_util::{stream::FuturesUnordered, SinkExt, StreamExt};
+use http_body_util::{BodyExt, Empty};
+use hyper::{
+    header::{
+        AUTHORIZATION, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE, HOST, RANGE, TRANSFER_ENCODING,
+    },
+    Request as HyperRequest, StatusCode,
+};
 use mdns_sd::{DaemonEvent, DaemonStatus, IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
-use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
-use rustls::{
-    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
-    DigitallySignedStruct, SignatureScheme,
-};
+use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot, watch, Mutex as AsyncMutex},
     time::{interval, sleep, timeout, Instant, MissedTickBehavior},
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
-use tokio_tungstenite::{
-    accept_hdr_async, connect_async,
-    tungstenite::{
-        handshake::server::{ErrorResponse, Request, Response},
-        http::StatusCode,
-        Message,
-    },
-    WebSocketStream,
-};
+use tokio_tungstenite::{connect_async, tungstenite::Message, WebSocketStream};
 use tracing::{debug, info, warn};
 use url::{form_urlencoded, Url};
 use uuid::Uuid;
@@ -49,6 +43,14 @@ use windows::Win32::{
         PowerUnregisterSuspendResumeNotification,
     },
     UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC},
+};
+
+#[path = "lan_http.rs"]
+mod lan_http;
+
+use super::tls::{
+    constant_time_equals, generate_self_signed_certificate, CertificateFingerprint,
+    PinnedCertificateVerifier,
 };
 
 use crate::{
@@ -92,7 +94,6 @@ const RANDOM_LAN_PORT_MAX: u16 = u16::MAX;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(240);
 const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-const FILE_V3_HEADER_LIMIT: usize = 16 * 1024;
 const HEARTBEAT_INTERVAL_SECS: u64 = 15;
 const KEEPALIVE_TIMEOUT_SECS: u64 = 45;
 const SWIM_PERIOD: Duration = Duration::from_millis(5_000);
@@ -102,12 +103,10 @@ const SWIM_PROBE_BATCH_SIZE: usize = 2;
 const SWIM_SUSPECT_MISSES: u8 = 2;
 const SWIM_SUSPECT_TIMEOUT_MILLIS: i64 = 3_000;
 const SWIM_MAX_GOSSIP: usize = 10;
-const SWIM_MAX_BODY_BYTES: usize = 16 * 1024;
+pub(super) const SWIM_MAX_BODY_BYTES: usize = 16 * 1024;
 const CAMERA_SEND_BUFFER_CAPACITY: usize = 3;
 const CAMERA_RECEIVE_BUFFER_CAPACITY: usize = 4;
 const CAMERA_MAX_FRAME_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
-const CAMERA_HTTP_LINE_LIMIT: usize = 8 * 1024;
-const CAMERA_HTTP_TRAILER_LIMIT: usize = 16 * 1024;
 const REASON_AUTH_UNKNOWN_DEVICE: &str = "colink:auth.unknown_device.v1";
 const REASON_AUTH_KEY_CHANGED: &str = "colink:auth.key_changed.v1";
 const REASON_PAIRING_CANCELLED: &str = "colink:pairing.cancelled.v1";
@@ -154,6 +153,7 @@ enum TransferStreamEvent {
 
 #[derive(Clone)]
 pub struct LanManager {
+    pub(crate) developer: crate::developer::DeveloperState,
     database: Database,
     event_tx: mpsc::UnboundedSender<RuntimeEvent>,
     inner: Arc<Mutex<LanState>>,
@@ -181,6 +181,7 @@ struct LanState {
     transfer_tokens: HashMap<String, String>,
     transfer_senders: HashMap<String, mpsc::UnboundedSender<FileDataFrame>>,
     file_v3_transfers: HashMap<String, FileV3TransferEndpoint>,
+    file_v4_data_plane: crate::runtime::file_v4::DataPlaneRegistry,
     tls_config: Option<LanTlsConfig>,
     camera_tokens: HashMap<String, String>,
     camera_v2_tokens: HashMap<String, String>,
@@ -219,66 +220,6 @@ struct LanTlsConfig {
     cert_fingerprint: String,
 }
 
-#[derive(Debug)]
-struct FingerprintServerCertVerifier {
-    expected_fingerprint: [u8; 32],
-    crypto_provider: Arc<rustls::crypto::CryptoProvider>,
-}
-
-impl ServerCertVerifier for FingerprintServerCertVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        let actual = Sha256::digest(end_entity.as_ref());
-        if constant_time_equals(actual.as_slice(), &self.expected_fingerprint) {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::General(
-                "TLS certificate fingerprint does not match the direct P2P control-plane value".to_string(),
-            ))
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.crypto_provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.crypto_provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.crypto_provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
 #[derive(Debug, Clone)]
 struct MemberRecord {
     state: MemberState,
@@ -288,6 +229,7 @@ struct MemberRecord {
 }
 
 struct PeerConnection {
+    developer_disconnect: watch::Sender<bool>,
     connection_id: Uuid,
     sender: mpsc::UnboundedSender<PendingBusinessMessage>,
     initiated_by_local: bool,
@@ -351,15 +293,22 @@ impl MemberState {
 }
 
 #[derive(Clone)]
-struct LanContext {
+pub(super) struct LanContext {
     device: DeviceIdentity,
     incarnation: i64,
 }
 
-enum InboundRoute {
+pub(super) enum InboundRoute {
     Peer,
     Transfer { session_id: String },
     Camera { session_id: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboundProtocol {
+    Tls,
+    Http,
+    Unsupported,
 }
 
 struct HandshakeResult<S> {
@@ -595,6 +544,7 @@ impl CameraReceiveBuffer {
 impl LanManager {
     pub fn new(database: Database, event_tx: mpsc::UnboundedSender<RuntimeEvent>) -> Self {
         Self {
+            developer: crate::developer::DeveloperState::default(),
             database,
             event_tx,
             inner: Arc::new(Mutex::new(LanState {
@@ -618,6 +568,7 @@ impl LanManager {
                 transfer_tokens: HashMap::new(),
                 transfer_senders: HashMap::new(),
                 file_v3_transfers: HashMap::new(),
+                file_v4_data_plane: crate::runtime::file_v4::DataPlaneRegistry::new(),
                 tls_config: None,
                 camera_tokens: HashMap::new(),
                 camera_v2_tokens: HashMap::new(),
@@ -631,10 +582,44 @@ impl LanManager {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn initialize_file_v4_interop_tls(&self) -> AppResult<String> {
+        Ok(self.data_plane_tls_config()?.cert_fingerprint)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn configure_file_v4_interop_cut(
+        &self,
+        session_id: String,
+        file_index: usize,
+        after_bytes: usize,
+    ) {
+        self.inner
+            .lock_unpoisoned()
+            .file_v4_data_plane
+            .configure_cut_once(session_id, file_index, after_bytes);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn file_v4_interop_cut_state(&self) -> Option<(bool, bool)> {
+        self.inner
+            .lock_unpoisoned()
+            .file_v4_data_plane
+            .cut_once_state()
+    }
+
+    fn data_plane_tls_config(&self) -> AppResult<LanTlsConfig> {
+        let mut inner = self.inner.lock_unpoisoned();
+        if inner.tls_config.is_none() {
+            inner.tls_config = Some(generate_lan_tls_config()?);
+        }
+        Ok(inner.tls_config.as_ref().unwrap().clone())
+    }
+
     pub fn start(&self) -> AppResult<()> {
         self.database
             .load_settings()?
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::SettingsNotInitialized)))?;
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::SettingsNotInitialized)))?;
         let device = self.database.load_device_identity()?;
         let Some(device) = device else {
             debug!("lan manager skipped because device identity is missing");
@@ -678,7 +663,6 @@ impl LanManager {
             inner.transfer_tokens.clear();
             inner.transfer_senders.clear();
             inner.file_v3_transfers.clear();
-            inner.tls_config = None;
             inner.camera_tokens.clear();
             inner.camera_v2_tokens.clear();
             inner.camera_senders.clear();
@@ -726,7 +710,6 @@ impl LanManager {
             inner.pairing_candidates.clear();
             inner.transfer_tokens.clear();
             inner.file_v3_transfers.clear();
-            inner.tls_config = None;
             inner.camera_tokens.clear();
             inner.camera_v2_tokens.clear();
             inner.camera_receive_buffers.clear();
@@ -750,7 +733,7 @@ impl LanManager {
             .map(|records| {
                 records
                     .into_iter()
-                    .filter(|record| Self::is_trusted(record))
+                    .filter(Self::is_trusted)
                     .map(|record| record.device_id)
                     .collect::<HashSet<_>>()
             })
@@ -761,10 +744,9 @@ impl LanManager {
             .members
             .iter()
             .filter(|(_, record)| matches!(record.state, MemberState::Alive | MemberState::Suspect))
-            .filter_map(|(device_id, record)| {
-                trusted
-                    .contains(device_id)
-                    .then(|| (device_id.clone(), record.state.as_str().to_string()))
+            .filter(|(device_id, _)| trusted.contains(*device_id))
+            .map(|(device_id, record)| {
+                (device_id.clone(), record.state.as_str().to_string())
             })
             .collect()
     }
@@ -776,7 +758,7 @@ impl LanManager {
             .map(|records| {
                 records
                     .into_iter()
-                    .filter(|record| Self::is_trusted(record))
+                    .filter(Self::is_trusted)
                     .map(|record| record.device_id)
                     .collect::<HashSet<_>>()
             })
@@ -899,6 +881,23 @@ impl LanManager {
             })
     }
 
+    pub fn disconnect_for_developer(&self, device_id: Option<&str>) -> usize {
+        let inner = self.inner.lock_unpoisoned();
+        let mut disconnected = 0;
+        for (id, peer) in &inner.peers {
+            if device_id.is_some_and(|selected| selected != id) { continue; }
+            if let PeerEntry::Connected(peer) = peer {
+                if peer.developer_disconnect.send(true).is_ok() { disconnected += 1; }
+            }
+        }
+        disconnected
+    }
+
+    pub fn with_developer(mut self, developer: crate::developer::DeveloperState) -> Self {
+        self.developer = developer;
+        self
+    }
+
     pub async fn send(
         &self,
         device_id: &str,
@@ -906,20 +905,18 @@ impl LanManager {
         envelope_id: Option<String>,
         correlation_id: Option<String>,
     ) -> AppResult<()> {
-        if !self.is_available(device_id) {
-            return Err(AppError::message(
-                self.user_text(TextKey::LanPeerNotConnected),
-            ));
+        if !self.is_available(device_id) || self.developer.consume_send_fault(true, &message.message_type) {
+            return Err(AppError::localized(self.user_text(TextKey::LanPeerNotConnected)));
         }
 
         let context = self.load_context()?;
         let generation = self.current_generation();
         let (ip, port) = self
             .peer_endpoint(device_id)
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::LanDeviceNotFound)))?;
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::LanDeviceNotFound)))?;
         let ip = ip
             .parse::<IpAddr>()
-            .map_err(|_| AppError::message(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
+            .map_err(|_| AppError::localized(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
 
         let mut outbound = PendingBusinessMessage {
             message,
@@ -930,9 +927,7 @@ impl LanManager {
             let receiver = {
                 let mut inner = self.inner.lock_unpoisoned();
                 if inner.generation != generation {
-                    return Err(AppError::message(
-                        self.user_text(TextKey::LanPeerUnavailable),
-                    ));
+                    return Err(AppError::localized(self.user_text(TextKey::LanPeerUnavailable)));
                 }
 
                 match inner.peers.get_mut(device_id) {
@@ -984,7 +979,7 @@ impl LanManager {
 
             return receiver
                 .await
-                .map_err(|_| AppError::message(self.user_text(TextKey::LanPeerUnavailable)))?;
+                .map_err(|_| AppError::localized(self.user_text(TextKey::LanPeerUnavailable)))?;
         }
     }
 
@@ -1001,17 +996,15 @@ impl LanManager {
         let generation = self.current_generation();
         let (ip, port) = self
             .peer_endpoint(device_id)
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::LanDeviceNotFound)))?;
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::LanDeviceNotFound)))?;
         let ip = ip
             .parse::<IpAddr>()
-            .map_err(|_| AppError::message(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
+            .map_err(|_| AppError::localized(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
 
         {
             let mut inner = self.inner.lock_unpoisoned();
             if inner.generation != generation {
-                return Err(AppError::message(
-                    self.user_text(TextKey::LanPeerUnavailable),
-                ));
+                return Err(AppError::localized(self.user_text(TextKey::LanPeerUnavailable)));
             }
             if !inner.peers.contains_key(device_id) {
                 inner.peers.insert(
@@ -1038,15 +1031,11 @@ impl LanManager {
                 Some(PeerEntry::Connecting(_))
             );
             if !still_connecting && self.peer_business_version(device_id).is_none() {
-                return Err(AppError::message(
-                    self.user_text(TextKey::LanPeerUnavailable),
-                ));
+                return Err(AppError::localized(self.user_text(TextKey::LanPeerUnavailable)));
             }
             sleep(Duration::from_millis(20)).await;
         }
-        Err(AppError::message(
-            self.user_text(TextKey::LanPeerUnavailable),
-        ))
+        Err(AppError::localized(self.user_text(TextKey::LanPeerUnavailable)))
     }
 
     pub fn peer_endpoint(&self, device_id: &str) -> Option<(String, u16)> {
@@ -1079,10 +1068,10 @@ impl LanManager {
             .lock_unpoisoned()
             .pending_pairings
             .remove(request_id)
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::PairingRequestMissing)))?;
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::PairingRequestMissing)))?;
         sender
             .send(accepted)
-            .map_err(|_| AppError::message(self.user_text(TextKey::PairingRequestEnded)))
+            .map_err(|_| AppError::localized(self.user_text(TextKey::PairingRequestEnded)))
     }
 
     pub fn forget_trust(&self, device_id: &str) -> AppResult<()> {
@@ -1097,10 +1086,10 @@ impl LanManager {
         let context = self.load_context()?;
         let (ip, port) = self
             .peer_endpoint(device_id)
-            .ok_or_else(|| AppError::message(self.user_text(TextKey::LanDeviceNotFound)))?;
+            .ok_or_else(|| AppError::localized(self.user_text(TextKey::LanDeviceNotFound)))?;
         let ip = ip
             .parse::<IpAddr>()
-            .map_err(|_| AppError::message(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
+            .map_err(|_| AppError::localized(self.user_text(TextKey::LanDeviceAddressInvalid)))?;
         self.detach_peer(generation, device_id);
         let manager = self.clone();
         let device_id = device_id.to_string();
@@ -1284,12 +1273,54 @@ impl LanManager {
         Ok(fingerprint)
     }
 
+    pub fn register_file_v4_transfer(
+        &self,
+        session_id: &str,
+        token: &str,
+        source: crate::runtime::file_v4::ManifestSource,
+        on_progress: Arc<dyn Fn(i64) + Send + Sync>,
+    ) -> AppResult<String> {
+        let fingerprint = self.data_plane_tls_config()?.cert_fingerprint;
+        let inner = self.inner.lock_unpoisoned();
+        inner.file_v4_data_plane.register(
+            session_id.to_string(),
+            crate::runtime::file_v4::SourceSession {
+                token: token.to_string(),
+                source,
+                on_activity: on_progress,
+            },
+        );
+        Ok(fingerprint)
+    }
+
+    pub fn unregister_file_v4_transfer(&self, session_id: &str) {
+        self.inner
+            .lock_unpoisoned()
+            .file_v4_data_plane
+            .deregister(session_id);
+    }
+
+    pub async fn serve_file_v4_tunnel<S>(&self, stream: S) -> AppResult<()>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let server_config = self.data_plane_tls_config()?.server_config;
+        let stream = timeout(
+            HANDSHAKE_TIMEOUT,
+            TlsAcceptor::from(server_config).accept(stream),
+        )
+        .await
+        .map_err(|_| AppError::message("tunnel TLS handshake timed out"))??;
+        lan_http::serve_tls(self.clone(), stream, "tunnel").await
+    }
+
     pub fn expire_file_v3_transfer(&self, session_id: &str) -> bool {
         let mut inner = self.inner.lock_unpoisoned();
         matches!(inner.file_v3_transfers.get(session_id), Some(endpoint) if !endpoint.started)
             && inner.file_v3_transfers.remove(session_id).is_some()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn download_file_v3<F>(
         &self,
         session_id: &str,
@@ -1323,10 +1354,12 @@ impl LanManager {
             .await
             .map_err(|_| AppError::message("LAN HTTPS connection timed out"))??;
         let crypto_provider = Arc::new(rustls::crypto::ring::default_provider());
-        let verifier = Arc::new(FingerprintServerCertVerifier {
-            expected_fingerprint,
-            crypto_provider: crypto_provider.clone(),
-        });
+        let verifier = Arc::new(
+            PinnedCertificateVerifier::new(expected_fingerprint, crypto_provider.clone())
+                .with_mismatch_message(
+                    "TLS certificate fingerprint does not match the direct P2P control-plane value",
+                ),
+        );
         let config = rustls::ClientConfig::builder_with_provider(crypto_provider)
             .with_safe_default_protocol_versions()
             .map_err(|error| AppError::message(error.to_string()))?
@@ -1335,30 +1368,46 @@ impl LanManager {
             .with_no_client_auth();
         let server_name = ServerName::try_from("colink-transfer")
             .map_err(|error| AppError::message(error.to_string()))?;
-        let mut stream = timeout(
+        let stream = timeout(
             HANDSHAKE_TIMEOUT,
             TlsConnector::from(Arc::new(config)).connect(server_name, tcp),
         )
         .await
         .map_err(|_| AppError::message("LAN HTTPS handshake timed out"))??;
-        let range_header = if offset > 0 {
-            format!("Range: bytes={offset}-\r\n")
+        let stream = crate::developer::FaultIo::new(stream, self.developer.data_controller(crate::developer::DataRouteKind::Lan));
+        let (mut sender, connection) = lan_http::connect_http1(stream).await?;
+        let mut builder = HyperRequest::builder()
+            .method(hyper::Method::GET)
+            .uri(format!("/transfer/v3/{session_id}"))
+            .header(HOST, format!("{ip}:{port}"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .header(CONNECTION, "close");
+        if offset > 0 {
+            builder = builder.header(RANGE, format!("bytes={offset}-"));
+        }
+        let request = builder
+            .body(Empty::<Bytes>::new())
+            .map_err(|error| AppError::message(error.to_string()))?;
+        let mut response = sender
+            .send_request(request)
+            .await
+            .map_err(|error| AppError::message(error.to_string()))?;
+        drop(sender);
+        let expected_status = if offset == 0 {
+            StatusCode::OK
         } else {
-            String::new()
+            StatusCode::PARTIAL_CONTENT
         };
-        let request = format!(
-            "GET /transfer/v3/{session_id} HTTP/1.1\r\nHost: {ip}:{port}\r\nAuthorization: Bearer {token}\r\n{range_header}Connection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await?;
-        let (status, headers, buffered_body) = read_http_headers(&mut stream).await?;
-        let expected_status = if offset == 0 { 200 } else { 206 };
-        if status != expected_status {
+        if response.status() != expected_status {
             return Err(AppError::message(format!(
-                "LAN HTTPS file request failed with HTTP {status}"
+                "LAN HTTPS file request failed with HTTP {}",
+                response.status().as_u16()
             )));
         }
-        let content_length = headers
-            .get("content-length")
+        let content_length = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or_else(|| AppError::message("LAN HTTPS response is missing Content-Length"))?;
         if content_length != expected_size.saturating_sub(offset) {
@@ -1366,10 +1415,14 @@ impl LanManager {
         }
         if offset > 0 {
             let expected_range = format!("bytes {offset}-");
-            let content_range = headers
-                .get("content-range")
+            let content_range = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
                 .ok_or_else(|| AppError::message("range response is missing Content-Range"))?;
-            if !content_range.starts_with(&expected_range) || !content_range.ends_with(&format!("/{expected_size}")) {
+            if !content_range.starts_with(&expected_range)
+                || !content_range.ends_with(&format!("/{expected_size}"))
+            {
                 return Err(AppError::message("LAN HTTPS range response does not match the request"));
             }
         }
@@ -1379,36 +1432,28 @@ impl LanManager {
             tokio::fs::OpenOptions::new().append(true).open(destination).await?
         };
         let mut received = 0_u64;
-        let mut report_progress = |received: u64| -> AppResult<()> {
+        while let Some(frame) = response.body_mut().frame().await {
+            let frame = frame.map_err(|error| AppError::message(error.to_string()))?;
+            let Ok(data) = frame.into_data() else {
+                continue;
+            };
+            let next_received = received
+                .checked_add(data.len() as u64)
+                .ok_or_else(|| AppError::message("LAN HTTPS transfer size overflow"))?;
+            if next_received > content_length {
+                return Err(AppError::message("LAN HTTPS response body exceeds Content-Length"));
+            }
+            output.write_all(&data).await?;
+            received = next_received;
             let transferred = offset
                 .checked_add(received)
-                .ok_or_else(|| AppError::message("LAN HTTPS transfer size overflow"))?;
-            let transferred = i64::try_from(transferred)
-                .map_err(|_| AppError::message("file size is too large"))?;
-            on_progress(transferred)
-        };
-        if !buffered_body.is_empty() {
-            if buffered_body.len() as u64 > content_length {
-                return Err(AppError::message("LAN HTTPS response body exceeds Content-Length"));
-            }
-            output.write_all(&buffered_body).await?;
-            received = buffered_body.len() as u64;
-            report_progress(received)?;
+                .and_then(|value| i64::try_from(value).ok())
+                .ok_or_else(|| AppError::message("file size is too large"))?;
+            on_progress(transferred)?;
         }
-        let mut buffer = vec![0_u8; 64 * 1024];
-        while received < content_length {
-            let read = stream.read(&mut buffer).await?;
-            if read == 0 {
-                return Err(AppError::message("LAN HTTPS response ended before the file was complete"));
-            }
-            let remaining = content_length - received;
-            if read as u64 > remaining {
-                return Err(AppError::message("LAN HTTPS response body exceeds Content-Length"));
-            }
-            output.write_all(&buffer[..read]).await?;
-            received += read as u64;
-            report_progress(received)?;
-        }
+        connection
+            .await
+            .map_err(|error| AppError::message(error.to_string()))??;
         output.flush().await?;
         let final_size = offset + received;
         if final_size != expected_size {
@@ -1520,10 +1565,12 @@ impl LanManager {
             .await
             .map_err(|_| AppError::message("LAN camera HTTPS connection timed out"))??;
         let crypto_provider = Arc::new(rustls::crypto::ring::default_provider());
-        let verifier = Arc::new(FingerprintServerCertVerifier {
-            expected_fingerprint,
-            crypto_provider: crypto_provider.clone(),
-        });
+        let verifier = Arc::new(
+            PinnedCertificateVerifier::new(expected_fingerprint, crypto_provider.clone())
+                .with_mismatch_message(
+                    "TLS certificate fingerprint does not match the direct P2P control-plane value",
+                ),
+        );
         let config = rustls::ClientConfig::builder_with_provider(crypto_provider)
             .with_safe_default_protocol_versions()
             .map_err(|error| AppError::message(error.to_string()))?
@@ -1532,29 +1579,35 @@ impl LanManager {
             .with_no_client_auth();
         let server_name = ServerName::try_from("colink-camera")
             .map_err(|error| AppError::message(error.to_string()))?;
-        let mut stream = timeout(
+        let stream = timeout(
             HANDSHAKE_TIMEOUT,
             TlsConnector::from(Arc::new(config)).connect(server_name, tcp),
         )
         .await
         .map_err(|_| AppError::message("LAN camera HTTPS handshake timed out"))??;
-        let request = format!(
-            "GET /camera/v2/{session_id} HTTP/1.1\r\nHost: {ip}:{port}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await?;
-        let (status, headers, buffered_body) = read_http_headers(&mut stream).await?;
-        if status != 200 {
+        let stream = crate::developer::FaultIo::new(stream, self.developer.data_controller(crate::developer::DataRouteKind::Lan));
+        let (mut sender, connection) = lan_http::connect_http1(stream).await?;
+        let request = HyperRequest::builder()
+            .method(hyper::Method::GET)
+            .uri(format!("/camera/v2/{session_id}"))
+            .header(HOST, format!("{ip}:{port}"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .header(CONNECTION, "close")
+            .body(Empty::<Bytes>::new())
+            .map_err(|error| AppError::message(error.to_string()))?;
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|error| AppError::message(error.to_string()))?;
+        drop(sender);
+        if response.status() != StatusCode::OK {
             return Err(AppError::message(format!(
-                "LAN camera HTTPS request failed with HTTP {status}"
+                "LAN camera HTTPS request failed with HTTP {}",
+                response.status().as_u16()
             )));
         }
-        let body_framing = camera_v2_body_framing(&headers)?;
-        self.attach_camera_v2_reader(
-            session_id.to_string(),
-            stream,
-            buffered_body,
-            body_framing,
-        );
+        validate_camera_v2_response_headers(response.headers())?;
+        self.attach_camera_v2_body(session_id.to_string(), response.into_body(), connection);
         Ok(())
     }
 
@@ -1572,16 +1625,8 @@ impl LanManager {
                 return;
             }
         };
-        match generate_lan_tls_config() {
-            Ok(tls_config) => {
-                let mut inner = self.inner.lock_unpoisoned();
-                if inner.generation == generation {
-                    inner.tls_config = Some(tls_config);
-                }
-            }
-            Err(error) => {
-                warn!(%error, "LAN TLS configuration is unavailable; file.v3 LAN transfers will be cancelled");
-            }
+        if let Err(error) = self.data_plane_tls_config() {
+            warn!(%error, "LAN TLS configuration is unavailable; file.v3 LAN transfers will be cancelled");
         }
         info!(port, preferred_port = LAN_PORT, "lan listener bound");
 
@@ -1944,29 +1989,13 @@ impl LanManager {
         if first_read == 0 {
             return Ok(());
         }
-        if first_byte[0] == 0x16 {
-            return self.handle_inbound_tls(stream).await;
+        match classify_inbound_protocol(first_byte[0]) {
+            InboundProtocol::Tls => self.handle_inbound_tls(stream).await,
+            InboundProtocol::Http => {
+                lan_http::serve_plain(self.clone(), generation, context, stream, remote_addr).await
+            }
+            InboundProtocol::Unsupported => Ok(()),
         }
-        if !matches!(first_byte[0], b'G' | b'P' | b'H' | b'D' | b'O' | b'C' | b'T') {
-            return Ok(());
-        }
-        if first_byte[0] == b'G'
-            && (tcp_stream_starts_with(&stream, b"GET /transfer/v3/").await?
-                || tcp_stream_starts_with(&stream, b"GET /camera/v2/").await?)
-        {
-            let mut stream = stream;
-            write_file_v3_response(&mut stream, 421, &[], None).await?;
-            return Ok(());
-        }
-        if first_byte[0] == b'P'
-            && tcp_stream_starts_with(&stream, b"POST /peer/swim/v1").await?
-        {
-            return self
-                .handle_swim_http(generation, context, stream, remote_addr)
-                .await;
-        }
-
-        self.handle_inbound_ws(generation, context, stream).await
     }
 
     async fn handle_inbound_tls(&self, stream: TcpStream) -> AppResult<()> {
@@ -1977,129 +2006,13 @@ impl LanManager {
             .as_ref()
             .map(|config| config.server_config.clone())
             .ok_or_else(|| AppError::message("LAN TLS service is unavailable"))?;
-        let mut stream = timeout(HANDSHAKE_TIMEOUT, TlsAcceptor::from(server_config).accept(stream))
-            .await
-            .map_err(|_| AppError::message("LAN TLS handshake timed out"))??;
-        let (method, path, headers) = match read_http_request(&mut stream).await {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = write_file_v3_response(&mut stream, 400, &[], None).await;
-                return Err(error);
-            }
-        };
-        if path.starts_with("/camera/v2/") {
-            self.handle_camera_v2_https(stream, method, path, headers).await
-        } else {
-            self.handle_file_v3_https(stream, method, path, headers).await
-        }
-    }
-
-    async fn handle_file_v3_https(
-        &self,
-        mut stream: tokio_rustls::server::TlsStream<TcpStream>,
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-    ) -> AppResult<()> {
-        if method != "GET" {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        }
-        let Some(session_id) = path.strip_prefix("/transfer/v3/").filter(|value| !value.is_empty()) else {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        };
-        if session_id.contains('/') || path.contains('?') {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        }
-        let request = match headers
-            .get("authorization")
-            .and_then(|value| value.strip_prefix("Bearer "))
-        {
-            Some(token) => self.begin_file_v3_request(session_id, token),
-            None => FileV3Request::Unauthorized,
-        };
-        let request = match request {
-            FileV3Request::Authorized(request) => request,
-            FileV3Request::NotFound => {
-                write_file_v3_response(&mut stream, 404, &[], None).await?;
-                return Ok(());
-            }
-            FileV3Request::Unauthorized => {
-                write_file_v3_response(&mut stream, 401, &[], None).await?;
-                return Ok(());
-            }
-            FileV3Request::Conflict => {
-                write_file_v3_response(&mut stream, 409, &[], None).await?;
-                return Ok(());
-            }
-        };
-        let result = self
-            .write_file_v3_content(
-                &mut stream,
-                &request.source_path,
-                headers.get("range"),
-                &request.on_progress,
-            )
-            .await;
-        self.end_file_v3_request(session_id);
-        result
-    }
-
-    async fn handle_camera_v2_https(
-        &self,
-        mut stream: tokio_rustls::server::TlsStream<TcpStream>,
-        method: String,
-        path: String,
-        headers: HashMap<String, String>,
-    ) -> AppResult<()> {
-        if method != "GET" {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        }
-        let Some(session_id) = path.strip_prefix("/camera/v2/").filter(|value| !value.is_empty()) else {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        };
-        if session_id.contains('/') || path.contains('?') {
-            write_file_v3_response(&mut stream, 404, &[], None).await?;
-            return Ok(());
-        }
-        let token = headers
-            .get("authorization")
-            .and_then(|value| value.strip_prefix("Bearer "));
-        let authorized = token.is_some_and(|token| self.consume_camera_v2_token(session_id, token));
-        if !authorized {
-            let exists = self
-                .inner
-                .lock_unpoisoned()
-                .camera_v2_tokens
-                .contains_key(session_id);
-            write_file_v3_response(&mut stream, if exists { 401 } else { 404 }, &[], None).await?;
-            return Ok(());
-        }
-        let (sender, mut receiver) = mpsc::channel::<CameraDataFrame>(CAMERA_SEND_BUFFER_CAPACITY);
-        self.inner
-            .lock_unpoisoned()
-            .camera_senders
-            .insert(session_id.to_string(), sender);
-        write_camera_v2_stream_response(&mut stream).await?;
-        info!(%session_id, "LAN camera v2 data stream attached");
-        let _ = self.event_tx.send(RuntimeEvent::LanCameraConnected {
-            session_id: session_id.to_string(),
-        });
-        while let Some(frame) = receiver.recv().await {
-            if stream.write_all(&frame.encode()).await.is_err() {
-                break;
-            }
-        }
-        self.unregister_camera(session_id);
-        info!(%session_id, "LAN camera v2 data stream detached");
-        let _ = self.event_tx.send(RuntimeEvent::LanCameraClosed {
-            session_id: session_id.to_string(),
-        });
-        Ok(())
+        let stream = timeout(
+            HANDSHAKE_TIMEOUT,
+            TlsAcceptor::from(server_config).accept(stream),
+        )
+        .await
+        .map_err(|_| AppError::message("LAN TLS handshake timed out"))??;
+        lan_http::serve_tls(self.clone(), stream, "lan").await
     }
 
     fn begin_file_v3_request(&self, session_id: &str, token: &str) -> FileV3Request {
@@ -2132,126 +2045,20 @@ impl LanManager {
         }
     }
 
-    async fn write_file_v3_content(
-        &self,
-        stream: &mut tokio_rustls::server::TlsStream<TcpStream>,
-        source_path: &Path,
-        range_header: Option<&String>,
-        on_progress: &FileV3ProgressCallback,
-    ) -> AppResult<()> {
-        let metadata = match tokio::fs::metadata(source_path).await {
-            Ok(metadata) if metadata.is_file() => metadata,
-            _ => {
-                write_file_v3_response(stream, 404, &[], None).await?;
-                return Ok(());
-            }
-        };
-        let total_size = metadata.len();
-        let range_start = match range_header {
-            Some(value) => match parse_file_v3_range(value, total_size) {
-                Some(value) => value,
-                None => {
-                    write_file_v3_response(stream, 416, &[("Content-Range", format!("bytes */{total_size}"))], None).await?;
-                    return Ok(());
-                }
-            },
-            None => 0,
-        };
-        let remaining = total_size - range_start;
-        let mut file = tokio::fs::File::open(source_path).await?;
-        file.seek(SeekFrom::Start(range_start)).await?;
-        let mut headers = vec![
-            ("Content-Type", "application/octet-stream".to_string()),
-            ("Content-Length", remaining.to_string()),
-            ("Accept-Ranges", "bytes".to_string()),
-        ];
-        let status = if range_start == 0 && range_header.is_none() {
-            200
-        } else {
-            headers.push((
-                "Content-Range",
-                format!("bytes {range_start}-{}/{total_size}", total_size.saturating_sub(1)),
-            ));
-            206
-        };
-        write_file_v3_response(stream, status, &headers, None).await?;
-        let mut sent = 0_u64;
-        let mut buffer = vec![0_u8; 64 * 1024];
-        while sent < remaining {
-            let read_limit = (remaining - sent).min(buffer.len() as u64) as usize;
-            let read = file.read(&mut buffer[..read_limit]).await?;
-            if read == 0 {
-                return Err(AppError::message("file ended before HTTPS response completed"));
-            }
-            stream.write_all(&buffer[..read]).await?;
-            sent += read as u64;
-            let transferred = range_start
-                .checked_add(sent)
-                .ok_or_else(|| AppError::message("LAN HTTPS transfer size overflow"))?;
-            let transferred = i64::try_from(transferred)
-                .map_err(|_| AppError::message("file size is too large"))?;
-            on_progress(transferred)?;
-        }
-        stream.flush().await?;
-        on_progress(i64::try_from(total_size).map_err(|_| AppError::message("file size is too large"))?)?;
-        Ok(())
-    }
-
-    async fn handle_swim_http(
+    pub(super) async fn handle_inbound_websocket<S>(
         &self,
         generation: u64,
         context: LanContext,
-        mut stream: TcpStream,
-        remote_addr: SocketAddr,
-    ) -> AppResult<()> {
-        let request = match read_http_body(&mut stream).await {
-            Ok(body) => body,
-            Err(error) => {
-                let _ =
-                    write_http_response(&mut stream, StatusCode::BAD_REQUEST, &error.to_string())
-                        .await;
-                return Err(error);
-            }
-        };
-        let message = serde_json::from_slice::<SwimEnvelope>(&request)?;
-        let response = self
-            .handle_swim_message(generation, &context, message, remote_addr)
-            .await?;
-        let payload = serde_json::to_vec(&response)?;
-        write_http_response(
-            &mut stream,
-            StatusCode::OK,
-            &String::from_utf8_lossy(&payload),
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn handle_inbound_ws(
-        &self,
-        generation: u64,
-        context: LanContext,
-        stream: TcpStream,
-    ) -> AppResult<()> {
-        let route = Arc::new(Mutex::new(None));
-        let route_for_callback = route.clone();
-        let manager = self.clone();
-        let stream =
-            accept_hdr_async(
-                stream,
-                move |request: &Request, response: Response| match manager
-                    .resolve_inbound_route(request)
-                {
-                    Ok(next_route) => {
-                        *route_for_callback.lock_unpoisoned() = Some(next_route);
-                        Ok(response)
-                    }
-                    Err(response) => Err(response),
-                },
-            )
-            .await
-            .map_err(|error| AppError::message(error.to_string()))?;
-        let route = route.lock_unpoisoned().take().unwrap_or(InboundRoute::Peer);
+        stream: WebSocketStream<S>,
+        route: InboundRoute,
+    ) -> AppResult<()>
+    where
+        WebSocketStream<S>: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+            + futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+            + Unpin
+            + Send
+            + 'static,
+    {
         match route {
             InboundRoute::Peer => {
                 debug!("handling inbound lan peer websocket");
@@ -2311,6 +2118,15 @@ impl LanManager {
             .await;
         if let Err(error) = result {
             warn!(%device_id, %error, "on-demand lan peer connection failed");
+            if crate::developer::traffic_enabled() {
+                crate::developer::record_traffic(crate::developer::TrafficEvent {
+                    created_at: crate::models::unix_now_millis(), direction: "out".into(),
+                    category: "lan".into(), peer_device_id: Some(device_id.clone()),
+                    route: Some("lan".into()), kind: "lan connect".into(), status: "failed".into(),
+                    detail: serde_json::json!({"error": error.to_string()}).to_string(),
+                    ..Default::default()
+                });
+            }
             self.fail_connecting_peer(generation, &device_id, error.to_string());
         }
     }
@@ -2370,6 +2186,7 @@ impl LanManager {
         let peer_device_id = session.peer_device_id;
         let connection_id = Uuid::new_v4();
         let (tx, mut rx) = mpsc::unbounded_channel::<PendingBusinessMessage>();
+        let (disconnect_tx, mut disconnect_rx) = watch::channel(false);
         let (pending, was_connected) = {
             let mut inner = self.inner.lock_unpoisoned();
             if inner.generation != generation {
@@ -2403,6 +2220,7 @@ impl LanManager {
             inner.peers.insert(
                 peer_device_id.clone(),
                 PeerEntry::Connected(PeerConnection {
+                    developer_disconnect: disconnect_tx,
                     connection_id,
                     sender: tx.clone(),
                     initiated_by_local,
@@ -2420,12 +2238,20 @@ impl LanManager {
                     envelope_id: pending.envelope_id,
                     correlation_id: pending.correlation_id,
                 })
-                .map_err(|_| AppError::message(self.user_text(TextKey::LanPeerUnavailable)));
+                .map_err(|_| AppError::localized(self.user_text(TextKey::LanPeerUnavailable)));
             let _ = pending.result_tx.send(result);
         }
         self.emit_pairing_candidates();
         if !was_connected {
             info!(device_id = %peer_device_id, "lan peer connected");
+            if crate::developer::traffic_enabled() {
+                crate::developer::record_traffic(crate::developer::TrafficEvent {
+                    created_at: crate::models::unix_now_millis(), direction: "in".into(),
+                    category: "lan".into(), peer_device_id: Some(peer_device_id.clone()),
+                    route: Some("lan".into()), kind: "lan connect".into(), status: "ok".into(),
+                    detail: "{}".into(), ..Default::default()
+                });
+            }
             let _ = self.event_tx.send(RuntimeEvent::LanConnected {
                 device_id: peer_device_id.clone(),
             });
@@ -2447,6 +2273,8 @@ impl LanManager {
             let mut pending_heartbeats = HashSet::<String>::new();
             let mut outbound_seq = session.outbound_seq;
             let mut failed_outbound = None;
+            let traffic_started = crate::developer::traffic_enabled().then(Instant::now);
+            let mut traffic_close = traffic_started.map(|_| ("closed".to_string(), "{}".to_string()));
             loop {
                 if last_application_activity.elapsed()
                     >= Duration::from_secs(KEEPALIVE_TIMEOUT_SECS)
@@ -2454,6 +2282,10 @@ impl LanManager {
                     break;
                 }
                 tokio::select! {
+                    _ = disconnect_rx.changed() => {
+                        tracing::warn!(transport = "lan", fault = "disconnect", "developer fault fired");
+                        break;
+                    }
                     outbound = rx.recv() => {
                         let Some(outbound) = outbound else {
                             break;
@@ -2586,6 +2418,16 @@ impl LanManager {
                                 match crypto.decrypt(&payload) {
                                     Ok(message) => {
                                         last_application_activity = Instant::now();
+                                        if crate::developer::traffic_enabled() {
+                                            crate::developer::record_traffic(crate::developer::TrafficEvent {
+                                                created_at: crate::models::unix_now_millis(), direction: "in".into(),
+                                                category: "lan".into(), peer_device_id: Some(peer_device_id.clone()),
+                                                route: Some("lan".into()), kind: message.message_type.clone(),
+                                                size_bytes: text.len() as i64, status: "ok".into(), detail: "{}".into(),
+                                                body: serde_json::to_string(&message).ok(),
+                                                correlation_id: envelope.correlation_id.clone(), ..Default::default()
+                                            });
+                                        }
                                         let _ = manager.event_tx.send(RuntimeEvent::LanMessage {
                                             from: peer_device_id.clone(),
                                             envelope_id: envelope.id,
@@ -2596,7 +2438,23 @@ impl LanManager {
                                     Err(_) => continue,
                                 }
                             }
-                            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                            Some(Ok(Message::Close(frame))) => {
+                                if let Some((status, detail)) = traffic_close.as_mut() {
+                                    if let Some(frame) = frame {
+                                        *status = u16::from(frame.code).to_string();
+                                        *detail = serde_json::json!({"reason": frame.reason.to_string()}).to_string();
+                                    }
+                                }
+                                break;
+                            }
+                            None => break,
+                            Some(Err(error)) => {
+                                if let Some((status, detail)) = traffic_close.as_mut() {
+                                    *status = "error".to_string();
+                                    *detail = serde_json::json!({"error": error.to_string()}).to_string();
+                                }
+                                break;
+                            }
                             Some(Ok(_)) => {}
                         }
                     }
@@ -2621,6 +2479,14 @@ impl LanManager {
                 });
             }
             manager.detach_peer_connection(generation, &peer_device_id, connection_id);
+            if let (Some(started), Some((status, detail))) = (traffic_started, traffic_close) {
+                crate::developer::record_traffic(crate::developer::TrafficEvent {
+                    created_at: crate::models::unix_now_millis(), direction: "in".into(),
+                    category: "lan".into(), peer_device_id: Some(peer_device_id.clone()),
+                    route: Some("lan".into()), kind: "lan disconnect".into(), status,
+                    duration_ms: started.elapsed().as_millis() as i64, detail, ..Default::default()
+                });
+            }
             debug!(device_id = %peer_device_id, "lan peer stream ended");
         });
         Ok(())
@@ -2757,12 +2623,11 @@ impl LanManager {
         Ok(())
     }
 
-    fn attach_camera_v2_reader(
+    fn attach_camera_v2_body(
         &self,
         session_id: String,
-        stream: tokio_rustls::client::TlsStream<TcpStream>,
-        buffered_body: Vec<u8>,
-        body_framing: CameraV2BodyFraming,
+        mut body: hyper::body::Incoming,
+        connection: tokio::task::JoinHandle<AppResult<()>>,
     ) {
         info!(%session_id, "LAN camera v2 data stream attached");
         let _ = self.event_tx.send(RuntimeEvent::LanCameraConnected {
@@ -2770,12 +2635,25 @@ impl LanManager {
         });
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
-            let mut reader = std::io::Cursor::new(buffered_body).chain(stream);
-            if let Err(error) = read_camera_v2_frames(&mut reader, body_framing, |frame| {
-                manager.queue_camera_frame(&session_id, frame);
-            })
-            .await
-            {
+            let mut decoder = CameraFrameStreamDecoder::default();
+            let result = async {
+                while let Some(frame) = body.frame().await {
+                    let frame = frame.map_err(|error| io::Error::other(error.to_string()))?;
+                    let Ok(data) = frame.into_data() else {
+                        continue;
+                    };
+                    for frame in decoder.push(&data)? {
+                        manager.queue_camera_frame(&session_id, frame);
+                    }
+                }
+                decoder.finish()?;
+                connection
+                    .await
+                    .map_err(|error| io::Error::other(error.to_string()))?
+                    .map_err(|error| io::Error::other(error.to_string()))
+            }
+            .await;
+            if let Err(error) = result {
                 warn!(%session_id, %error, "LAN camera v2 data stream failed");
             }
             manager.unregister_camera(&session_id);
@@ -2805,7 +2683,7 @@ impl LanManager {
         }
     }
 
-    async fn handle_swim_message(
+    pub(super) async fn handle_swim_message(
         &self,
         generation: u64,
         context: &LanContext,
@@ -3777,9 +3655,7 @@ impl LanManager {
             }
         };
         for pending in pending {
-            let _ = pending.result_tx.send(Err(AppError::message(
-                self.user_text(TextKey::LanPeerUnavailable),
-            )));
+            let _ = pending.result_tx.send(Err(AppError::localized(self.user_text(TextKey::LanPeerUnavailable))));
         }
         if should_emit {
             warn!(%device_id, "lan peer disconnected");
@@ -3848,8 +3724,11 @@ impl LanManager {
         }
     }
 
-    fn resolve_inbound_route(&self, request: &Request) -> Result<InboundRoute, ErrorResponse> {
-        let path = request.uri().path();
+    pub(super) fn resolve_inbound_route(
+        &self,
+        uri: &hyper::Uri,
+    ) -> Result<InboundRoute, (StatusCode, &'static str)> {
+        let path = uri.path();
         if path == "/peer" || path == "/" {
             return Ok(InboundRoute::Peer);
         }
@@ -3859,14 +3738,13 @@ impl LanManager {
         } else if let Some(session_id) = path.strip_prefix("/camera-stream/") {
             (session_id, true)
         } else {
-            return Err(reject_ws(StatusCode::NOT_FOUND, "unknown websocket path"));
+            return Err((StatusCode::NOT_FOUND, "unknown websocket path"));
         };
         if session_id.is_empty() {
-            return Err(reject_ws(StatusCode::BAD_REQUEST, "missing session id"));
+            return Err((StatusCode::BAD_REQUEST, "missing session id"));
         }
 
-        let token = request
-            .uri()
+        let token = uri
             .query()
             .and_then(|query| {
                 form_urlencoded::parse(query.as_bytes())
@@ -3874,10 +3752,7 @@ impl LanManager {
             })
             .unwrap_or_default();
         if token.is_empty() {
-            return Err(reject_ws(
-                StatusCode::UNAUTHORIZED,
-                "missing stream token",
-            ));
+            return Err((StatusCode::UNAUTHORIZED, "missing stream token"));
         }
         let valid = if camera {
             self.consume_camera_token(session_id, &token)
@@ -3885,7 +3760,7 @@ impl LanManager {
             self.consume_transfer_token(session_id, &token)
         };
         if !valid {
-            return Err(reject_ws(StatusCode::FORBIDDEN, "invalid stream token"));
+            return Err((StatusCode::FORBIDDEN, "invalid stream token"));
         }
 
         Ok(if camera {
@@ -4030,13 +3905,6 @@ fn same_public_key(left: &str, right: &str) -> bool {
     }
 }
 
-fn reject_ws(status: StatusCode, body: &str) -> ErrorResponse {
-    Response::builder()
-        .status(status)
-        .body(Some(body.to_string()))
-        .expect("valid websocket error response")
-}
-
 async fn perform_outbound_handshake(
     manager: &LanManager,
     mut stream: WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
@@ -4086,12 +3954,17 @@ async fn perform_outbound_handshake(
     })
 }
 
-async fn perform_inbound_handshake(
+async fn perform_inbound_handshake<S>(
     manager: &LanManager,
-    mut stream: WebSocketStream<TcpStream>,
+    mut stream: WebSocketStream<S>,
     context: &LanContext,
     database: &Database,
-) -> AppResult<HandshakeResult<TcpStream>> {
+) -> AppResult<HandshakeResult<S>>
+where
+    WebSocketStream<S>: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + Unpin,
+{
     let peer_hello = exchange_hello(&mut stream, context, false).await?;
     let mut outbound_seq = 1_u64;
     let peer_device_id = peer_hello.payload.device_id;
@@ -5100,6 +4973,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn pair_inbound_with_pair_string<S>(
     manager: &LanManager,
     stream: &mut WebSocketStream<S>,
@@ -5663,6 +5537,7 @@ where
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_lan_message_with_timestamp<S, T>(
     stream: &mut WebSocketStream<S>,
     context: &LanContext,
@@ -5729,202 +5604,17 @@ where
     Err(AppError::message("LAN connection ended"))
 }
 
-async fn read_http_body(stream: &mut TcpStream) -> AppResult<Vec<u8>> {
-    let mut buffer = Vec::new();
-    let header_end;
-    loop {
-        let mut chunk = [0_u8; 1024];
-        let read = timeout(Duration::from_secs(5), stream.read(&mut chunk))
-            .await
-            .map_err(|_| AppError::message("HTTP request timeout"))??;
-        if read == 0 {
-            return Err(AppError::message("HTTP request ended"));
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if let Some(index) = find_header_end(&buffer) {
-            header_end = index;
-            break;
-        }
-        if buffer.len() > SWIM_MAX_BODY_BYTES {
-            return Err(AppError::message("HTTP request too large"));
-        }
-    }
-
-    let headers = String::from_utf8_lossy(&buffer[..header_end]);
-    let content_length = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .ok_or_else(|| AppError::message("missing content-length"))?;
-    if content_length > SWIM_MAX_BODY_BYTES {
-        return Err(AppError::message("SWIM request too large"));
-    }
-
-    let body_start = header_end + 4;
-    while buffer.len() < body_start + content_length {
-        let mut chunk = vec![0_u8; body_start + content_length - buffer.len()];
-        let read = timeout(Duration::from_secs(5), stream.read(&mut chunk))
-            .await
-            .map_err(|_| AppError::message("HTTP body timeout"))??;
-        if read == 0 {
-            return Err(AppError::message("HTTP body ended"));
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
-
-    Ok(buffer[body_start..body_start + content_length].to_vec())
-}
-
-async fn write_http_response(
-    stream: &mut TcpStream,
-    status: StatusCode,
-    body: &str,
-) -> AppResult<()> {
-    let response = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        status.as_u16(),
-        status.canonical_reason().unwrap_or(""),
-        body.len(),
-        body
-    );
-    stream.write_all(response.as_bytes()).await?;
-    Ok(())
-}
-
-async fn read_http_request<S>(stream: &mut S) -> AppResult<(String, String, HashMap<String, String>)>
-where
-    S: tokio::io::AsyncRead + Unpin,
-{
-    let (first_line, headers, _) = read_http_head(stream).await?;
-    let mut parts = first_line.split_ascii_whitespace();
-    let method = parts
-        .next()
-        .ok_or_else(|| AppError::message("HTTP request is missing its method"))?;
-    let path = parts
-        .next()
-        .ok_or_else(|| AppError::message("HTTP request is missing its path"))?;
-    if parts.next().is_none() {
-        return Err(AppError::message("HTTP request is missing its version"));
-    }
-    Ok((method.to_string(), path.to_string(), headers))
-}
-
-async fn read_http_headers<S>(stream: &mut S) -> AppResult<(u16, HashMap<String, String>, Vec<u8>)>
-where
-    S: tokio::io::AsyncRead + Unpin,
-{
-    let (first_line, headers, buffered_body) = read_http_head(stream).await?;
-    let mut parts = first_line.split_ascii_whitespace();
-    let version = parts
-        .next()
-        .ok_or_else(|| AppError::message("HTTP response is missing its version"))?;
-    if !version.starts_with("HTTP/") {
-        return Err(AppError::message("invalid HTTP response version"));
-    }
-    let status = parts
-        .next()
-        .and_then(|value| value.parse::<u16>().ok())
-        .ok_or_else(|| AppError::message("HTTP response is missing its status"))?;
-    Ok((status, headers, buffered_body))
-}
-
-async fn read_http_head<S>(stream: &mut S) -> AppResult<(String, HashMap<String, String>, Vec<u8>)>
-where
-    S: tokio::io::AsyncRead + Unpin,
-{
-    let mut bytes = Vec::with_capacity(1024);
-    let mut buffer = [0_u8; 2048];
-    loop {
-        if let Some(header_end) = find_header_end(&bytes) {
-            let head = std::str::from_utf8(&bytes[..header_end])
-                .map_err(|_| AppError::message("HTTP headers are not valid UTF-8"))?;
-            let mut lines = head.split("\r\n");
-            let first_line = lines
-                .next()
-                .filter(|line| !line.is_empty())
-                .ok_or_else(|| AppError::message("HTTP message is missing its start line"))?
-                .to_string();
-            let mut headers = HashMap::new();
-            for line in lines {
-                let (name, value) = line
-                    .split_once(':')
-                    .ok_or_else(|| AppError::message("malformed HTTP header"))?;
-                headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
-            }
-            return Ok((first_line, headers, bytes[header_end + 4..].to_vec()));
-        }
-        if bytes.len() >= FILE_V3_HEADER_LIMIT {
-            return Err(AppError::message("HTTP headers are too large"));
-        }
-        let max_read = (FILE_V3_HEADER_LIMIT - bytes.len()).min(buffer.len());
-        let read = timeout(HANDSHAKE_TIMEOUT, stream.read(&mut buffer[..max_read]))
-            .await
-            .map_err(|_| AppError::message("HTTP headers timed out"))??;
-        if read == 0 {
-            return Err(AppError::message("HTTP message ended before its headers"));
-        }
-        bytes.extend_from_slice(&buffer[..read]);
-    }
-}
-
-async fn write_file_v3_response<S>(
-    stream: &mut S,
-    status: u16,
-    headers: &[(&str, String)],
-    body: Option<&[u8]>,
-) -> AppResult<()>
-where
-    S: tokio::io::AsyncWrite + Unpin,
-{
-    let reason = match status {
-        200 => "OK",
-        206 => "Partial Content",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        404 => "Not Found",
-        409 => "Conflict",
-        416 => "Range Not Satisfiable",
-        421 => "Misdirected Request",
-        _ => "Error",
-    };
-    let body = body.unwrap_or_default();
-    let mut response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len(),
-    );
-    for (name, value) in headers {
-        response.push_str(name);
-        response.push_str(": ");
-        response.push_str(value);
-        response.push_str("\r\n");
-    }
-    response.push_str("\r\n");
-    stream.write_all(response.as_bytes()).await?;
-    if !body.is_empty() {
-        stream.write_all(body).await?;
-    }
-    stream.flush().await?;
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CameraV2BodyFraming {
-    CloseDelimited,
-    Chunked,
-}
-
-fn camera_v2_body_framing(headers: &HashMap<String, String>) -> AppResult<CameraV2BodyFraming> {
-    if headers.contains_key("content-length") {
+fn validate_camera_v2_response_headers(headers: &hyper::HeaderMap) -> AppResult<()> {
+    if headers.contains_key(CONTENT_LENGTH) {
         return Err(AppError::message(
             "LAN camera HTTPS response must not include Content-Length",
         ));
     }
-    let Some(value) = headers.get("transfer-encoding") else {
-        return Ok(CameraV2BodyFraming::CloseDelimited);
+    let Some(value) = headers
+        .get(TRANSFER_ENCODING)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Ok(());
     };
     let codings = value
         .split(',')
@@ -5932,7 +5622,7 @@ fn camera_v2_body_framing(headers: &HashMap<String, String>) -> AppResult<Camera
         .filter(|coding| !coding.is_empty())
         .collect::<Vec<_>>();
     if codings.len() == 1 && codings[0].eq_ignore_ascii_case("chunked") {
-        Ok(CameraV2BodyFraming::Chunked)
+        Ok(())
     } else {
         Err(AppError::message(
             "LAN camera HTTPS response uses an unsupported Transfer-Encoding",
@@ -5996,203 +5686,29 @@ impl CameraFrameStreamDecoder {
     }
 }
 
-async fn read_camera_v2_frames<R>(
-    reader: &mut R,
-    framing: CameraV2BodyFraming,
-    mut on_frame: impl FnMut(CameraDataFrame),
-) -> io::Result<()>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let mut decoder = CameraFrameStreamDecoder::default();
-    let mut buffer = [0_u8; 16 * 1024];
-    match framing {
-        CameraV2BodyFraming::CloseDelimited => loop {
-            let read = reader.read(&mut buffer).await?;
-            if read == 0 {
-                break;
-            }
-            for frame in decoder.push(&buffer[..read])? {
-                on_frame(frame);
-            }
-        },
-        CameraV2BodyFraming::Chunked => loop {
-            let line = read_http_crlf_line(reader, CAMERA_HTTP_LINE_LIMIT).await?;
-            let size = line
-                .split_once(';')
-                .map_or(line.as_str(), |(size, _)| size)
-                .trim();
-            let mut remaining = u64::from_str_radix(size, 16).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "invalid HTTP chunk size")
-            })?;
-            if remaining == 0 {
-                read_http_trailers(reader).await?;
-                break;
-            }
-            while remaining > 0 {
-                let requested = usize::try_from(remaining.min(buffer.len() as u64))
-                    .unwrap_or(buffer.len());
-                reader.read_exact(&mut buffer[..requested]).await?;
-                for frame in decoder.push(&buffer[..requested])? {
-                    on_frame(frame);
-                }
-                remaining -= requested as u64;
-            }
-            let mut terminator = [0_u8; 2];
-            reader.read_exact(&mut terminator).await?;
-            if terminator != *b"\r\n" {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "HTTP chunk is missing its terminator",
-                ));
-            }
-        },
-    }
-    decoder.finish()
-}
-
-async fn read_http_crlf_line<R>(reader: &mut R, limit: usize) -> io::Result<String>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let mut bytes = Vec::new();
-    loop {
-        if bytes.len() >= limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "HTTP line exceeds the limit",
-            ));
-        }
-        let mut byte = [0_u8; 1];
-        reader.read_exact(&mut byte).await?;
-        bytes.push(byte[0]);
-        if bytes.ends_with(b"\r\n") {
-            bytes.truncate(bytes.len() - 2);
-            return String::from_utf8(bytes).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "HTTP line is not valid UTF-8")
-            });
-        }
-    }
-}
-
-async fn read_http_trailers<R>(reader: &mut R) -> io::Result<()>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let mut total = 0_usize;
-    loop {
-        let line = read_http_crlf_line(reader, CAMERA_HTTP_LINE_LIMIT).await?;
-        total = total.saturating_add(line.len() + 2);
-        if total > CAMERA_HTTP_TRAILER_LIMIT {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "HTTP trailers exceed the limit",
-            ));
-        }
-        if line.is_empty() {
-            return Ok(());
-        }
-        if !line.contains(':') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "malformed HTTP trailer",
-            ));
-        }
-    }
-}
-
-async fn write_camera_v2_stream_response<S>(stream: &mut S) -> AppResult<()>
-where
-    S: tokio::io::AsyncWrite + Unpin,
-{
-    stream
-        .write_all(
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        )
-        .await?;
-    stream.flush().await?;
-    Ok(())
-}
-
 fn parse_file_v3_range(value: &str, total_size: u64) -> Option<u64> {
     let start = value.strip_prefix("bytes=")?.strip_suffix('-')?.parse::<u64>().ok()?;
     (start < total_size).then_some(start)
 }
 
-fn parse_certificate_fingerprint(value: &str) -> AppResult<[u8; 32]> {
+fn parse_certificate_fingerprint(value: &str) -> AppResult<CertificateFingerprint> {
     let hex = value
         .strip_prefix("sha256:")
         .ok_or_else(|| AppError::message("certificate fingerprint must use sha256:<hex> format"))?;
-    if hex.len() != 64
-        || !hex
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (byte.is_ascii_lowercase() && byte.is_ascii_hexdigit()))
-    {
-        return Err(AppError::message("certificate fingerprint must contain a SHA-256 digest"));
-    }
-    let mut fingerprint = [0_u8; 32];
-    for (index, byte) in fingerprint.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)
-            .map_err(|_| AppError::message("certificate fingerprint is malformed"))?;
-    }
-    Ok(fingerprint)
-}
-
-fn constant_time_equals(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
-        == 0
-}
-
-async fn tcp_stream_starts_with(stream: &TcpStream, prefix: &[u8]) -> AppResult<bool> {
-    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-    let mut buffer = vec![0_u8; prefix.len()];
-    loop {
-        let read = stream.peek(&mut buffer).await?;
-        if read == 0 {
-            return Ok(false);
-        }
-        let compared = read.min(prefix.len());
-        if buffer[..compared] != prefix[..compared] {
-            return Ok(false);
-        }
-        if read >= prefix.len() {
-            return Ok(true);
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(AppError::message("LAN HTTP route prefix timed out"));
-        }
-        sleep(remaining.min(Duration::from_millis(10))).await;
-    }
+    CertificateFingerprint::parse_lower_hex(hex)
+        .map_err(|_| AppError::message("certificate fingerprint must contain a SHA-256 digest"))
 }
 
 fn generate_lan_tls_config() -> AppResult<LanTlsConfig> {
-    let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
-        .map_err(|error| AppError::message(error.to_string()))?;
-    let mut params = CertificateParams::new(vec!["colink-transfer".to_string()])
-        .map_err(|error| AppError::message(error.to_string()))?;
-    let mut distinguished_name = DistinguishedName::new();
-    distinguished_name.push(DnType::CommonName, "CoLink File Transfer");
-    params.distinguished_name = distinguished_name;
-    let now = time::OffsetDateTime::now_utc();
-    params.not_before = now - time::Duration::minutes(5);
-    params.not_after = now + time::Duration::hours(24);
-    let certificate = params
-        .self_signed(&key_pair)
-        .map_err(|error| AppError::message(error.to_string()))?;
-    let certificate_der = certificate.der().to_vec();
-    let cert_fingerprint = format!("sha256:{:x}", Sha256::digest(&certificate_der));
-    let server_config = rustls::ServerConfig::builder()
+    let generated = generate_self_signed_certificate("colink-transfer", "CoLink File Transfer")
+        .map_err(AppError::message)?;
+    let cert_fingerprint = format!("sha256:{}", generated.fingerprint);
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| AppError::message(error.to_string()))?
         .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from(certificate_der)],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_pair.serialize_der())),
-        )
+        .with_single_cert(generated.certificate_chain, generated.private_key)
         .map_err(|error| AppError::message(error.to_string()))?;
     Ok(LanTlsConfig {
         server_config: Arc::new(server_config),
@@ -6200,8 +5716,14 @@ fn generate_lan_tls_config() -> AppResult<LanTlsConfig> {
     })
 }
 
-fn find_header_end(bytes: &[u8]) -> Option<usize> {
-    bytes.windows(4).position(|window| window == b"\r\n\r\n")
+fn classify_inbound_protocol(first_byte: u8) -> InboundProtocol {
+    if first_byte == 0x16 {
+        InboundProtocol::Tls
+    } else if matches!(first_byte, b'G' | b'P' | b'H' | b'D' | b'O' | b'C' | b'T') {
+        InboundProtocol::Http
+    } else {
+        InboundProtocol::Unsupported
+    }
 }
 
 async fn bind_lan_listener() -> io::Result<(TcpListener, u16)> {
@@ -6289,14 +5811,46 @@ fn same_lan_identity(left: &DeviceIdentity, right: &DeviceIdentity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        camera_v2_body_framing, is_retryable_lan_bind_error, lan_port_candidates,
-        parse_certificate_fingerprint, parse_file_v3_range, read_camera_v2_frames,
-        CameraReceiveBuffer, CameraV2BodyFraming, LanManager, MemberRecord, MemberState,
-        RANDOM_LAN_PORT_MAX, RANDOM_LAN_PORT_MIN,
+        classify_inbound_protocol, is_retryable_lan_bind_error, lan_port_candidates,
+        parse_certificate_fingerprint, parse_file_v3_range, validate_camera_v2_response_headers,
+        CameraFrameStreamDecoder, CameraReceiveBuffer, InboundProtocol, LanManager, MemberRecord,
+        MemberState, RANDOM_LAN_PORT_MAX, RANDOM_LAN_PORT_MIN,
     };
     use crate::models::LAN_PORT;
     use crate::protocol::CameraDataFrame;
-    use std::{collections::HashMap, io};
+    use hyper::{
+        header::{HeaderValue, CONTENT_LENGTH, TRANSFER_ENCODING},
+        HeaderMap,
+    };
+    use std::io;
+
+    #[tokio::test]
+    async fn file_v4_tls_identity_survives_lan_stop_and_start() {
+        use crate::{models::{AppSettings, DeviceIdentity}, store::db::Database};
+        let root = tempfile::tempdir().unwrap();
+        let database = Database::new(root.path().join("tls.sqlite3"));
+        database.initialize().unwrap();
+        database.save_settings(&AppSettings::new(root.path().to_string_lossy().into_owned())).unwrap();
+        database.save_device_identity(&DeviceIdentity {
+            user_id: None, device_id: uuid::Uuid::new_v4().to_string(),
+            name: "Test".into(), device_type: "desktop".into(),
+            public_key: "public".into(), private_key: "private".into(),
+            cloud_key_sync_pending: false,
+        }).unwrap();
+        let (event_tx, _event_rx) = tokio::sync::mpsc::unbounded_channel();
+        let manager = LanManager::new(database, event_tx);
+        let path = root.path().join("source.txt");
+        std::fs::write(&path, b"source").unwrap();
+        let source = crate::runtime::file_v4::build_manifest(&[path]).unwrap();
+        let register = || manager.register_file_v4_transfer("session", "token", source.clone(), std::sync::Arc::new(|_| {})).unwrap();
+        let fingerprint = register();
+        manager.stop();
+        assert_eq!(register(), fingerprint);
+        manager.start().unwrap();
+        assert_eq!(register(), fingerprint);
+        assert_eq!(manager.data_plane_tls_config().unwrap().cert_fingerprint, fingerprint);
+        manager.stop();
+    }
 
     fn member(state: MemberState, incarnation: i64) -> MemberRecord {
         MemberRecord {
@@ -6334,82 +5888,70 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn camera_v2_chunked_body_is_decoded_independently_of_frame_boundaries() {
+    #[test]
+    fn camera_v2_body_frames_are_decoded_independently_of_hyper_data_boundaries() {
         let first = CameraDataFrame::new("h264", true, 7, 11, vec![1; 31])
             .expect("first frame");
         let second = CameraDataFrame::new("h264", false, 8, 22, vec![2; 19])
             .expect("second frame");
         let body = [first.encode(), second.encode()].concat();
-        let mut chunked = Vec::new();
+        let mut decoder = CameraFrameStreamDecoder::default();
+        let mut received = Vec::new();
         let mut offset = 0_usize;
-        for (index, size) in [3_usize, 9, 21, 5, 37, 64].into_iter().enumerate() {
+        for size in [3_usize, 9, 21, 5, 37, 64] {
             if offset >= body.len() {
                 break;
             }
             let end = (offset + size).min(body.len());
-            let extension = if index == 0 { ";camera=test" } else { "" };
-            chunked.extend_from_slice(format!("{:X}{extension}\r\n", end - offset).as_bytes());
-            chunked.extend_from_slice(&body[offset..end]);
-            chunked.extend_from_slice(b"\r\n");
+            received.extend(decoder.push(&body[offset..end]).expect("body data"));
             offset = end;
         }
         if offset < body.len() {
-            chunked.extend_from_slice(format!("{:X}\r\n", body.len() - offset).as_bytes());
-            chunked.extend_from_slice(&body[offset..]);
-            chunked.extend_from_slice(b"\r\n");
+            received.extend(decoder.push(&body[offset..]).expect("remaining body data"));
         }
-        chunked.extend_from_slice(b"0\r\nX-Camera-End: true\r\n\r\n");
-
-        let mut input = chunked.as_slice();
-        let mut received = Vec::new();
-        read_camera_v2_frames(&mut input, CameraV2BodyFraming::Chunked, |frame| {
-            received.push(frame);
-        })
-        .await
-        .expect("chunked camera body");
-
-        assert_eq!(received, vec![first, second]);
-    }
-
-    #[tokio::test]
-    async fn camera_v2_close_delimited_body_accepts_multiple_frames() {
-        let first = camera_frame(1, true);
-        let second = camera_frame(2, false);
-        let encoded = [first.encode(), second.encode()].concat();
-        let mut input = encoded.as_slice();
-        let mut received = Vec::new();
-
-        read_camera_v2_frames(
-            &mut input,
-            CameraV2BodyFraming::CloseDelimited,
-            |frame| received.push(frame),
-        )
-        .await
-        .expect("close-delimited camera body");
-
+        decoder.finish().expect("complete camera body");
         assert_eq!(received, vec![first, second]);
     }
 
     #[test]
-    fn camera_v2_response_framing_accepts_only_protocol_body_modes() {
-        assert_eq!(
-            camera_v2_body_framing(&HashMap::new()).expect("close-delimited response"),
-            CameraV2BodyFraming::CloseDelimited,
-        );
-        assert_eq!(
-            camera_v2_body_framing(&HashMap::from([(
-                "transfer-encoding".to_string(),
-                "Chunked".to_string(),
-            )]))
-            .expect("chunked response"),
-            CameraV2BodyFraming::Chunked,
-        );
-        assert!(camera_v2_body_framing(&HashMap::from([(
-            "content-length".to_string(),
-            "42".to_string(),
-        )]))
-        .is_err());
+    fn camera_v2_body_accepts_multiple_frames_in_one_hyper_data_frame() {
+        let first = camera_frame(1, true);
+        let second = camera_frame(2, false);
+        let encoded = [first.encode(), second.encode()].concat();
+        let mut decoder = CameraFrameStreamDecoder::default();
+        let received = decoder.push(&encoded).expect("camera body");
+        decoder.finish().expect("complete camera body");
+        assert_eq!(received, vec![first, second]);
+    }
+
+    #[test]
+    fn camera_v2_response_headers_accept_only_protocol_body_modes() {
+        assert!(validate_camera_v2_response_headers(&HeaderMap::new()).is_ok());
+        let mut chunked = HeaderMap::new();
+        chunked.insert(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+        assert!(validate_camera_v2_response_headers(&chunked).is_ok());
+
+        let mut sized = HeaderMap::new();
+        sized.insert(CONTENT_LENGTH, HeaderValue::from_static("42"));
+        assert!(validate_camera_v2_response_headers(&sized).is_err());
+
+        let mut unsupported = HeaderMap::new();
+        unsupported.insert(TRANSFER_ENCODING, HeaderValue::from_static("gzip"));
+        assert!(validate_camera_v2_response_headers(&unsupported).is_err());
+    }
+
+    #[test]
+    fn first_byte_multiplexing_routes_only_tls_and_http_method_starts() {
+        assert_eq!(classify_inbound_protocol(0x16), InboundProtocol::Tls);
+        for method_start in [b'G', b'P', b'H', b'D', b'O', b'C', b'T'] {
+            assert_eq!(classify_inbound_protocol(method_start), InboundProtocol::Http);
+        }
+        for unsupported in [0_u8, 0x15, b'B', 0xff] {
+            assert_eq!(
+                classify_inbound_protocol(unsupported),
+                InboundProtocol::Unsupported
+            );
+        }
     }
 
     #[test]
