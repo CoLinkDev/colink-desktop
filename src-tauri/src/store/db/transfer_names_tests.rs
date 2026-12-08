@@ -13,7 +13,7 @@ fn v32_initializes_fresh_database_and_upgrades_v31_without_guessing_names() {
     let (_root, fresh) = fixture(0);
     fresh.initialize().unwrap();
     assert_eq!(names_column_count(&fresh), 1);
-    assert_eq!(latest_applied_migration(&fresh.open().unwrap()).unwrap(), 32);
+    assert_eq!(latest_applied_migration(&fresh.open().unwrap()).unwrap(), 33);
 
     let (_root, database) = fixture(31);
     seed_old_transfers(&database);
@@ -42,7 +42,7 @@ fn v32_initializes_fresh_database_and_upgrades_v31_without_guessing_names() {
         [], |row| row.get(0),
     ).unwrap();
     assert_eq!(unchanged_markers, 31);
-    assert_eq!(latest_applied_migration(&connection).unwrap(), 32);
+    assert_eq!(latest_applied_migration(&connection).unwrap(), 33);
 }
 
 #[test]
@@ -158,9 +158,9 @@ fn startup_rejects_missing_names_and_future_schema_without_migrating() {
     assert_eq!(names_column_count(&database), 0);
     let (_root, database) = fixture(31);
     database.open().unwrap().execute(
-        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (33, 'future', 789)", [],
+        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (34, 'future', 789)", [],
     ).unwrap();
     assert!(database.initialize().unwrap_err().to_string().contains("newer than this application supports"));
     assert_eq!(names_column_count(&database), 0);
-    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 33);
+    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 34);
 }

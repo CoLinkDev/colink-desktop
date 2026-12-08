@@ -61,16 +61,16 @@ export function logout() {
   return invoke<void>('logout')
 }
 
-export function getSavedLogin() {
-  return invoke<SavedLoginCredentials | null>('get_saved_login')
+export function getSavedLogin(serverUrl: string) {
+  return invoke<SavedLoginCredentials | null>('get_saved_login', { serverUrl })
 }
 
-export function saveSavedLogin(payload: SavedLoginCredentials) {
-  return invoke<void>('save_saved_login', { payload })
+export function saveSavedLogin(serverUrl: string, payload: SavedLoginCredentials) {
+  return invoke<void>('save_saved_login', { serverUrl, payload })
 }
 
-export function clearSavedLogin() {
-  return invoke<void>('clear_saved_login')
+export function clearSavedLogin(serverUrl: string) {
+  return invoke<void>('clear_saved_login', { serverUrl })
 }
 
 export function listDevices() {

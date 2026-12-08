@@ -587,7 +587,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       setDeveloper(defaultDeveloperSnapshot)
     }
     setBootstrapError(null)
-  }, [])
+    await refreshBootstrap()
+  }, [refreshBootstrap])
 
   const refreshDeveloper = useCallback(async () => {
     setDeveloper(await getDeveloperSnapshot())

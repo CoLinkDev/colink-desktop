@@ -18,7 +18,7 @@ import { buildTime, fallbackVersion, formatBuildTime, isReleaseBuild, projectUrl
 import { checkUpdate, getMusicProviders, listAvailableMusicProviders, updateMusicProviders } from '../lib/api'
 import type { AppSettings, AppUpdateRelease, MusicProviderConfig, MusicProviderMeta } from '../lib/types'
 import { isBreakingVersionUpdate } from '../lib/update-policy'
-import { isValidServerUrl } from '../lib/server-url'
+import { DEFAULT_SERVER_URL, isValidServerUrl, normalizeServerUrl } from '../lib/server-url'
 import { cn } from '../lib/utils'
 import { resolveLanguage } from '../i18n'
 
@@ -69,7 +69,9 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateRelease | null>(null)
   const developerTapRef = useRef({ count: 0, startedAt: 0 })
-  const { setSettingsDirty } = useAppState()
+  const { setSettingsDirty, session } = useAppState()
+  const [pendingSettings, setPendingSettings] = useState<AppSettings | null>(null)
+  const [saving, setSaving] = useState(false)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const formDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(settings), [form, settings])
   const providersDirty = useMemo(
@@ -155,9 +157,19 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       toast.error(parsed.error.issues[0]?.message ?? t('settings.validation.incomplete'))
       return
     }
+    if (saving) return
+    if (session && normalizeServerUrl(parsed.data.serverUrl) !== normalizeServerUrl(settings.serverUrl)) {
+      setPendingSettings(parsed.data)
+      return
+    }
+    await persistSettings(parsed.data)
+  }
+
+  async function persistSettings(nextSettings: AppSettings) {
+    setSaving(true)
     try {
       if (formDirty) {
-        await onSave(parsed.data)
+        await onSave(nextSettings)
       }
       if (providersDirty) {
         const providers = normalizeProviderPriorities(providerItems).map(({ id, enabled, priority }) => ({
@@ -173,6 +185,9 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       toast.success(i18n.t('settings.saveSuccess'))
     } catch (e) {
       toast.error(readErrorMessage(e))
+    } finally {
+      setSaving(false)
+      setPendingSettings(null)
     }
   }
 
@@ -255,7 +270,10 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       <form id="settings-form" className="space-y-6" onSubmit={handleSubmit}>
         <Section title={t('settings.general')}>
           <Field label={t('settings.serverUrl')} tip={t('settings.serverTip')}>
-            <Input onChange={(event) => setForm((current) => ({ ...current, serverUrl: event.target.value }))} value={form.serverUrl} />
+            <Input disabled={saving} onChange={(event) => setForm((current) => ({ ...current, serverUrl: event.target.value }))} value={form.serverUrl} />
+            <Button type="button" variant="secondary" disabled={saving} onClick={() => setForm((current) => ({ ...current, serverUrl: DEFAULT_SERVER_URL }))}>
+              {t('settings.useOfficialServer')}
+            </Button>
           </Field>
           <Field label={t('settings.downloadPath')} tip={t('settings.downloadPathTip')}>
             <div className="flex gap-2">
@@ -337,6 +355,18 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
         </Section>
       </form>
 
+      {pendingSettings && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div role="dialog" aria-modal="true" aria-labelledby="switch-server-title" aria-describedby="switch-server-message" className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl">
+            <h2 id="switch-server-title" className="text-[16px] font-semibold">{t('settings.switchServerTitle')}</h2>
+            <p id="switch-server-message" className="mt-4 text-[13px] text-[hsl(var(--text-secondary))]">{t('settings.switchServerMessage')}</p>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button disabled={saving} variant="secondary" onClick={() => setPendingSettings(null)}>{t('common.cancel')}</Button>
+              <Button disabled={saving} onClick={() => void persistSettings(pendingSettings)}>{t('common.confirm')}</Button>
+            </div>
+          </div>
+        </div>, document.body,
+      )}
       {showNcmHelp && <NcmHelpDialog onClose={() => setShowNcmHelp(false)} />}
 
       <Section title={t('settings.about')}>

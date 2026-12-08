@@ -33,7 +33,7 @@ impl AppState {
         database.initialize()?;
 
         let default_download_path = resolve_download_path(&app_dir)?;
-        let settings = database.ensure_settings(AppSettings::new(default_download_path).normalize())?;
+        let settings = database.ensure_settings(AppSettings::new(default_download_path).normalize()?)?;
         crate::developer::initialize_traffic(
             database.clone(),
             settings.developer_enabled && settings.record_traffic,

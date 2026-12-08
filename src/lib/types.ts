@@ -185,16 +185,19 @@ export interface AppUpdateAsset {
 }
 
 export interface LoginPayload {
+  serverUrl: string
   identifier: string
   password: string
 }
 
 export interface SavedLoginCredentials {
   identifier: string
-  password: string
+  password: string | null
+  rememberPassword: boolean
 }
 
 export interface RegisterPayload {
+  serverUrl: string
   email: string
   username: string
   password: string
@@ -550,7 +553,7 @@ export interface NotesStorageInfo {
 }
 
 export const defaultSettings: AppSettings = {
-  serverUrl: 'http://127.0.0.1:8080',
+  serverUrl: 'https://sync.colink.evative7.host',
   autoStart: isReleaseBuild,
   startMinimized: true,
   downloadPath: '',

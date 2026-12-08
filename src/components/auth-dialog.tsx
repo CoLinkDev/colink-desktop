@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -8,8 +8,8 @@ import { useTranslation } from 'react-i18next'
 
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
 import { hasProtocolCode, isNetworkError } from '../lib/command-error'
-import { clearSavedLogin, getSavedLogin, saveSavedLogin } from '../lib/api'
-import { normalizeServerUrl } from '../lib/server-url'
+import { getSavedLogin, saveSavedLogin } from '../lib/api'
+import { DEFAULT_SERVER_URL, normalizeServerUrl } from '../lib/server-url'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
@@ -20,7 +20,7 @@ interface AuthDialogProps {
 
 export function AuthDialog({ open, onClose }: AuthDialogProps) {
   const { t } = useTranslation()
-  const { bootstrapError, login, register, saveSettings, session, settings } = useAppState()
+  const { bootstrapError, login, register, session, settings } = useAppState()
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [serverUrl, setServerUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -30,7 +30,10 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     identifier: '',
     password: '',
   })
-  const [rememberPassword, setRememberPassword] = useState(false)
+  const [rememberPassword, setRememberPassword] = useState(true)
+  const [credentialsLoading, setCredentialsLoading] = useState(true)
+  const credentialRequest = useRef(0)
+  const normalizedServerUrl = normalizeServerUrl(serverUrl)
   const [registerForm, setRegisterForm] = useState({
     email: '',
     username: '',
@@ -67,56 +70,51 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   )
 
   useEffect(() => {
-    if (settings.serverUrl) {
-      setServerUrl(settings.serverUrl)
-    }
-  }, [settings.serverUrl])
+    credentialRequest.current += 1
+    setServerUrl(settings.serverUrl)
+    setForm({ identifier: '', password: '' })
+    setRegisterForm({ email: '', username: '', password: '', confirmPassword: '' })
+    setRememberPassword(true)
+    setMode('login')
+    setError(null)
+    setDeviceLimitOpen(false)
+  }, [open, settings.serverUrl])
 
   useEffect(() => {
-    if (session && open) {
-      onClose()
-    }
-  }, [onClose, open, session])
+    if (session && open && !submitting) onClose()
+  }, [onClose, open, session, submitting])
 
   useEffect(() => {
-    if (open) {
-      setError(null)
-      setSubmitting(false)
-      setDeviceLimitOpen(false)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-
+    if (!open) return
+    const request = ++credentialRequest.current
     let disposed = false
-
-    void getSavedLogin()
-      .then((savedLogin) => {
-        if (disposed) {
-          return
-        }
-
-        if (!savedLogin) {
-          setRememberPassword(false)
-          return
-        }
-
-        setForm(savedLogin)
-        setRememberPassword(true)
+    setForm({ identifier: '', password: '' })
+    setRememberPassword(true)
+    setCredentialsLoading(Boolean(normalizedServerUrl))
+    if (normalizedServerUrl) {
+      void getSavedLogin(normalizedServerUrl).then((saved) => {
+        if (disposed || request !== credentialRequest.current) return
+        setForm({ identifier: saved?.identifier ?? '', password: saved?.password ?? '' })
+        setRememberPassword(saved?.rememberPassword ?? true)
+      }).catch(() => {
+        // Missing or unavailable credentials must never prevent authentication.
+      }).finally(() => {
+        if (!disposed && request === credentialRequest.current) setCredentialsLoading(false)
       })
-      .catch(() => {
-        if (!disposed) {
-          setRememberPassword(false)
-        }
-      })
-
-    return () => {
-      disposed = true
     }
-  }, [open])
+    return () => { disposed = true }
+  }, [open, normalizedServerUrl])
+
+  function changeServerUrl(value: string) {
+    if (normalizeServerUrl(value) !== normalizedServerUrl) {
+      credentialRequest.current += 1
+      setForm({ identifier: '', password: '' })
+      setRegisterForm({ email: '', username: '', password: '', confirmPassword: '' })
+      setRememberPassword(true)
+      setCredentialsLoading(Boolean(normalizeServerUrl(value)))
+    }
+    setServerUrl(value)
+  }
 
   if (!open) {
     return null
@@ -124,6 +122,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submitting || credentialsLoading) return
     setError(null)
 
     if (!serverUrl.trim()) {
@@ -138,23 +137,18 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
 
     setSubmitting(true)
     try {
-      await saveSettings({
-        ...settings,
-        serverUrl: normalizedServerUrl,
-      })
-
       if (mode === 'login') {
         const parsed = loginSchema.safeParse(form)
         if (!parsed.success) {
           setError(parsed.error.issues[0]?.message ?? t('auth.formIncomplete'))
           return
         }
-        await login(parsed.data)
-        if (rememberPassword) {
-          await saveSavedLogin(parsed.data)
-        } else {
-          await clearSavedLogin()
-        }
+        await login({ ...parsed.data, serverUrl: normalizedServerUrl })
+        await saveSavedLogin(normalizedServerUrl, {
+          identifier: parsed.data.identifier,
+          password: rememberPassword ? parsed.data.password : null,
+          rememberPassword,
+        })
       } else {
         const parsed = registerSchema.safeParse(registerForm)
         if (!parsed.success) {
@@ -162,9 +156,15 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           return
         }
         await register({
+          serverUrl: normalizedServerUrl,
           email: parsed.data.email,
           username: parsed.data.username,
           password: parsed.data.password,
+        })
+        await saveSavedLogin(normalizedServerUrl, {
+          identifier: parsed.data.email,
+          password: rememberPassword ? parsed.data.password : null,
+          rememberPassword,
         })
       }
 
@@ -246,12 +246,17 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
           <Field label={t('auth.server')}>
             <Input
-              onChange={(event) => setServerUrl(event.target.value)}
-              placeholder="http://127.0.0.1:8080"
+              disabled={submitting}
+              onChange={(event) => changeServerUrl(event.target.value)}
+              placeholder={DEFAULT_SERVER_URL}
               value={serverUrl}
             />
+            <Button type="button" variant="secondary" disabled={submitting} onClick={() => changeServerUrl(DEFAULT_SERVER_URL)}>
+              {t('settings.useOfficialServer')}
+            </Button>
           </Field>
 
+          <fieldset className="space-y-4" disabled={submitting || credentialsLoading}>
           {mode === 'login' ? (
             <>
               <Field label={t('auth.account')}>
@@ -282,17 +287,6 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                   value={form.password}
                 />
               </Field>
-
-              <label className="flex items-center gap-2 text-[12px] font-medium text-[hsl(var(--text-secondary))]">
-                <input
-                  checked={rememberPassword}
-                  className="h-3.5 w-3.5 rounded border border-[hsl(var(--border))] accent-[hsl(var(--accent))]"
-                  disabled={submitting}
-                  onChange={(event) => setRememberPassword(event.target.checked)}
-                  type="checkbox"
-                />
-                <span>{t('auth.rememberPassword')}</span>
-              </label>
             </>
           ) : (
             <>
@@ -357,11 +351,23 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             </>
           )}
 
+              <label className="flex items-center gap-2 text-[12px] font-medium text-[hsl(var(--text-secondary))]">
+                <input
+                  checked={rememberPassword}
+                  className="h-3.5 w-3.5 rounded border border-[hsl(var(--border))] accent-[hsl(var(--accent))]"
+                  disabled={submitting}
+                  onChange={(event) => setRememberPassword(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>{t('auth.rememberPassword')}</span>
+              </label>
+          </fieldset>
+
           <div className="flex justify-end gap-2 pt-2">
             <Button disabled={submitting} onClick={onClose} type="button" variant="secondary">
               {t('common.cancel')}
             </Button>
-            <Button disabled={submitting} type="submit" variant="primary">
+            <Button disabled={submitting || credentialsLoading} type="submit" variant="primary">
               {submitting
                 ? mode === 'login'
                   ? t('auth.loggingIn')

@@ -1,0 +1,15 @@
+[
+  [" HTTPS://Sync.CoLink.evative7.host/// ", "https://sync.colink.evative7.host"],
+  ["http://EXAMPLE.com:8080/Some/Path///", "http://example.com:8080/Some/Path"],
+  ["https://EXAMPLE.com:443/", "https://example.com"],
+  ["http://[::1]:8080/Path/", "http://[::1]:8080/Path"],
+  ["https://example.com/Path?Key=Value", "https://example.com/Path?Key=Value"],
+  ["http://127.0.0.1:8080", "http://127.0.0.1:8080"],
+  ["example.com", null],
+  ["https:example.com", null],
+  ["", null],
+  ["   ", null],
+  ["ftp://example.com", null],
+  ["https:///", null],
+  ["https://exa mple.com", null]
+]

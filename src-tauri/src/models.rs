@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8080";
+pub const DEFAULT_SERVER_URL: &str = "https://sync.colink.evative7.host";
+
+pub fn normalize_server_url(value: &str) -> crate::error::AppResult<String> {
+    let value = value.trim().trim_end_matches('/');
+    if !value.contains("://") {
+        return Err(crate::error::AppError::message("invalid server URL"));
+    }
+    let url = url::Url::parse(value)?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(crate::error::AppError::message("invalid server URL"));
+    }
+    Ok(url.as_str().trim_end_matches('/').to_string())
+}
+
 const LEGACY_ACCESS_TOKEN_TTL_SECONDS: i64 = 15 * 60;
 const ACCESS_TOKEN_LONG_REFRESH_BUFFER_SECONDS: i64 = 60 * 60;
 const ACCESS_TOKEN_SHORT_REFRESH_PERCENT: i64 = 90;
@@ -39,11 +52,11 @@ impl AppSettings {
         }
     }
 
-    pub fn normalize(mut self) -> Self {
-        self.server_url = self.server_url.trim().trim_end_matches('/').to_string();
+    pub fn normalize(mut self) -> crate::error::AppResult<Self> {
+        self.server_url = normalize_server_url(&self.server_url)?;
         self.download_path = self.download_path.trim().to_string();
         self.language = crate::i18n::resolve_language(Some(&self.language)).to_string();
-        self
+        Ok(self)
     }
 }
 
@@ -381,23 +394,28 @@ pub struct AppUpdateAsset {
     pub sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginPayload {
+    #[serde(skip_serializing)]
+    pub server_url: String,
     pub identifier: String,
     pub password: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedLoginCredentials {
     pub identifier: String,
-    pub password: String,
+    pub password: Option<String>,
+    pub remember_password: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterPayload {
+    #[serde(skip_serializing)]
+    pub server_url: String,
     pub email: String,
     pub username: String,
     pub password: String,
@@ -504,6 +522,19 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_url_normalization_matches_frontend_and_settings() {
+        let cases: Vec<(String, Option<String>)> = serde_json::from_str(
+            include_str!("../../tests/fixtures/server-urls.json"),
+        ).unwrap();
+        for (input, expected) in cases {
+            assert_eq!(normalize_server_url(&input).ok(), expected, "{input}");
+            let mut settings = AppSettings::new("/downloads".into());
+            settings.server_url = input.clone();
+            assert_eq!(settings.normalize().ok().map(|settings| settings.server_url), expected, "{input}");
+        }
+    }
 
     #[test]
     fn developer_settings_fields_are_required() {

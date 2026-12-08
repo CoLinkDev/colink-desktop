@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 mod traffic;
+mod credentials;
 
 #[cfg(test)]
 mod transfer_counts_tests;
@@ -197,6 +198,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "add_file_transfer_top_level_names",
         run: migrate_32_add_file_transfer_top_level_names,
     },
+    Migration {
+        version: 33,
+        name: "add_server_login_credentials",
+        run: credentials::migrate_33,
+    },
 ];
 
 const BASELINE_SCHEMA_SQL: &str = "
@@ -328,7 +334,10 @@ impl Database {
     pub fn initialize(&self) -> AppResult<()> {
         let mut connection = self.open()?;
         run_migrations(&mut connection)?;
-        validate_transfer_records(&connection)
+        validate_transfer_records(&connection)?;
+        // Validate the latest strict model on every startup, without read-time repair.
+        self.load_settings()?;
+        Ok(())
     }
 
     pub fn ensure_settings(&self, default_settings: AppSettings) -> AppResult<AppSettings> {
@@ -345,7 +354,7 @@ impl Database {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<()> {
-        self.save_record(SETTINGS_KEY, &settings.clone().normalize())
+        self.save_record(SETTINGS_KEY, &settings.clone().normalize()?)
     }
 
     pub fn insert_traffic_events(
@@ -1911,7 +1920,7 @@ fn normalize_settings_base_json(value: Value) -> AppResult<Map<String, Value>> {
     if let Some(server_url) = object.get("serverUrl").and_then(Value::as_str) {
         object.insert(
             "serverUrl".to_string(),
-            Value::String(server_url.trim_end_matches('/').to_string()),
+            Value::String(crate::models::normalize_server_url(server_url)?),
         );
     }
     trim_string_field(&mut object, "downloadPath")?;
@@ -2211,7 +2220,7 @@ mod tests {
         let database = Database::new(path.clone());
         database.initialize().expect("db init");
 
-        let settings = AppSettings::new("D:/downloads".to_string()).normalize();
+        let settings = AppSettings::new("D:/downloads".to_string()).normalize().unwrap();
         database.save_settings(&settings).expect("save settings");
         assert_eq!(
             database
@@ -2450,7 +2459,7 @@ mod tests {
             .expect("restore legacy scope");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v22 marker");
@@ -2489,7 +2498,7 @@ mod tests {
             .expect("restore legacy tag index");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v23 marker");
@@ -2616,7 +2625,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v21 marker");
@@ -2768,7 +2777,7 @@ mod tests {
             .expect("settings");
         assert_eq!(settings.developer_enabled, cfg!(debug_assertions));
         assert!(settings.record_traffic);
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
 
         let _ = fs::remove_file(path);
     }
@@ -2803,7 +2812,7 @@ mod tests {
 
         let database = Database::new(path.clone());
         database.initialize().expect("run v28");
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
         assert!(database.load_settings().expect("load settings").is_none());
 
         let _ = fs::remove_file(path);
@@ -2903,7 +2912,7 @@ mod tests {
         connection.execute_batch("DROP TRIGGER reject_v28;").expect("allow retry");
         drop(connection);
         database.initialize().expect("retry v28");
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
         assert!(database.load_settings().expect("strict settings").is_some());
         let _ = fs::remove_file(path);
     }
@@ -2945,7 +2954,7 @@ mod tests {
                 "futureSetting": {"nested": true},
             })
         );
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
 
         let connection = Connection::open(&path).expect("open migrated db");
         connection
@@ -3000,7 +3009,7 @@ mod tests {
             .execute_batch("DROP TRIGGER reject_v30;")
             .expect("allow retry");
         database.initialize().expect("retry v30");
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
         let _ = fs::remove_file(path);
     }
 
@@ -3067,7 +3076,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!((count, kept), (10, 10));
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
 
         // Repeated startup does not rerun the mapping.
         Connection::open(&path)
@@ -3273,7 +3282,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3292,7 +3301,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3309,7 +3318,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v13 marker");
@@ -3335,7 +3344,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3379,7 +3388,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3396,7 +3405,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v3 marker");
@@ -3433,7 +3442,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3505,7 +3514,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3522,7 +3531,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v5 marker");
@@ -3567,7 +3576,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3584,7 +3593,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v6 marker");
@@ -3624,7 +3633,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3691,7 +3700,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3772,7 +3781,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3788,7 +3797,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v24 marker");
@@ -3826,7 +3835,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3843,7 +3852,7 @@ mod tests {
         connection
             .execute_batch(
                 "
-                DELETE FROM schema_migrations WHERE version IN (25, 26, 27, 28, 29, 30, 31, 32);
+                DELETE FROM schema_migrations WHERE version IN (25, 26, 27, 28, 29, 30, 31, 32, 33);
                 ALTER TABLE messages RENAME TO messages_with_delivery;
                 CREATE TABLE messages (
                     message_id TEXT PRIMARY KEY,
@@ -3873,7 +3882,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 
@@ -3890,7 +3899,7 @@ mod tests {
         connection
             .execute_batch(
                 "
-                DELETE FROM schema_migrations WHERE version IN (26, 27, 28, 29, 30, 31, 32);
+                DELETE FROM schema_migrations WHERE version IN (26, 27, 28, 29, 30, 31, 32, 33);
                 ALTER TABLE file_transfers RENAME TO file_transfers_with_v4;
                 CREATE TABLE file_transfers (
                     file_id TEXT PRIMARY KEY,
@@ -3934,7 +3943,7 @@ mod tests {
         assert_eq!(transfer.item_count, 1);
         assert_eq!(transfer.retry_count, 0);
         assert_eq!(transfer.result_json, None);
-        assert_eq!(migration_versions(&path).last(), Some(&32));
+        assert_eq!(migration_versions(&path).last(), Some(&33));
 
         let _ = fs::remove_file(path);
     }
@@ -3947,7 +3956,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)", [])
             .expect("remove v17 and v18 markers");
         connection
             .execute(
@@ -3991,7 +4000,7 @@ mod tests {
 
         let connection = Connection::open(&path).expect("open db");
         connection
-            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)", [])
+            .execute("DELETE FROM schema_migrations WHERE version IN (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)", [])
             .expect("remove v15 marker");
         connection
             .execute(
@@ -4051,7 +4060,7 @@ mod tests {
         let connection = Connection::open(&path).expect("open db");
         connection
             .execute(
-                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)",
+                "DELETE FROM schema_migrations WHERE version IN (9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)",
                 [],
             )
             .expect("remove v9 marker");
@@ -4088,7 +4097,7 @@ mod tests {
             migration_versions(&path),
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
 

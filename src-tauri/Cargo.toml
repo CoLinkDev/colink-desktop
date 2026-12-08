@@ -31,7 +31,6 @@ hyper-tungstenite = "0.19.0"
 hyper-util = { version = "0.1.20", features = ["tokio"] }
 if-addrs = "0.15.0"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
-keyring = { version = "3", features = ["windows-native"] }
 mdns-sd = "0.20.3"
 md5 = "0.8.0"
 rand = "0.8.5"
@@ -83,7 +82,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-updater = "2.10.1"
 winreg = "0.55.0"
-windows = { version = "0.61.3", features = ["Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_MediaFoundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Power", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61.3", features = ["Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_MediaFoundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Performance", "Win32_System_Power", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mpris = "2.1.0"

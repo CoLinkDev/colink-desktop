@@ -1,8 +1,10 @@
+export const DEFAULT_SERVER_URL = 'https://sync.colink.evative7.host'
+
 const supportedServerProtocols = new Set(['http:', 'https:'])
 
 export function normalizeServerUrl(value: string): string | null {
   const normalized = value.trim().replace(/\/+$/, '')
-  if (!normalized) {
+  if (!normalized.includes('://')) {
     return null
   }
 
@@ -11,7 +13,7 @@ export function normalizeServerUrl(value: string): string | null {
     if (!supportedServerProtocols.has(url.protocol) || !url.hostname) {
       return null
     }
-    return normalized
+    return url.href.replace(/\/+$/, '')
   } catch {
     return null
   }

@@ -129,26 +129,20 @@ pub async fn bootstrap(state: &AppState) -> AppResult<BootstrapPayload> {
 }
 
 pub async fn login(state: &AppState, payload: LoginPayload) -> AppResult<BootstrapPayload> {
-    let settings = load_settings(state)?;
-    let response: SessionExchangeResponse = state
-        .http
-        .post(&settings.server_url, AUTH_LOGIN_PATH, &payload, None)
-        .await?;
-
-    save_session_and_bootstrap(state, settings, response).await
+    let (settings, session, identity, devices) = prepare_authentication(
+        &state.database, &state.http, &payload.server_url, AUTH_LOGIN_PATH, &payload,
+    ).await?;
+    save_session_and_bootstrap(state, settings, session, identity, devices).await
 }
 
 pub async fn register_account(
     state: &AppState,
     payload: RegisterPayload,
 ) -> AppResult<BootstrapPayload> {
-    let settings = load_settings(state)?;
-    let response: SessionExchangeResponse = state
-        .http
-        .post(&settings.server_url, AUTH_REGISTER_PATH, &payload, None)
-        .await?;
-
-    save_session_and_bootstrap(state, settings, response).await
+    let (settings, session, identity, devices) = prepare_authentication(
+        &state.database, &state.http, &payload.server_url, AUTH_REGISTER_PATH, &payload,
+    ).await?;
+    save_session_and_bootstrap(state, settings, session, identity, devices).await
 }
 
 pub async fn logout(state: &AppState) -> AppResult<()> {
@@ -336,7 +330,7 @@ pub fn get_settings(state: &AppState) -> AppResult<AppSettings> {
 
 pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<AppSettings> {
     let current = load_settings(state)?;
-    let normalized = settings.normalize();
+    let normalized = settings.normalize()?;
 
     if normalized.download_path.is_empty() {
         return Err(AppError::localized(user_text(
@@ -354,6 +348,9 @@ pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<App
     Url::parse(&normalized.server_url)?;
     validate_receive_directory(&normalized.download_path, &normalized.language)?;
 
+    if server_change_requires_logout(&state.database, &current, &normalized)? {
+        clear_auth_state(state)?;
+    }
     state.database.save_settings(&normalized)?;
     crate::developer::configure_traffic(
         normalized.developer_enabled && normalized.record_traffic,
@@ -636,22 +633,49 @@ fn absolute_url(base_url: &str, value: &str) -> AppResult<String> {
     Ok(base.join(value)?.to_string())
 }
 
+fn server_change_requires_logout(
+    database: &crate::store::db::Database,
+    current: &AppSettings,
+    target: &AppSettings,
+) -> AppResult<bool> {
+    Ok(current.server_url != target.server_url && database.load_session()?.is_some())
+}
+
+fn clear_auth_records(
+    database: &crate::store::db::Database,
+    stop_cloud: impl FnOnce(),
+    release_notes: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
+    stop_cloud();
+    release_notes()?;
+    database.clear_session()?;
+    database.clear_cached_devices()?;
+    database.clear_cloud_trust()?;
+    Ok(())
+}
+
 fn clear_auth_state(state: &AppState) -> AppResult<()> {
-    state.cloud.stop_quiet();
-    crate::notes::service::release_current_account_data(&state.app, &state.database)?;
-    state.database.clear_session()?;
-    state.database.clear_cached_devices()?;
-    state.database.clear_cloud_trust()?;
+    clear_auth_records(
+        &state.database,
+        || state.cloud.stop_quiet(),
+        || crate::notes::service::release_current_account_data(&state.app, &state.database),
+    )?;
     let _ = publish_offline_devices(state);
     shell::refresh_tray(&state.app)?;
     Ok(())
 }
 
-async fn save_session_and_bootstrap(
-    state: &AppState,
-    settings: AppSettings,
-    response: SessionExchangeResponse,
-) -> AppResult<BootstrapPayload> {
+async fn prepare_authentication<T: Serialize>(
+    database: &crate::store::db::Database,
+    http: &crate::network::http::HttpClient,
+    server_url: &str,
+    path: &str,
+    payload: &T,
+) -> AppResult<(AppSettings, SessionRecord, DeviceIdentity, Vec<DeviceInfo>)> {
+    let server_url = crate::models::normalize_server_url(server_url)?;
+    let mut settings = database.load_settings()?.ok_or_else(|| AppError::message("settings missing"))?;
+    settings.server_url = server_url;
+    let response: SessionExchangeResponse = http.post(&settings.server_url, path, payload, None).await?;
     let _ = response.refresh_expires_in;
     let (access_token_expires_at, access_token_refresh_at) =
         access_token_timestamps(response.expires_in);
@@ -663,14 +687,26 @@ async fn save_session_and_bootstrap(
         access_token_expires_at,
         access_token_refresh_at,
     };
-    let session = session_with_profile(state, &settings, &session).await?;
+    let session = session_with_profile(http, &settings, &session).await?;
+    let identity = ensure_cloud_device_identity(database, http, &settings, &session).await?;
+    let devices = fetch_devices_from(http, &settings, &session).await?;
+    Ok((settings, session, identity, devices))
+}
 
-    let identity = ensure_cloud_device_identity(state, &session).await?;
+async fn save_session_and_bootstrap(
+    state: &AppState,
+    settings: AppSettings,
+    session: SessionRecord,
+    identity: DeviceIdentity,
+    devices: Vec<DeviceInfo>,
+) -> AppResult<BootstrapPayload> {
+    state.database.save_settings(&settings)?;
+    state.database.save_device_identity(&identity)?;
     state.database.save_session(&session)?;
     let notes_scope = crate::store::notes::account_notes_scope(&settings, &session);
     crate::notes::service::claim_local_data(state, &notes_scope)?;
-    let devices = fetch_devices(state, &session).await?;
     let devices = state.runtime.replace_cached_devices(devices, true)?;
+    sync_cloud_device_identity(state, &session, &identity).await;
     state.cloud.start();
     let _ = state.runtime.activate();
     let _ = shell::refresh_tray(&state.app);
@@ -700,12 +736,11 @@ async fn current_session(state: &AppState) -> AppResult<SessionRecord> {
 }
 
 async fn session_with_profile(
-    state: &AppState,
+    http: &crate::network::http::HttpClient,
     settings: &AppSettings,
     session: &SessionRecord,
 ) -> AppResult<SessionRecord> {
-    let profile: MeResponse = state
-        .http
+    let profile: MeResponse = http
         .get(&settings.server_url, ME_PATH, Some(&session.access_token))
         .await?;
 
@@ -754,7 +789,11 @@ async fn current_session_if_available(state: &AppState) -> AppResult<Option<Sess
 }
 
 fn ensure_local_device_identity(state: &AppState) -> AppResult<DeviceIdentity> {
-    if let Some(identity) = state.database.load_device_identity()? {
+    local_device_identity(&state.database)
+}
+
+fn local_device_identity(database: &crate::store::db::Database) -> AppResult<DeviceIdentity> {
+    if let Some(identity) = database.load_device_identity()? {
         return Ok(identity);
     }
 
@@ -768,16 +807,17 @@ fn ensure_local_device_identity(state: &AppState) -> AppResult<DeviceIdentity> {
         private_key: generated.private_key,
         cloud_key_sync_pending: false,
     };
-    state.database.save_device_identity(&identity)?;
+    database.save_device_identity(&identity)?;
     Ok(identity)
 }
 
 async fn ensure_cloud_device_identity(
-    state: &AppState,
+    database: &crate::store::db::Database,
+    http: &crate::network::http::HttpClient,
+    settings: &AppSettings,
     session: &SessionRecord,
 ) -> AppResult<DeviceIdentity> {
-    let mut identity = ensure_local_device_identity(state)?;
-    let settings = load_settings(state)?;
+    let mut identity = local_device_identity(database)?;
     let request = DeviceRegisterRequest {
         device_id: &identity.device_id,
         name: &identity.name,
@@ -785,8 +825,7 @@ async fn ensure_cloud_device_identity(
         public_key: &identity.public_key,
     };
 
-    let response: DeviceRegisterResponse = state
-        .http
+    let response: DeviceRegisterResponse = http
         .post(
             &settings.server_url,
             DEVICES_PATH,
@@ -797,8 +836,6 @@ async fn ensure_cloud_device_identity(
 
     identity.user_id = Some(session.user_id.clone());
     identity.device_id = response.device_id;
-    state.database.save_device_identity(&identity)?;
-    sync_cloud_device_identity(state, session, &identity).await;
     Ok(identity)
 }
 
@@ -918,8 +955,15 @@ fn local_device_info(identity: &DeviceIdentity) -> DeviceInfo {
 
 async fn fetch_devices(state: &AppState, session: &SessionRecord) -> AppResult<Vec<DeviceInfo>> {
     let settings = load_settings(state)?;
-    let response: DeviceListResponse = state
-        .http
+    fetch_devices_from(&state.http, &settings, session).await
+}
+
+async fn fetch_devices_from(
+    http: &crate::network::http::HttpClient,
+    settings: &AppSettings,
+    session: &SessionRecord,
+) -> AppResult<Vec<DeviceInfo>> {
+    let response: DeviceListResponse = http
         .get(
             &settings.server_url,
             DEVICES_PATH,
@@ -980,6 +1024,9 @@ fn user_text(state: &AppState, key: TextKey) -> String {
     let language = settings_language(state);
     i18n::text(&language, key).to_string()
 }
+
+#[cfg(test)]
+mod auth_tests;
 
 #[cfg(test)]
 mod tests {

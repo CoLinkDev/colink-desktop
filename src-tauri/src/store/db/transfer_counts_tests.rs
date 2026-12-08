@@ -48,7 +48,7 @@ fn fresh_database_has_required_transfer_counts() {
     let root = tempfile::tempdir().unwrap();
     let database = Database::new(root.path().join("fresh.sqlite"));
     database.initialize().unwrap();
-    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 32);
+    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 33);
     assert!(has_count_column(&database));
     assert!(database.load_transfers(10).unwrap().is_empty());
 }
@@ -80,7 +80,7 @@ fn v31_upgrades_v30_preserving_records_and_unknown_columns() {
         "SELECT COUNT(*) FROM schema_migrations WHERE version <= 30 AND applied_at = 123", [], |row| row.get(0),
     ).unwrap();
     assert_eq!(old_markers, 30);
-    assert_eq!(latest_applied_migration(&connection).unwrap(), 32);
+    assert_eq!(latest_applied_migration(&connection).unwrap(), 33);
 }
 
 #[test]
@@ -166,8 +166,8 @@ fn startup_rejects_missing_current_fields_and_newer_schema() {
     assert!(database.initialize().is_err());
     let (_root, database) = fixture(31);
     database.open().unwrap().execute(
-        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (33, 'future', 789)", [],
+        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (34, 'future', 789)", [],
     ).unwrap();
     assert!(database.initialize().unwrap_err().to_string().contains("newer than this application supports"));
-    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 33);
+    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 34);
 }
