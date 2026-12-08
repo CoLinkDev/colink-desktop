@@ -16,9 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - windows-latest
-          - ubuntu-24.04
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Desktop
@@ -41,6 +47,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -51,9 +58,9 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: desktop-release
+          shared-key: desktop-release-${{ matrix.os }}-${{ matrix.target }}
           workspaces: colink-desktop/src-tauri
 
       - name: Warm Rust release dependencies
         working-directory: colink-desktop/src-tauri
-        run: cargo build --release
+        run: cargo build --release --target ${{ matrix.target }}

@@ -39,8 +39,6 @@ const AUTH_LOGOUT_PATH: &str = "/api/v1/auth/logout";
 const AUTH_REGISTER_PATH: &str = "/api/v1/auth/register";
 const ME_PATH: &str = "/api/v1/me";
 const UPDATE_CHECK_PATH: &str = "/api/v1/update/check";
-#[cfg(target_os = "windows")]
-const TAURI_UPDATE_PATH: &str = "/api/v1/update/tauri/windows/x86_64";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -523,12 +521,25 @@ fn update_platform() -> &'static str {
 }
 
 fn update_architecture() -> AppResult<&'static str> {
-    match std::env::consts::ARCH {
+    update_architecture_for(std::env::consts::ARCH)
+}
+
+fn update_architecture_for(arch: &str) -> AppResult<&'static str> {
+    match arch {
         "x86_64" => Ok("x64"),
         "aarch64" => Ok("arm64"),
         architecture => Err(AppError::message(format!(
             "unsupported update architecture: {architecture}"
         ))),
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn tauri_update_path_for(arch: &str) -> Option<&'static str> {
+    match arch {
+        "x86_64" => Some("/api/v1/update/tauri/windows/x86_64"),
+        "aarch64" => Some("/api/v1/update/tauri/windows/aarch64"),
+        _ => None,
     }
 }
 
@@ -554,8 +565,12 @@ async fn check_tauri_update(
     settings: &AppSettings,
     app: &tauri::AppHandle,
 ) -> AppResult<Option<tauri_plugin_updater::Update>> {
+    let arch = std::env::consts::ARCH;
+    let path = tauri_update_path_for(arch).ok_or_else(|| {
+        AppError::message(format!("unsupported automatic update architecture: {arch}"))
+    })?;
     let endpoint = Url::parse(&format!(
-        "{}{TAURI_UPDATE_PATH}/{}",
+        "{}{path}/{}",
         settings.server_url,
         env!("CARGO_PKG_VERSION"),
     ))?;
@@ -968,7 +983,47 @@ fn user_text(state: &AppState, key: TextKey) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_device_name_from, validate_receive_directory};
+    use super::{
+        detect_device_name_from, tauri_update_path_for, update_architecture, update_architecture_for,
+        validate_receive_directory,
+    };
+
+    #[test]
+    fn selects_windows_updater_path_by_rust_architecture() {
+        assert_eq!(
+            tauri_update_path_for("x86_64"),
+            Some("/api/v1/update/tauri/windows/x86_64")
+        );
+        assert_eq!(
+            tauri_update_path_for("aarch64"),
+            Some("/api/v1/update/tauri/windows/aarch64")
+        );
+    }
+
+    #[test]
+    fn maps_rust_architectures_to_update_api_names() {
+        assert_eq!(update_architecture_for("x86_64").unwrap(), "x64");
+        assert_eq!(update_architecture_for("aarch64").unwrap(), "arm64");
+    }
+
+    #[test]
+    fn rejects_unsupported_update_architectures() {
+        for arch in ["x86", "arm", "riscv64", "x64", "arm64", ""] {
+            assert_eq!(tauri_update_path_for(arch), None);
+            assert_eq!(
+                update_architecture_for(arch).unwrap_err().to_string(),
+                format!("unsupported update architecture: {arch}")
+            );
+        }
+    }
+
+    #[test]
+    fn uses_compiled_architecture_for_update_checks() {
+        assert_eq!(
+            update_architecture().map_err(|error| error.to_string()),
+            update_architecture_for(std::env::consts::ARCH).map_err(|error| error.to_string())
+        );
+    }
 
     #[test]
     fn appends_debug_suffix_in_debug_builds() {
