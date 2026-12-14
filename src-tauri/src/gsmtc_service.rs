@@ -1,5 +1,6 @@
 //! Keep GSMTC subscriptions and synchronous WinRT waits on one process-wide worker.
 use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{mpsc, Arc, LazyLock},
     thread,
     time::Duration,
@@ -170,7 +171,11 @@ impl<F: ManagerFactory> Service<F> {
             .map_err(|_| GsmtcError::Busy)?;
         self.sender
             .try_send(Box::new(move |worker| {
-                let result = worker.call(f);
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| worker.call(f))).unwrap_or_else(|_| {
+                        worker.manager = None;
+                        Err(GsmtcError::Unavailable("panic".into()))
+                    });
                 drop(slot);
                 reply(result);
             }))
@@ -309,6 +314,17 @@ mod tests {
         let result = service.with_manager(|_| Err::<(), _>(windows::core::Error::empty()));
         assert!(matches!(result, Err(GsmtcError::Unavailable(_))));
         assert_eq!(service.with_manager(|m| Ok(m.id)), Ok(2));
+    }
+
+    #[test]
+    fn survives_job_panic_and_rebuilds_manager() {
+        let factory = FakeFactory::default();
+        let calls = factory.calls.clone();
+        let service = factory.start(IDLE_RELEASE);
+        let result = service.with_manager::<()>(|_| panic!("job failed"));
+        assert_eq!(result, Err(GsmtcError::Unavailable("panic".into())));
+        assert_eq!(service.with_manager(|m| Ok(m.id)), Ok(2));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
