@@ -350,7 +350,13 @@ fn query_media_playback_state() -> io::Result<Option<String>> {
         let Some(session) = optional_object(manager.GetCurrentSession())? else {
             return Ok(None);
         };
-        let state = match session.GetPlaybackInfo()?.PlaybackStatus()? {
+        let Ok(playback_info) = session.GetPlaybackInfo() else {
+            return Ok(None);
+        };
+        let Ok(status) = playback_info.PlaybackStatus() else {
+            return Ok(None);
+        };
+        let state = match status {
             Status::Playing => Some("playing"),
             Status::Paused => Some("paused"),
             Status::Stopped => Some("stopped"),

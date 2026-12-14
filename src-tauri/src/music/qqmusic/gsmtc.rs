@@ -4,8 +4,6 @@ use sha2::{Digest, Sha256};
 #[cfg(windows)]
 use crate::gsmtc_service::{optional_object, with_manager_async};
 #[cfg(windows)]
-use windows::core::Result as WinResult;
-#[cfg(windows)]
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -44,14 +42,14 @@ pub async fn fetch_current_track() -> Option<GsmTrack> {
         let sessions = manager.GetSessions()?;
         for index in 0..sessions.Size()? {
             let session = sessions.GetAt(index)?;
-            if looks_like_qqmusic_session(&session)? {
-                return read_session(&session);
+            if looks_like_qqmusic_session(&session) {
+                return Ok(read_session(&session));
             }
         }
 
         if let Some(current) = optional_object(manager.GetCurrentSession())? {
-            if looks_like_qqmusic_session(&current)? {
-                return read_session(&current);
+            if looks_like_qqmusic_session(&current) {
+                return Ok(read_session(&current));
             }
         }
         Ok(None)
@@ -67,26 +65,24 @@ pub async fn fetch_current_track() -> Option<GsmTrack> {
 }
 
 #[cfg(windows)]
-fn read_session(
-    session: &GlobalSystemMediaTransportControlsSession,
-) -> WinResult<Option<GsmTrack>> {
-    let playback = session.GetPlaybackInfo()?;
-    let status = playback.PlaybackStatus()?;
+fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<GsmTrack> {
+    let playback = session.GetPlaybackInfo().ok()?;
+    let status = playback.PlaybackStatus().ok()?;
     if matches!(
         status,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed
             | GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped
     ) {
-        return Ok(None);
+        return None;
     }
 
-    let props = session.TryGetMediaPropertiesAsync()?.get()?;
-    let timeline = session.GetTimelineProperties()?;
-    let title = hstring_text(props.Title()?);
-    let artist = hstring_text(props.Artist()?);
-    let album = hstring_text(props.AlbumTitle()?);
-    let duration_ms = Some(timespan_ms(timeline.EndTime()?));
-    let progress_ms = Some(timespan_ms(timeline.Position()?));
+    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+    let timeline = session.GetTimelineProperties().ok()?;
+    let title = hstring_text(props.Title().ok());
+    let artist = hstring_text(props.Artist().ok());
+    let album = hstring_text(props.AlbumTitle().ok());
+    let duration_ms = timespan_ms(timeline.EndTime().ok());
+    let progress_ms = timespan_ms(timeline.Position().ok());
     let artists = split_artists(artist.as_deref());
     let fallback_track_id = stable_track_id(
         title.as_deref(),
@@ -95,10 +91,8 @@ fn read_session(
         duration_ms,
     );
 
-    let Some(title) = title else {
-        return Ok(None);
-    };
-    Ok(Some(GsmTrack {
+    let title = title?;
+    Some(GsmTrack {
         fallback_track_id,
         title,
         artist,
@@ -107,30 +101,30 @@ fn read_session(
         duration_ms,
         progress_ms,
         paused: status != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
-    }))
+    })
 }
 
 #[cfg(windows)]
-fn looks_like_qqmusic_session(
-    session: &GlobalSystemMediaTransportControlsSession,
-) -> WinResult<bool> {
+fn looks_like_qqmusic_session(session: &GlobalSystemMediaTransportControlsSession) -> bool {
     let source = session
-        .SourceAppUserModelId()?
-        .to_string_lossy()
-        .to_lowercase();
-    Ok(source.contains("qqmusic") || source.contains("qq音乐") || source.contains("tencent"))
+        .SourceAppUserModelId()
+        .ok()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    source.contains("qqmusic") || source.contains("qq音乐") || source.contains("tencent")
 }
 
 #[cfg(windows)]
-fn hstring_text(value: windows::core::HSTRING) -> Option<String> {
-    let text = value.to_string_lossy();
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
+fn hstring_text(value: Option<windows::core::HSTRING>) -> Option<String> {
+    value
+        .map(|item| item.to_string_lossy())
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
 }
 
 #[cfg(windows)]
-fn timespan_ms(value: windows::Foundation::TimeSpan) -> i64 {
-    value.Duration / 10_000
+fn timespan_ms(value: Option<windows::Foundation::TimeSpan>) -> Option<i64> {
+    value.map(|item| item.Duration / 10_000)
 }
 
 #[cfg(windows)]
