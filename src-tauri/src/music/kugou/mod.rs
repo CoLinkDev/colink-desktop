@@ -49,7 +49,7 @@ impl KugouProvider {
 #[async_trait]
 impl MusicProvider for KugouProvider {
     async fn fetch_track(&mut self) -> TrackState {
-        let Some(gsm_track) = gsmtc::fetch_current_track() else {
+        let Some(gsm_track) = gsmtc::fetch_current_track().await else {
             self.progress_reader.clear();
             return TrackState::None;
         };

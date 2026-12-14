@@ -5,8 +5,12 @@ use sha2::{Digest, Sha256};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 
 #[cfg(windows)]
+use crate::gsmtc_service::{optional_object, with_manager_async};
+#[cfg(windows)]
+use windows::core::Result as WinResult;
+#[cfg(windows)]
 use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 
@@ -45,36 +49,30 @@ impl GsmTrack {
 }
 
 #[cfg(windows)]
-pub fn fetch_current_track() -> Option<GsmTrack> {
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .ok()?
-        .get()
-        .ok()?;
-    let sessions = manager.GetSessions().ok()?;
-    let mut selected: Option<GlobalSystemMediaTransportControlsSession> = None;
-
-    for index in 0..sessions.Size().ok()? {
-        let session = sessions.GetAt(index).ok()?;
-        if looks_like_spotify_session(&session) {
-            selected = Some(session);
-            break;
-        }
-    }
-
-    if selected.is_none() {
-        if let Ok(current) = manager.GetCurrentSession() {
-            if looks_like_spotify_session(&current) {
-                selected = Some(current);
+pub async fn fetch_current_track() -> Option<GsmTrack> {
+    with_manager_async(|manager| {
+        let sessions = manager.GetSessions()?;
+        for index in 0..sessions.Size()? {
+            let session = sessions.GetAt(index)?;
+            if looks_like_spotify_session(&session)? {
+                return read_session(&session);
             }
         }
-    }
 
-    let session = selected?;
-    read_session(&session)
+        if let Some(current) = optional_object(manager.GetCurrentSession())? {
+            if looks_like_spotify_session(&current)? {
+                return read_session(&current);
+            }
+        }
+        Ok(None)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(target_os = "linux")]
-pub fn fetch_current_track() -> Option<GsmTrack> {
+pub async fn fetch_current_track() -> Option<GsmTrack> {
     crate::music::mpris::fetch_spotify_track().map(|track| GsmTrack {
         fallback_track_id: track.fallback_track_id,
         title: track.title,
@@ -89,33 +87,35 @@ pub fn fetch_current_track() -> Option<GsmTrack> {
 }
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
-pub fn fetch_current_track() -> Option<GsmTrack> {
+pub async fn fetch_current_track() -> Option<GsmTrack> {
     None
 }
 
 #[cfg(windows)]
-fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<GsmTrack> {
-    let playback = session.GetPlaybackInfo().ok()?;
-    let status = playback.PlaybackStatus().ok()?;
+fn read_session(
+    session: &GlobalSystemMediaTransportControlsSession,
+) -> WinResult<Option<GsmTrack>> {
+    let playback = session.GetPlaybackInfo()?;
+    let status = playback.PlaybackStatus()?;
     if matches!(
         status,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed
             | GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped
     ) {
-        return None;
+        return Ok(None);
     }
 
-    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    let timeline = session.GetTimelineProperties().ok()?;
-    let title = hstring_text(props.Title().ok());
-    let artist = hstring_text(props.Artist().ok());
-    let album = hstring_text(props.AlbumTitle().ok());
-    let cover_data = props
-        .Thumbnail()
-        .ok()
-        .and_then(|thumbnail| read_thumbnail_base64(&thumbnail));
-    let duration_ms = timespan_ms(timeline.EndTime().ok());
-    let progress_ms = timespan_ms(timeline.Position().ok());
+    let props = session.TryGetMediaPropertiesAsync()?.get()?;
+    let timeline = session.GetTimelineProperties()?;
+    let title = hstring_text(props.Title()?);
+    let artist = hstring_text(props.Artist()?);
+    let album = hstring_text(props.AlbumTitle()?);
+    let cover_data = match optional_object(props.Thumbnail())? {
+        Some(thumbnail) => read_thumbnail_base64(&thumbnail)?,
+        None => None,
+    };
+    let duration_ms = Some(timespan_ms(timeline.EndTime()?));
+    let progress_ms = Some(timespan_ms(timeline.Position()?));
     let artists = split_artists(artist.as_deref());
     let fallback_track_id = stable_track_id(
         title.as_deref(),
@@ -124,8 +124,10 @@ fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<G
         duration_ms,
     );
 
-    let title = title?;
-    Some(GsmTrack {
+    let Some(title) = title else {
+        return Ok(None);
+    };
+    Ok(Some(GsmTrack {
         fallback_track_id,
         title,
         artist,
@@ -135,52 +137,50 @@ fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<G
         duration_ms,
         progress_ms,
         paused: status != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
-    })
+    }))
 }
 
 #[cfg(windows)]
-fn looks_like_spotify_session(session: &GlobalSystemMediaTransportControlsSession) -> bool {
+fn looks_like_spotify_session(
+    session: &GlobalSystemMediaTransportControlsSession,
+) -> WinResult<bool> {
     let source = session
-        .SourceAppUserModelId()
-        .ok()
-        .map(|value| value.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    source.contains("spotify")
+        .SourceAppUserModelId()?
+        .to_string_lossy()
+        .to_lowercase();
+    Ok(source.contains("spotify"))
 }
 
 #[cfg(windows)]
-fn hstring_text(value: Option<windows::core::HSTRING>) -> Option<String> {
-    value
-        .map(|item| item.to_string_lossy())
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
+fn hstring_text(value: windows::core::HSTRING) -> Option<String> {
+    let text = value.to_string_lossy();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 #[cfg(windows)]
-fn timespan_ms(value: Option<windows::Foundation::TimeSpan>) -> Option<i64> {
-    value.map(|item| item.Duration / 10_000)
+fn timespan_ms(value: windows::Foundation::TimeSpan) -> i64 {
+    value.Duration / 10_000
 }
 
 #[cfg(windows)]
-fn read_thumbnail_base64(thumbnail: &IRandomAccessStreamReference) -> Option<String> {
-    let stream = thumbnail.OpenReadAsync().ok()?.get().ok()?;
-    let size = usize::try_from(stream.Size().ok()?).ok()?;
-    if size == 0 || size > MAX_THUMBNAIL_BYTES {
-        return None;
+fn read_thumbnail_base64(thumbnail: &IRandomAccessStreamReference) -> WinResult<Option<String>> {
+    let stream = thumbnail.OpenReadAsync()?.get()?;
+    let size = stream.Size()?;
+    if size == 0 || size > MAX_THUMBNAIL_BYTES as u64 {
+        return Ok(None);
     }
 
-    let reader = DataReader::CreateDataReader(&stream).ok()?;
-    reader
-        .SetInputStreamOptions(InputStreamOptions::Partial)
-        .ok()?;
-    let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()? as usize;
+    let reader = DataReader::CreateDataReader(&stream)?;
+    reader.SetInputStreamOptions(InputStreamOptions::Partial)?;
+    let loaded = reader.LoadAsync(size as u32)?.get()? as usize;
     if loaded == 0 || loaded > MAX_THUMBNAIL_BYTES {
-        return None;
+        return Ok(None);
     }
 
     let mut bytes = vec![0_u8; loaded];
-    reader.ReadBytes(&mut bytes).ok()?;
-    Some(STANDARD.encode(bytes))
+    reader.ReadBytes(&mut bytes)?;
+    Ok(Some(STANDARD.encode(bytes)))
 }
 
 #[cfg(windows)]

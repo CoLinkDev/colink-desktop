@@ -46,7 +46,7 @@ impl QqMusicProvider {
 #[async_trait]
 impl MusicProvider for QqMusicProvider {
     async fn fetch_track(&mut self) -> TrackState {
-        let Some(gsm_track) = gsmtc::fetch_current_track() else {
+        let Some(gsm_track) = gsmtc::fetch_current_track().await else {
             return TrackState::None;
         };
 

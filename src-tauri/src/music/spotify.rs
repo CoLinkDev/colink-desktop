@@ -85,7 +85,7 @@ fn musixmatch_session_path() -> Option<PathBuf> {
 #[async_trait]
 impl MusicProvider for SpotifyProvider {
     async fn fetch_track(&mut self) -> TrackState {
-        let Some(gsm_track) = gsmtc::fetch_current_track() else {
+        let Some(gsm_track) = gsmtc::fetch_current_track().await else {
             return TrackState::None;
         };
 

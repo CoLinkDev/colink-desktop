@@ -2,8 +2,12 @@
 use sha2::{Digest, Sha256};
 
 #[cfg(windows)]
+use crate::gsmtc_service::{optional_object, with_manager_async};
+#[cfg(windows)]
+use windows::core::Result as WinResult;
+#[cfg(windows)]
 use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSession,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 
@@ -35,59 +39,57 @@ impl GsmTrack {
 }
 
 #[cfg(windows)]
-pub fn fetch_current_track() -> Option<GsmTrack> {
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .ok()?
-        .get()
-        .ok()?;
-    let sessions = manager.GetSessions().ok()?;
-    let mut selected: Option<GlobalSystemMediaTransportControlsSession> = None;
-
-    for index in 0..sessions.Size().ok()? {
-        let session = sessions.GetAt(index).ok()?;
-        if looks_like_kugou_session(&session) {
-            selected = Some(session);
-            break;
-        }
-    }
-
-    if selected.is_none() {
-        if let Ok(current) = manager.GetCurrentSession() {
-            if looks_like_kugou_session(&current) {
-                selected = Some(current);
+pub async fn fetch_current_track() -> Option<GsmTrack> {
+    with_manager_async(|manager| {
+        let sessions = manager.GetSessions()?;
+        for index in 0..sessions.Size()? {
+            let session = sessions.GetAt(index)?;
+            if looks_like_kugou_session(&session)? {
+                return read_session(&session);
             }
         }
-    }
 
-    let session = selected?;
-    read_session(&session)
+        if let Some(current) = optional_object(manager.GetCurrentSession())? {
+            if looks_like_kugou_session(&current)? {
+                return read_session(&current);
+            }
+        }
+        Ok(None)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(not(windows))]
-pub fn fetch_current_track() -> Option<GsmTrack> {
+pub async fn fetch_current_track() -> Option<GsmTrack> {
     None
 }
 
 #[cfg(windows)]
-fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<GsmTrack> {
-    let playback = session.GetPlaybackInfo().ok()?;
-    let status = playback.PlaybackStatus().ok()?;
+fn read_session(
+    session: &GlobalSystemMediaTransportControlsSession,
+) -> WinResult<Option<GsmTrack>> {
+    let playback = session.GetPlaybackInfo()?;
+    let status = playback.PlaybackStatus()?;
     if matches!(
         status,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed
             | GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped
     ) {
-        return None;
+        return Ok(None);
     }
 
-    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    let timeline = session.GetTimelineProperties().ok()?;
-    let title = hstring_text(props.Title().ok());
-    let artist = hstring_text(props.Artist().ok());
-    let album = hstring_text(props.AlbumTitle().ok())
-        .or_else(|| album_from_album_artist(hstring_text(props.AlbumArtist().ok()).as_deref()));
-    let duration_ms = useful_timespan_ms(timeline.EndTime().ok());
-    let progress_ms = useful_timespan_ms(timeline.Position().ok());
+    let props = session.TryGetMediaPropertiesAsync()?.get()?;
+    let timeline = session.GetTimelineProperties()?;
+    let title = hstring_text(props.Title()?);
+    let artist = hstring_text(props.Artist()?);
+    let album = match hstring_text(props.AlbumTitle()?) {
+        Some(album) => Some(album),
+        None => album_from_album_artist(hstring_text(props.AlbumArtist()?).as_deref()),
+    };
+    let duration_ms = useful_timespan_ms(timeline.EndTime()?);
+    let progress_ms = useful_timespan_ms(timeline.Position()?);
     let artists = split_artists(artist.as_deref());
     let fallback_track_id = stable_track_id(
         title.as_deref(),
@@ -96,8 +98,10 @@ fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<G
         duration_ms,
     );
 
-    let title = title?;
-    Some(GsmTrack {
+    let Some(title) = title else {
+        return Ok(None);
+    };
+    Ok(Some(GsmTrack {
         fallback_track_id,
         title,
         artist,
@@ -106,32 +110,31 @@ fn read_session(session: &GlobalSystemMediaTransportControlsSession) -> Option<G
         duration_ms,
         progress_ms,
         paused: status != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
-    })
+    }))
 }
 
 #[cfg(windows)]
-fn looks_like_kugou_session(session: &GlobalSystemMediaTransportControlsSession) -> bool {
+fn looks_like_kugou_session(
+    session: &GlobalSystemMediaTransportControlsSession,
+) -> WinResult<bool> {
     let source = session
-        .SourceAppUserModelId()
-        .ok()
-        .map(|value| value.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    source.contains("kugou") || source.contains("kgmusic") || source.contains("酷狗")
+        .SourceAppUserModelId()?
+        .to_string_lossy()
+        .to_lowercase();
+    Ok(source.contains("kugou") || source.contains("kgmusic") || source.contains("酷狗"))
 }
 
 #[cfg(windows)]
-fn hstring_text(value: Option<windows::core::HSTRING>) -> Option<String> {
-    value
-        .map(|item| item.to_string_lossy())
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
+fn hstring_text(value: windows::core::HSTRING) -> Option<String> {
+    let text = value.to_string_lossy();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 #[cfg(windows)]
-fn useful_timespan_ms(value: Option<windows::Foundation::TimeSpan>) -> Option<i64> {
-    value
-        .map(|item| item.Duration / 10_000)
-        .filter(|value| *value > 0)
+fn useful_timespan_ms(value: windows::Foundation::TimeSpan) -> Option<i64> {
+    let ms = value.Duration / 10_000;
+    (ms > 0).then_some(ms)
 }
 
 #[cfg(windows)]
