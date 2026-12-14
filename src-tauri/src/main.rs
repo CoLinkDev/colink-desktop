@@ -13,6 +13,8 @@ mod developer;
 mod device_cache;
 mod device_presence;
 mod error;
+#[cfg(windows)]
+mod gsmtc_service;
 mod i18n;
 mod models;
 mod music;
