@@ -6,6 +6,8 @@ use std::{
 
 use if_addrs::{get_if_addrs, IfAddr};
 
+#[cfg(windows)]
+use crate::gsmtc_service::{optional_object, with_manager};
 use crate::protocol::{is_valid_wake_on_lan_mac, SystemControlAction, SystemControlResultPayload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,29 +316,25 @@ fn system_command(_action: SystemControlAction) -> Command {
 
 #[cfg(windows)]
 fn execute_media_control(action: SystemControlAction) -> io::Result<SystemControlExecution> {
-    let _runtime = WindowsRuntimeGuard::initialize()?;
-    let manager = windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .map_err(windows_error)?
-        .get()
-        .map_err(windows_error)?;
-    let Ok(session) = manager.GetCurrentSession() else {
-        return Ok(SystemControlExecution::Ignored);
-    };
-    let succeeded = match action {
-        SystemControlAction::Play => session.TryPlayAsync(),
-        SystemControlAction::Pause => session.TryPauseAsync(),
-        SystemControlAction::Next => session.TrySkipNextAsync(),
-        SystemControlAction::Previous => session.TrySkipPreviousAsync(),
-        _ => unreachable!("only media transport actions reach this function"),
-    }
-    .map_err(windows_error)?
-    .get()
-    .map_err(windows_error)?;
-    if succeeded {
-        Ok(SystemControlExecution::Executed)
-    } else {
-        Ok(SystemControlExecution::Ignored)
-    }
+    with_manager(move |manager| {
+        let Some(session) = optional_object(manager.GetCurrentSession())? else {
+            return Ok(SystemControlExecution::Ignored);
+        };
+        let succeeded = match action {
+            SystemControlAction::Play => session.TryPlayAsync(),
+            SystemControlAction::Pause => session.TryPauseAsync(),
+            SystemControlAction::Next => session.TrySkipNextAsync(),
+            SystemControlAction::Previous => session.TrySkipPreviousAsync(),
+            _ => unreachable!("only media transport actions reach this function"),
+        }?
+        .get()?;
+        if succeeded {
+            Ok(SystemControlExecution::Executed)
+        } else {
+            Ok(SystemControlExecution::Ignored)
+        }
+    })
+    .map_err(io::Error::other)
 }
 
 #[cfg(not(windows))]
@@ -346,35 +344,21 @@ fn execute_media_control(_action: SystemControlAction) -> io::Result<SystemContr
 
 #[cfg(windows)]
 fn query_media_playback_state() -> io::Result<Option<String>> {
-    use windows::Media::Control::{
-        GlobalSystemMediaTransportControlsSessionManager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus,
-    };
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
 
-    let _runtime = WindowsRuntimeGuard::initialize()?;
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .map_err(windows_error)?
-        .get()
-        .map_err(windows_error)?;
-    let Ok(session) = manager.GetCurrentSession() else {
-        return Ok(None);
-    };
-    let Ok(playback_info) = session.GetPlaybackInfo() else {
-        return Ok(None);
-    };
-    let Ok(status) = playback_info.PlaybackStatus() else {
-        return Ok(None);
-    };
-    let state = if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
-        Some("playing")
-    } else if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused {
-        Some("paused")
-    } else if status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped {
-        Some("stopped")
-    } else {
-        None
-    };
-    Ok(state.map(str::to_string))
+    with_manager(|manager| {
+        let Some(session) = optional_object(manager.GetCurrentSession())? else {
+            return Ok(None);
+        };
+        let state = match session.GetPlaybackInfo()?.PlaybackStatus()? {
+            Status::Playing => Some("playing"),
+            Status::Paused => Some("paused"),
+            Status::Stopped => Some("stopped"),
+            _ => None,
+        };
+        Ok(state.map(str::to_string))
+    })
+    .map_err(io::Error::other)
 }
 
 #[cfg(not(windows))]

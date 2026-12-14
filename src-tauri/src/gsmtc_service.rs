@@ -49,6 +49,16 @@ pub async fn with_manager_async<R: Send + 'static>(
         .await
 }
 
+// windows-rs represents a successful call returning a null interface as Error::empty().
+// Missing sessions and thumbnails are normal and must not invalidate the manager.
+pub fn optional_object<T>(result: WinResult<T>) -> WinResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code().is_ok() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 trait ManagerFactory: 'static {
     type Manager;
     fn create(&mut self) -> WinResult<Self::Manager>;
@@ -249,6 +259,14 @@ mod tests {
         fn start(self, idle: Duration) -> Service<Self> {
             Service::start(move || Ok(self), idle, TEST_TIMEOUT).unwrap()
         }
+    }
+
+    #[test]
+    fn null_object_is_absent_but_failed_hresult_propagates() {
+        let missing = optional_object::<()>(Err(windows::core::Error::empty()));
+        assert_eq!(missing.unwrap(), None);
+        let failure = windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
+        assert!(optional_object::<()>(Err(failure)).is_err());
     }
 
     #[test]
