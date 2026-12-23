@@ -480,7 +480,7 @@ impl CloudConnectionManager {
     async fn connect_once(
         &self,
         generation: u64,
-        context: ConnectionContext,
+        mut context: ConnectionContext,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<ConnectionExit, ConnectionFailure> {
         let request = TicketRequest {
@@ -574,6 +574,22 @@ impl CloudConnectionManager {
                     }
                 }
                 _ = device_sync_interval.tick() => {
+                    // The websocket outlives the access token, so refresh it before each HTTP sync.
+                    match self.refresh_connection_session(&mut context).await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(error) if is_auth_error(&error) => {
+                            warn!(%error, "cloud session refresh rejected during periodic sync");
+                            return Ok(ConnectionExit::Disconnected {
+                                connected_for: connected_at.elapsed(),
+                                reason: Some(error.to_string()),
+                            });
+                        }
+                        Err(error) => {
+                            warn!(%error, "failed to refresh cloud session for periodic sync");
+                            continue;
+                        }
+                    }
                     let identity = match self.database.load_device_identity() {
                         Ok(Some(identity)) if identity.user_id.as_deref() == Some(context.session.user_id.as_str()) => identity,
                         Ok(Some(_)) | Ok(None) => continue,
@@ -820,6 +836,21 @@ impl CloudConnectionManager {
         {
             warn!(%error, "failed to display cloud push notification");
         }
+    }
+
+    /// Reloads the stored session and refreshes it when due. Returns `false` when the
+    /// stored session is gone or belongs to another account; that connection is being replaced.
+    async fn refresh_connection_session(&self, context: &mut ConnectionContext) -> AppResult<bool> {
+        let Some(session) = self.database.load_session()? else {
+            return Ok(false);
+        };
+        if session.user_id != context.session.user_id {
+            return Ok(false);
+        }
+        context.session =
+            auth::refresh_session_if_needed(&self.database, &self.http, &context.settings, session)
+                .await?;
+        Ok(true)
     }
 
     async fn sync_devices_from_server(&self, context: &ConnectionContext) -> AppResult<()> {
