@@ -21,6 +21,7 @@ use crate::{
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(3);
 const ALIVE_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(windows)]
 const ERROR_SUCCESS: u32 = 0;
 
 #[derive(Clone)]

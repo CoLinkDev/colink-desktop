@@ -247,8 +247,19 @@ fn main() {
             notes_resolve_conflict,
             notes_storage,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run CoLink desktop")
+        .build(tauri::generate_context!())
+        .expect("failed to build CoLink desktop")
+        .run(|app, event| match event {
+            // Quitting from the macOS app menu (Cmd+Q) or the Dock bypasses the tray quit item.
+            tauri::RunEvent::Exit => shell::shutdown_services(app),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows, .. } => {
+                if !has_visible_windows {
+                    let _ = shell::show_main_window(app, None);
+                }
+            }
+            _ => {}
+        })
 }
 
 #[cfg(test)]

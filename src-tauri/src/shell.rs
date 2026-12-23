@@ -42,6 +42,7 @@ const MENU_QUIT: &str = "tray-quit";
 const MENU_DEVICES: &str = "tray-devices";
 const MENU_DEVICE_PREFIX: &str = "tray-device:";
 const MAX_TRAY_DEVICES: usize = 8;
+#[cfg(windows)]
 const CONTEXT_MENU_FILE_KEY: &str = "Software\\Classes\\*\\shell\\CoLinkSend";
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -142,10 +143,6 @@ impl ShellState {
             tray_menu_snapshot: Mutex::new(tray_menu_snapshot),
             tray_icons,
         }
-    }
-
-    pub fn allow_exit(&self) {
-        self.allow_exit.store(true, Ordering::SeqCst);
     }
 
     pub fn should_allow_exit(&self) -> bool {
@@ -472,14 +469,22 @@ pub fn open_external_url(url: &str) -> AppResult<()> {
 }
 
 pub fn quit_app(app: &AppHandle) -> AppResult<()> {
-    app.state::<ShellState>().allow_exit();
-    {
-        let state = app.state::<AppState>();
-        state.cloud.stop();
-        let _ = state.runtime.deactivate();
-    }
+    shutdown_services(app);
     app.exit(0);
     Ok(())
+}
+
+/// Stops cloud and LAN services once, whichever exit path runs first.
+pub fn shutdown_services(app: &AppHandle) {
+    let Some(shell) = app.try_state::<ShellState>() else {
+        return;
+    };
+    if shell.allow_exit.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    state.cloud.stop();
+    let _ = state.runtime.deactivate();
 }
 
 fn build_tray_menu(app: &AppHandle, snapshot: &TrayMenuSnapshot) -> AppResult<Menu<tauri::Wry>> {

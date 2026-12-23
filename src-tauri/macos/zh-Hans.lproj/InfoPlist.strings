@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "CoLink 需要在局域网中发现并连接你的设备。";
+"NSCameraUsageDescription" = "当你配对的设备请求查看摄像头时，CoLink 会使用摄像头。";

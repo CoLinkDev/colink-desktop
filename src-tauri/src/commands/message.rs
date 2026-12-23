@@ -173,6 +173,7 @@ fn reveal_path(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 fn windows_reveal_argument(path: &Path) -> String {
     format!(r#"/select,"{}""#, path.to_string_lossy())
 }
