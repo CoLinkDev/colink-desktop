@@ -175,6 +175,14 @@ export interface AppUpdateRelease {
   publishedAt: string
   assets: AppUpdateAsset[]
   automaticInstallAvailable: boolean
+  /** Versions from the latest release down to the one after the installed version, newest first. */
+  releases: AppReleaseNotes[]
+}
+
+export interface AppReleaseNotes {
+  version: string
+  releaseNotes: string
+  publishedAt: string
 }
 
 export interface AppUpdateAsset {

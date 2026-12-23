@@ -1,13 +1,15 @@
 import { listen } from '@tauri-apps/api/event'
-import { AlertTriangle, Download, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Download, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { installTauriUpdate, openUpdateDownload } from '../lib/api'
-import type { AppUpdateRelease } from '../lib/types'
-import { isMacOS } from '../lib/utils'
+import { readAppVersion } from '../lib/app-meta'
+import { localizeReleaseNotes } from '../lib/release-notes'
+import type { AppReleaseNotes, AppUpdateRelease } from '../lib/types'
+import { cn, isMacOS } from '../lib/utils'
 import { Button } from './ui/button'
 
 interface UpdateDialogProps {
@@ -16,11 +18,88 @@ interface UpdateDialogProps {
   onClose: () => void
 }
 
+const markdownComponents: Components = {
+  h1: ({ children }) => <h1 className="mb-3 text-lg font-semibold text-[hsl(var(--text))]">{children}</h1>,
+  h2: ({ children }) => <h2 className="mb-2 mt-5 text-base font-semibold text-[hsl(var(--text))] first:mt-0">{children}</h2>,
+  h3: ({ children }) => <h3 className="mb-2 mt-4 text-sm font-semibold text-[hsl(var(--text))] first:mt-0">{children}</h3>,
+  p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
+  ul: ({ children }) => <ul className="mb-3 list-disc space-y-1 pl-5 last:mb-0">{children}</ul>,
+  ol: ({ children }) => <ol className="mb-3 list-decimal space-y-1 pl-5 last:mb-0">{children}</ol>,
+  li: ({ children }) => <li>{children}</li>,
+  a: ({ children, href }) => (
+    <a className="text-[hsl(var(--accent))] underline underline-offset-2" href={href} rel="noreferrer" target="_blank">
+      {children}
+    </a>
+  ),
+  code: ({ children }) => <code className="rounded bg-[hsl(var(--panel))] px-1 py-0.5 font-mono text-[12px] text-[hsl(var(--text))]">{children}</code>,
+  pre: ({ children }) => <pre className="mb-3 overflow-x-auto rounded bg-[hsl(var(--panel))] p-3 text-[12px] text-[hsl(var(--text))]">{children}</pre>,
+  blockquote: ({ children }) => <blockquote className="mb-3 border-l-2 border-[hsl(var(--border))] pl-3 text-[hsl(var(--muted))]">{children}</blockquote>,
+}
+
+function formatReleaseDate(value: string, language: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+  return new Intl.DateTimeFormat(language, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+}
+
+interface ReleaseNotesItemProps {
+  release: AppReleaseNotes
+  latest: boolean
+  expanded: boolean
+  onToggle: () => void
+}
+
+function ReleaseNotesItem({ release, latest, expanded, onToggle }: ReleaseNotesItemProps) {
+  const { t, i18n } = useTranslation()
+  const notes = localizeReleaseNotes(release.releaseNotes, i18n.language) || t('updates.description')
+
+  return (
+    <div className={cn('border-b border-[hsl(var(--border))] last:border-b-0', expanded && 'bg-[hsl(var(--panel))]')}>
+      <button
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[13px] text-[hsl(var(--text))] hover:bg-[hsl(var(--panel))]"
+        onClick={onToggle}
+        type="button"
+      >
+        <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted))] transition-transform', expanded && 'rotate-90')} />
+        <span className="font-semibold">v{release.version}</span>
+        {latest && (
+          <span className="rounded-md bg-[hsl(var(--accent)/0.15)] px-1.5 py-px text-[11px] text-[hsl(var(--accent))]">
+            {t('updates.latest')}
+          </span>
+        )}
+        <span className="ml-auto text-[12px] text-[hsl(var(--muted))]">{formatReleaseDate(release.publishedAt, i18n.language)}</span>
+      </button>
+      {expanded && (
+        <div className="px-4 pb-3 pl-9 pt-1">
+          <ReactMarkdown components={markdownComponents}>{notes}</ReactMarkdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
   const { t } = useTranslation()
   const [installing, setInstalling] = useState(false)
   const [phase, setPhase] = useState<'downloading' | 'installing' | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
+  const [currentVersion, setCurrentVersion] = useState<string | null>(null)
+  const [expansion, setExpansion] = useState<{ latest: string | null; versions: Set<string> }>({
+    latest: null,
+    versions: new Set(),
+  })
+  const latestVersion = update?.releases[0]?.version ?? null
+  // Only the latest version starts expanded; choices reset when a different update is shown.
+  const expandedVersions = expansion.latest === latestVersion
+    ? expansion.versions
+    : new Set(latestVersion ? [latestVersion] : [])
+
+  useEffect(() => {
+    void readAppVersion().then(setCurrentVersion)
+  }, [])
 
   useEffect(() => {
     let disposed = false
@@ -69,8 +148,6 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
     : update.assets.find(({ name }) => name.toLowerCase().endsWith('.exe'))
       ?? update.assets.find(({ name }) => name.toLowerCase().endsWith('.msi'))
   const canInstallAutomatically = update.automaticInstallAvailable
-  const notes = update.releaseNotes.trim()
-  const description = notes || t('updates.description')
   const progressText = phase === 'installing'
     ? t('updates.installing')
     : progress === null
@@ -89,6 +166,14 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
     } catch {
       toast.error(t('common.requestFailed'))
     }
+  }
+
+  function toggleVersion(version: string) {
+    const next = new Set(expandedVersions)
+    if (!next.delete(version)) {
+      next.add(version)
+    }
+    setExpansion({ latest: latestVersion, versions: next })
   }
 
   async function installUpdate() {
@@ -123,7 +208,11 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
                 {t('updates.available', { version: update.version })}
               </div>
               <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
-                {required ? t('updates.required') : t('updates.description')}
+                {required
+                  ? t('updates.required')
+                  : currentVersion
+                    ? t('updates.versionsSummary', { current: currentVersion, count: update.releases.length })
+                    : t('updates.description')}
               </div>
             </div>
           </div>
@@ -140,28 +229,16 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
           )}
         </div>
 
-        <div className="mt-5 min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[hsl(var(--panel-2))] px-4 py-3 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-          <ReactMarkdown
-            components={{
-              h1: ({ children }) => <h1 className="mb-3 text-lg font-semibold text-[hsl(var(--text))]">{children}</h1>,
-              h2: ({ children }) => <h2 className="mb-2 mt-5 text-base font-semibold text-[hsl(var(--text))] first:mt-0">{children}</h2>,
-              h3: ({ children }) => <h3 className="mb-2 mt-4 text-sm font-semibold text-[hsl(var(--text))]">{children}</h3>,
-              p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
-              ul: ({ children }) => <ul className="mb-3 list-disc space-y-1 pl-5 last:mb-0">{children}</ul>,
-              ol: ({ children }) => <ol className="mb-3 list-decimal space-y-1 pl-5 last:mb-0">{children}</ol>,
-              li: ({ children }) => <li>{children}</li>,
-              a: ({ children, href }) => (
-                <a className="text-[hsl(var(--accent))] underline underline-offset-2" href={href} rel="noreferrer" target="_blank">
-                  {children}
-                </a>
-              ),
-              code: ({ children }) => <code className="rounded bg-[hsl(var(--panel))] px-1 py-0.5 font-mono text-[12px] text-[hsl(var(--text))]">{children}</code>,
-              pre: ({ children }) => <pre className="mb-3 overflow-x-auto rounded bg-[hsl(var(--panel))] p-3 text-[12px] text-[hsl(var(--text))]">{children}</pre>,
-              blockquote: ({ children }) => <blockquote className="mb-3 border-l-2 border-[hsl(var(--border))] pl-3 text-[hsl(var(--muted))]">{children}</blockquote>,
-            }}
-          >
-            {description}
-          </ReactMarkdown>
+        <div className="mt-5 min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[hsl(var(--panel-2))] text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {update.releases.map((release, index) => (
+            <ReleaseNotesItem
+              expanded={expandedVersions.has(release.version)}
+              key={release.version}
+              latest={index === 0}
+              onToggle={() => toggleVersion(release.version)}
+              release={release}
+            />
+          ))}
         </div>
 
         {installing && (

@@ -24,7 +24,7 @@ use crate::{
     error::{AppError, AppResult},
     i18n::{self, TextKey},
     models::{
-        access_token_timestamps, AppSettings, AppUpdateRelease, BootstrapPayload,
+        access_token_timestamps, AppReleaseNotes, AppSettings, AppUpdateRelease, BootstrapPayload,
         DeviceDeletePayload, DeviceIdentity, DeviceInfo, DeviceNameUpdatePayload, LoginPayload,
         MusicProviderConfig, MusicProviderMeta, RegisterPayload, RotateDeviceKeyPayload,
         SessionRecord,
@@ -84,6 +84,9 @@ struct DeviceRegisterRequest<'a> {
 struct AppUpdateCheckResponse {
     has_update: bool,
     latest: Option<AppUpdateRelease>,
+    /// Missing on servers that predate the field.
+    #[serde(default)]
+    releases: Option<Vec<AppReleaseNotes>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -457,8 +460,23 @@ pub async fn check_update(
     for asset in &mut release.assets {
         asset.download_url = absolute_url(&settings.server_url, &asset.download_url)?;
     }
+    release.releases = update_release_notes(&release, response.releases);
     release.automatic_install_available = automatic_update_available(&settings, app).await;
     Ok(Some(release))
+}
+
+fn update_release_notes(
+    latest: &AppUpdateRelease,
+    releases: Option<Vec<AppReleaseNotes>>,
+) -> Vec<AppReleaseNotes> {
+    match releases {
+        Some(releases) if !releases.is_empty() => releases,
+        _ => vec![AppReleaseNotes {
+            version: latest.version.clone(),
+            release_notes: latest.release_notes.clone(),
+            published_at: latest.published_at.clone(),
+        }],
+    }
 }
 
 pub async fn install_tauri_update(

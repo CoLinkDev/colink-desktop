@@ -363,6 +363,8 @@ const resources = {
         checking: '正在检查...',
         upToDate: '当前已是最新版本',
         checkFailed: '检查更新失败，请检查网络连接后重试',
+        latest: '最新',
+        versionsSummary_other: '当前 v{{current}} · 共 {{count}} 个新版本，按版本列出更新内容',
       },
       messages: {
         title: '消息',
@@ -1177,6 +1179,9 @@ const resources = {
         checking: 'Checking...',
         upToDate: 'You are up to date',
         checkFailed: 'Failed to check for updates. Check your network connection and try again.',
+        latest: 'Latest',
+        versionsSummary_one: 'Current v{{current}} · {{count}} new version, listed by version',
+        versionsSummary_other: 'Current v{{current}} · {{count}} new versions, listed by version',
       },
       messages: {
         title: 'Messages',
@@ -1993,6 +1998,8 @@ const resources = {
         checking: '正在檢查...',
         upToDate: '目前已是最新版本',
         checkFailed: '檢查更新失敗，請檢查網路連線後再試',
+        latest: '最新',
+        versionsSummary_other: '目前 v{{current}} · 共 {{count}} 個新版本，按版本列出更新內容',
       },
       messages: {
         title: '訊息',
@@ -2807,6 +2814,8 @@ const resources = {
         checking: '確認中...',
         upToDate: '最新バージョンです',
         checkFailed: '更新の確認に失敗しました。ネットワーク接続を確認して再試行してください。',
+        latest: '最新',
+        versionsSummary_other: '現在 v{{current}} · 新しいバージョン {{count}} 件（バージョンごとに表示）',
       },
       messages: {
         title: 'メッセージ',
@@ -3621,6 +3630,8 @@ const resources = {
         checking: '확인 중...',
         upToDate: '최신 버전입니다',
         checkFailed: '업데이트 확인에 실패했습니다. 네트워크 연결을 확인한 후 다시 시도하세요.',
+        latest: '최신',
+        versionsSummary_other: '현재 v{{current}} · 새 버전 {{count}}개, 버전별 변경 사항',
       },
       messages: {
         title: '메시지',
@@ -4435,6 +4446,9 @@ const resources = {
         checking: 'Buscando...',
         upToDate: 'Ya tienes la última versión',
         checkFailed: 'No se pudo buscar actualizaciones. Comprueba la conexión de red e inténtalo de nuevo.',
+        latest: 'Más reciente',
+        versionsSummary_one: 'Actual v{{current}} · {{count}} versión nueva, por versión',
+        versionsSummary_other: 'Actual v{{current}} · {{count}} versiones nuevas, por versión',
       },
       messages: {
         title: 'Mensajes',
@@ -5251,6 +5265,9 @@ const resources = {
         checking: 'Suche...',
         upToDate: 'Sie sind auf dem neuesten Stand',
         checkFailed: 'Die Suche nach Updates ist fehlgeschlagen. Prüfen Sie die Netzwerkverbindung und versuchen Sie es erneut.',
+        latest: 'Neueste',
+        versionsSummary_one: 'Aktuell v{{current}} · {{count}} neue Version, nach Version aufgelistet',
+        versionsSummary_other: 'Aktuell v{{current}} · {{count}} neue Versionen, nach Version aufgelistet',
       },
       messages: {
         title: 'Nachrichten',
@@ -6067,6 +6084,11 @@ const resources = {
         checking: 'Проверка...',
         upToDate: 'Установлена последняя версия',
         checkFailed: 'Не удалось проверить обновления. Проверьте подключение к сети и повторите попытку.',
+        latest: 'Последняя',
+        versionsSummary_one: 'Текущая v{{current}} · {{count}} новая версия, по версиям',
+        versionsSummary_few: 'Текущая v{{current}} · {{count}} новые версии, по версиям',
+        versionsSummary_many: 'Текущая v{{current}} · {{count}} новых версий, по версиям',
+        versionsSummary_other: 'Текущая v{{current}} · {{count}} новой версии, по версиям',
       },
       messages: {
         title: 'Сообщения',

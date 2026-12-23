@@ -382,6 +382,19 @@ pub struct AppUpdateRelease {
     pub assets: Vec<AppUpdateAsset>,
     #[serde(default)]
     pub automatic_install_available: bool,
+    /// Versions from the latest release down to the one after the installed version, newest first.
+    /// Filled from the top-level `releases` of the update check response.
+    #[serde(default)]
+    pub releases: Vec<AppReleaseNotes>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppReleaseNotes {
+    pub version: String,
+    #[serde(default)]
+    pub release_notes: String,
+    pub published_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
