@@ -43,7 +43,7 @@ impl AppSettings {
         Self {
             server_url: DEFAULT_SERVER_URL.to_string(),
             auto_start: !cfg!(debug_assertions),
-            start_minimized: true,
+            start_minimized: false,
             download_path,
             auto_accept_file_offers: true,
             developer_enabled: default_developer_enabled(),

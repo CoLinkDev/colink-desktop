@@ -555,7 +555,7 @@ export interface NotesStorageInfo {
 export const defaultSettings: AppSettings = {
   serverUrl: 'https://sync.colink.evative7.host',
   autoStart: isReleaseBuild,
-  startMinimized: true,
+  startMinimized: false,
   downloadPath: '',
   autoAcceptFileOffers: true,
   developerEnabled: !isReleaseBuild,
