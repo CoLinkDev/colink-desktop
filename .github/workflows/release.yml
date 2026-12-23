@@ -147,10 +147,16 @@ jobs:
         working-directory: colink-desktop
         run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
 
+      # Tauri removes the intermediate .app after creating the disk image, so verify the copy inside it.
       - name: Verify macOS bundle signature
         if: runner.os == 'macOS'
-        working-directory: colink-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
-        run: codesign --verify --deep --strict --verbose=2 "CoLink Desktop.app"
+        working-directory: colink-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
+        run: |
+          mount_point=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" ./*.dmg
+          codesign --verify --deep --strict --verbose=2 "$mount_point/CoLink Desktop.app"
+          codesign --display --verbose=2 "$mount_point/CoLink Desktop.app"
+          hdiutil detach "$mount_point"
 
       - name: Upload release artifact
         if: github.event_name == 'push'
