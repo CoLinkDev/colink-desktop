@@ -39,7 +39,7 @@ pnpm tauri build
 
 - Windows: NSIS installer (`.exe`). When updater signing is configured, Tauri also creates a signed update archive (`.nsis.zip`) and its signature (`.nsis.zip.sig`).
 - Ubuntu and Debian: Debian package (`.deb`), installed through the system package manager.
-- macOS 13 or later: disk image (`.dmg`) for Apple silicon (`aarch64`) and Intel (`x64`). The app is ad-hoc signed and not notarized, so macOS blocks the first launch; approve it once with **Open Anyway** in System Settings → Privacy & Security. Updates are downloaded manually from the update dialog. Because the ad-hoc signature changes with every build, macOS may ask again for local network, camera, and keychain access after an update.
+- macOS 13 or later: disk image (`.dmg`) for Apple silicon (`aarch64`) and Intel (`x64`). The app is ad-hoc signed and not notarized, so macOS blocks the first launch; approve it once with **Open Anyway** in System Settings → Privacy & Security, confirm **Open Anyway** again, and authenticate with Touch ID or an administrator password. Updates are downloaded manually from the update dialog. Because the ad-hoc signature changes with every build, macOS may ask again for local network, camera, and keychain access after an update.
 
 On a Mac with only the Command Line Tools installed, set `CARGO_PROFILE_RELEASE_STRIP=false` for local release builds: their `strip` corrupts procedural macro libraries and the build fails with `can't find crate`.
 
