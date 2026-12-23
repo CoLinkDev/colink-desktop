@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { installTauriUpdate, openUpdateDownload } from '../lib/api'
 import type { AppUpdateRelease } from '../lib/types'
+import { isMacOS } from '../lib/utils'
 import { Button } from './ui/button'
 
 interface UpdateDialogProps {
@@ -63,8 +64,10 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
     return null
   }
 
-  const asset = update.assets.find(({ name }) => name.toLowerCase().endsWith('.exe'))
-    ?? update.assets.find(({ name }) => name.toLowerCase().endsWith('.msi'))
+  const asset = isMacOS
+    ? update.assets.find(({ name }) => name.toLowerCase().endsWith('.dmg'))
+    : update.assets.find(({ name }) => name.toLowerCase().endsWith('.exe'))
+      ?? update.assets.find(({ name }) => name.toLowerCase().endsWith('.msi'))
   const canInstallAutomatically = update.automaticInstallAvailable
   const notes = update.releaseNotes.trim()
   const description = notes || t('updates.description')

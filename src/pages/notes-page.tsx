@@ -41,7 +41,7 @@ import {
   type NoteAttachmentRecord,
   type NoteRecord,
 } from '../lib/types'
-import { cn, formatTimestamp } from '../lib/utils'
+import { cn, formatTimestamp, isMacOS } from '../lib/utils'
 
 interface DraftState {
   id: string | null
@@ -1026,7 +1026,7 @@ export function NotesPage() {
                   </button>
                   <button
                     type="button"
-                    title={`${saving ? t('notes.saving') : t('common.save')} (Ctrl+S)`}
+                    title={`${saving ? t('notes.saving') : t('common.save')} (${isMacOS ? '⌘S' : 'Ctrl+S'})`}
                     aria-label={saving ? t('notes.saving') : t('common.save')}
                     disabled={!draftDirty || editorBusy}
                     onClick={() => {

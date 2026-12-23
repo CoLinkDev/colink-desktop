@@ -5,6 +5,8 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+export const isMacOS = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent)
+
 import { resolveLanguage } from '../i18n.ts'
 
 export function formatLastSeen(value: string | null, fallback = 'Never connected', language?: string) {

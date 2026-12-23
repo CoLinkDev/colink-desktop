@@ -242,7 +242,13 @@ pub fn is_dark_mode(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-pub fn refresh_tray_menu_labels(app: &AppHandle, _language: &str) -> AppResult<()> {
+pub fn refresh_tray_menu_labels(app: &AppHandle, language: &str) -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::macos_menu::apply(app, language) {
+        tracing::warn!(%error, "failed to relabel the macOS menu bar");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = language;
     refresh_tray(app)
 }
 

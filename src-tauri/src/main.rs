@@ -17,6 +17,8 @@ mod error;
 mod gsmtc_service;
 #[cfg(target_os = "macos")]
 mod macos_media;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod i18n;
 mod models;
 mod music;
@@ -126,6 +128,10 @@ fn main() {
             let shell_state = shell::initialize(app.handle(), &settings)?;
             app.manage(shell_state);
             shell::refresh_tray(app.handle())?;
+            #[cfg(target_os = "macos")]
+            if let Err(error) = macos_menu::apply(app.handle(), &settings.language) {
+                tracing::warn!(%error, "failed to build the macOS menu bar");
+            }
             if startup_share_files.is_some() {
                 shell::show_main_window(app.handle(), None)?;
             }

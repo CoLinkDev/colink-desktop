@@ -19,7 +19,7 @@ import { checkUpdate, getMusicProviders, listAvailableMusicProviders, updateMusi
 import type { AppSettings, AppUpdateRelease, MusicProviderConfig, MusicProviderMeta } from '../lib/types'
 import { isBreakingVersionUpdate } from '../lib/update-policy'
 import { DEFAULT_SERVER_URL, isValidServerUrl, normalizeServerUrl } from '../lib/server-url'
-import { cn } from '../lib/utils'
+import { cn, isMacOS } from '../lib/utils'
 import { resolveLanguage } from '../i18n'
 
 export function SettingsPage() {
@@ -406,7 +406,7 @@ function NcmHelpDialog({ onClose }: { onClose: () => void }) {
             components={{
               code: <code className="rounded bg-[hsl(var(--panel-2))] px-1.5 py-0.5 font-mono text-[12px] text-[hsl(var(--text))]" />,
             }}
-            i18nKey="nowPlaying.ncmHelpMessage"
+            i18nKey={isMacOS ? 'nowPlaying.ncmHelpMessageMac' : 'nowPlaying.ncmHelpMessage'}
           />
         </p>
         <div className="mt-6 flex justify-end">
