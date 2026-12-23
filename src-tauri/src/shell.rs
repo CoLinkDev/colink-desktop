@@ -367,10 +367,39 @@ pub fn apply_auto_start(enabled: bool) -> AppResult<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     apply_linux_auto_start(enabled)?;
 
-    #[cfg(any(target_os = "macos", not(any(windows, unix))))]
+    #[cfg(target_os = "macos")]
+    apply_macos_auto_start(enabled)?;
+
+    #[cfg(not(any(windows, unix)))]
     let _ = enabled;
 
     Ok(())
+}
+
+/// Registers the app bundle itself as a login item (System Settings > General > Login Items).
+#[cfg(target_os = "macos")]
+fn apply_macos_auto_start(enabled: bool) -> AppResult<()> {
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    let service = unsafe { SMAppService::mainAppService() };
+    let status = unsafe { service.status() };
+    let registered = status == SMAppServiceStatus::Enabled || status == SMAppServiceStatus::RequiresApproval;
+    if enabled == registered {
+        return Ok(());
+    }
+    let result = unsafe {
+        if enabled {
+            service.registerAndReturnError()
+        } else {
+            service.unregisterAndReturnError()
+        }
+    };
+    result.map_err(|error| {
+        crate::error::AppError::message(format!(
+            "failed to update the login item: {}",
+            error.localizedDescription()
+        ))
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

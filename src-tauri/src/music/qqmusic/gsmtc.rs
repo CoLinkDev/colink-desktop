@@ -1,4 +1,4 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use sha2::{Digest, Sha256};
 
 #[cfg(windows)]
@@ -59,7 +59,29 @@ pub async fn fetch_current_track() -> Option<GsmTrack> {
     .flatten()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub async fn fetch_current_track() -> Option<GsmTrack> {
+    let now_playing = crate::macos_media::now_playing().filter(|item| item.is_from("qqmusic"))?;
+    let title = now_playing.title?;
+    let artist = now_playing.artist;
+    Some(GsmTrack {
+        fallback_track_id: stable_track_id(
+            Some(title.as_str()),
+            artist.as_deref(),
+            now_playing.album.as_deref(),
+            now_playing.duration_ms,
+        ),
+        artists: split_artists(artist.as_deref()),
+        title,
+        artist,
+        album: now_playing.album,
+        duration_ms: now_playing.duration_ms,
+        progress_ms: now_playing.elapsed_ms,
+        paused: !now_playing.playing,
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn fetch_current_track() -> Option<GsmTrack> {
     None
 }
@@ -127,7 +149,7 @@ fn timespan_ms(value: Option<windows::Foundation::TimeSpan>) -> Option<i64> {
     value.map(|item| item.Duration / 10_000)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn split_artists(value: Option<&str>) -> Vec<String> {
     let Some(value) = value else {
         return Vec::new();
@@ -150,7 +172,7 @@ fn split_artists(value: Option<&str>) -> Vec<String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn stable_track_id(
     title: Option<&str>,
     artist: Option<&str>,

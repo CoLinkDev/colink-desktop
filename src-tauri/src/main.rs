@@ -15,6 +15,8 @@ mod device_presence;
 mod error;
 #[cfg(windows)]
 mod gsmtc_service;
+#[cfg(target_os = "macos")]
+mod macos_media;
 mod i18n;
 mod models;
 mod music;
@@ -117,7 +119,9 @@ fn main() {
                 panic!("application settings should exist after initialization")
             });
             app.manage(state);
-            shell::apply_auto_start(settings.auto_start)?;
+            if let Err(error) = shell::apply_auto_start(settings.auto_start) {
+                tracing::warn!(%error, "failed to apply the auto-start setting");
+            }
             shell::apply_context_menu(true, &settings.language)?;
             let shell_state = shell::initialize(app.handle(), &settings)?;
             app.manage(shell_state);
@@ -252,11 +256,25 @@ fn main() {
         .run(|app, event| match event {
             // Quitting from the macOS app menu (Cmd+Q) or the Dock bypasses the tray quit item.
             tauri::RunEvent::Exit => shell::shutdown_services(app),
+            // Files opened from Finder ("Open With" or dropped on the Dock icon).
             #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { has_visible_windows, .. } => {
-                if !has_visible_windows {
+            tauri::RunEvent::Opened { urls } => {
+                let paths = urls
+                    .iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>();
+                tracing::debug!(paths = ?paths, "received files opened from Finder");
+                if !paths.is_empty() {
                     let _ = shell::show_main_window(app, None);
+                    forward_share_files(app, paths);
                 }
+            }
+            // Clicking the Dock icon brings back the main window, even while a full-screen
+            // CastBoard window keeps the app "visible".
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                let _ = shell::show_main_window(app, None);
             }
             _ => {}
         })

@@ -515,10 +515,49 @@ impl Drop for GpuSampler {
     }
 }
 
-#[cfg(not(windows))]
+/// Apple GPUs publish their utilization in the IOAccelerator `PerformanceStatistics` dictionary.
+#[cfg(target_os = "macos")]
 struct GpuSampler;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+impl GpuSampler {
+    fn new() -> Self {
+        Self
+    }
+
+    fn sample(&mut self) -> Option<f64> {
+        let output = std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-r", "-d", "1", "-c", "IOAccelerator"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_ioreg_gpu_utilization(&String::from_utf8_lossy(&output.stdout))
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_ioreg_gpu_utilization(output: &str) -> Option<f64> {
+    const KEY: &str = "\"Device Utilization %\"=";
+    output
+        .match_indices(KEY)
+        .filter_map(|(index, _)| {
+            let digits = output[index + KEY.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>();
+            digits.parse::<f64>().ok()
+        })
+        .reduce(f64::max)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+struct GpuSampler;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 impl GpuSampler {
     fn new() -> Self {
         Self
@@ -526,5 +565,18 @@ impl GpuSampler {
 
     fn sample(&mut self) -> Option<f64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ioreg_gpu_utilization;
+
+    #[test]
+    fn reads_the_highest_ioreg_gpu_utilization() {
+        let output = r#"{"Device Utilization %"=17,"Renderer Utilization %"=12}
+{"Device Utilization %"=42}"#;
+        assert_eq!(parse_ioreg_gpu_utilization(output), Some(42.0));
+        assert_eq!(parse_ioreg_gpu_utilization("{}"), None);
     }
 }

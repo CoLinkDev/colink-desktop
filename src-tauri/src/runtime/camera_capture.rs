@@ -264,6 +264,7 @@ impl CameraCaptureService {
 
 const MAX_CAMERA_RESOLUTION_TIERS: usize = 5;
 
+#[cfg(any(windows, test))]
 fn camera_probe_candidates(
     modes: impl IntoIterator<Item = CameraCaptureProfile>,
 ) -> Vec<CameraCaptureProfile> {
@@ -2086,7 +2087,11 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "camera_capture_macos.rs"]
+mod platform;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::{collections::HashMap, sync::{atomic::AtomicBool, Arc}};
 
