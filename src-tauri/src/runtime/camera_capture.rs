@@ -732,7 +732,7 @@ mod tests {
 #[cfg(windows)]
 mod platform {
     use std::{
-        collections::{HashMap, HashSet},
+        collections::HashMap,
         mem::ManuallyDrop,
         ptr,
         sync::{atomic::{AtomicBool, Ordering}, Arc},
@@ -766,7 +766,8 @@ mod platform {
                 MFSampleExtension_CleanPoint, MF_SOURCE_READER_ALL_STREAMS,
                 MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM,
                 METransformDrainComplete, METransformHaveOutput, METransformNeedInput, MFSTARTUP_FULL, MF_VERSION,
-                MFMediaType_Video, MFVideoFormat_H264, MFVideoFormat_NV12,
+                MFMediaType_Video, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoFormat_YUY2,
+                MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
             },
             System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED},
         },
@@ -956,40 +957,13 @@ mod platform {
     ) -> AppResult<()> {
         let _com = ComApartment::new()?;
         let _media_foundation = MediaFoundation::new()?;
-        let activate = find_device(&request.camera_id)?;
-        let source = MediaSourceSession(
-            unsafe { activate.ActivateObject::<IMFMediaSource>() }.map_err(windows_error)?,
-        );
-        let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source.0, None) }
-            .map_err(windows_error)?;
-        unsafe {
-            reader
-                .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
-                .map_err(windows_error)?;
-            reader
-                .SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, true)
-                .map_err(windows_error)?;
-        }
-
-        let input_type = native_nv12_type(&reader, CameraCaptureProfile {
+        let requested_profile = CameraCaptureProfile {
             width: request.width,
             height: request.height,
             fps: request.fps,
-        })?;
-        unsafe {
-            reader
-                .SetCurrentMediaType(
-                    MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
-                    None,
-                    &input_type,
-                )
-                .map_err(|error| camera_error("configure camera source type", error))?;
-        }
-        let actual_input_type = unsafe {
-            reader
-                .GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
-        }
-        .map_err(windows_error)?;
+        };
+        let (_source, reader, actual_input_type) =
+            open_capture_reader(&request.camera_id, requested_profile)?;
 
         let encoder = activate_h264_encoder()?;
         let output_type = h264_video_type(request.width, request.height, request.fps)?;
@@ -1284,6 +1258,100 @@ mod platform {
             .ok_or_else(|| AppError::message("selected camera is no longer available"))
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CameraInputPath {
+        NativeNv12,
+        Yuy2ToNv12,
+    }
+
+    struct NativeVideoTypes {
+        nv12: HashMap<CameraCaptureProfile, IMFMediaType>,
+        yuy2_frame_rates: HashMap<CameraCaptureProfile, u64>,
+        subtype_counts: HashMap<String, usize>,
+    }
+
+    fn select_camera_input_path(has_native_nv12: bool, has_native_yuy2: bool) -> Option<CameraInputPath> {
+        if has_native_nv12 {
+            Some(CameraInputPath::NativeNv12)
+        } else if has_native_yuy2 {
+            Some(CameraInputPath::Yuy2ToNv12)
+        } else {
+            None
+        }
+    }
+
+    fn format_subtype_summary(subtype_counts: &HashMap<String, usize>) -> String {
+        if subtype_counts.is_empty() {
+            return "none".to_string();
+        }
+        let mut entries = subtype_counts.iter().collect::<Vec<_>>();
+        entries.sort_by_key(|(name, _)| *name);
+        entries
+            .into_iter()
+            .map(|(name, count)| format!("{name}:{count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn subtype_label(subtype: windows::core::GUID) -> String {
+        let bytes = subtype.data1.to_le_bytes();
+        let is_standard_fourcc = subtype.data2 == 0
+            && subtype.data3 == 0x0010
+            && subtype.data4 == [0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71]
+            && bytes.iter().all(|byte| byte.is_ascii_graphic());
+        if is_standard_fourcc {
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            format!("{subtype:?}")
+        }
+    }
+
+    fn collect_native_video_types(
+        reader: &IMFSourceReader,
+        deadline: Option<Instant>,
+    ) -> NativeVideoTypes {
+        let mut nv12 = HashMap::new();
+        let mut yuy2_frame_rates = HashMap::new();
+        let mut subtype_counts = HashMap::new();
+        for index in 0.. {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
+            }
+            let media_type = match unsafe {
+                reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, index)
+            } {
+                Ok(media_type) => media_type,
+                Err(_) => break,
+            };
+            let Ok(major_type) = (unsafe { media_type.GetGUID(&MF_MT_MAJOR_TYPE) }) else {
+                continue;
+            };
+            if major_type != MFMediaType_Video {
+                continue;
+            }
+            let Ok(subtype) = (unsafe { media_type.GetGUID(&MF_MT_SUBTYPE) }) else {
+                continue;
+            };
+            *subtype_counts.entry(subtype_label(subtype)).or_insert(0) += 1;
+            if subtype == MFVideoFormat_NV12 {
+                if let Some((profile, _)) = video_profile_and_rate(&media_type, MFVideoFormat_NV12) {
+                    nv12.entry(profile).or_insert(media_type);
+                }
+            } else if subtype == MFVideoFormat_YUY2 {
+                if let Some((profile, frame_rate)) =
+                    video_profile_and_rate(&media_type, MFVideoFormat_YUY2)
+                {
+                    yuy2_frame_rates.entry(profile).or_insert(frame_rate);
+                }
+            }
+        }
+        NativeVideoTypes {
+            nv12,
+            yuy2_frame_rates,
+            subtype_counts,
+        }
+    }
+
     fn select_camera_profile(
         camera_id: &str,
         requested_width: u32,
@@ -1299,67 +1367,92 @@ mod platform {
         modes
             .into_iter()
             .min_by_key(|mode| camera_mode_score(mode, requested))
-            .ok_or_else(|| AppError::message("camera has no native NV12 capture mode"))
+            .ok_or_else(|| AppError::message("camera has no supported NV12 or YUY2 capture mode"))
     }
 
     fn enumerate_camera_modes(camera_id: &str) -> AppResult<Vec<CameraCaptureProfile>> {
         let (_source, reader) = camera_format_reader(camera_id)?;
-        let mut modes = HashSet::new();
-        for index in 0.. {
-            let media_type = match unsafe {
-                reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, index)
-            } {
-                Ok(media_type) => media_type,
-                Err(_) => break,
-            };
-            if let Some(profile) = native_nv12_profile(&media_type) {
-                modes.insert(profile);
+        let native_types = collect_native_video_types(&reader, None);
+        match select_camera_input_path(
+            !native_types.nv12.is_empty(),
+            !native_types.yuy2_frame_rates.is_empty(),
+        ) {
+            Some(CameraInputPath::NativeNv12) => Ok(native_types.nv12.into_keys().collect()),
+            Some(CameraInputPath::Yuy2ToNv12) => {
+                Ok(native_types.yuy2_frame_rates.into_keys().collect())
             }
+            None => Ok(Vec::new()),
         }
-        Ok(modes.into_iter().collect())
     }
 
     fn enumerate_encodable_camera_modes(
         camera_id: &str,
         deadline: Instant,
     ) -> AppResult<Vec<CameraCaptureProfile>> {
-        let (_source, reader) = camera_format_reader_until(camera_id, Some(deadline))?;
+        let (source, reader) = camera_format_reader_until(camera_id, Some(deadline), false)?;
         if Instant::now() >= deadline {
             return Err(AppError::message("camera capability probe timed out"));
         }
-        let mut native_types = HashMap::new();
-        for index in 0.. {
-            if Instant::now() >= deadline {
-                break;
+        let native_types = collect_native_video_types(&reader, Some(deadline));
+        let Some(input_path) = select_camera_input_path(
+            !native_types.nv12.is_empty(),
+            !native_types.yuy2_frame_rates.is_empty(),
+        ) else {
+            tracing::warn!(
+                %camera_id,
+                native_subtypes = %format_subtype_summary(&native_types.subtype_counts),
+                "camera exposes no native NV12 or YUY2 video modes"
+            );
+            return Ok(Vec::new());
+        };
+        let candidates = match input_path {
+            CameraInputPath::NativeNv12 => {
+                camera_probe_candidates(native_types.nv12.keys().copied())
             }
-            let media_type = match unsafe {
-                reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, index)
-            } {
-                Ok(media_type) => media_type,
-                Err(_) => break,
-            };
-            let Some(profile) = native_nv12_profile(&media_type) else { continue; };
-            native_types.entry(profile).or_insert(media_type);
-        }
-        let candidates = camera_probe_candidates(native_types.keys().copied());
+            CameraInputPath::Yuy2ToNv12 => {
+                camera_probe_candidates(native_types.yuy2_frame_rates.keys().copied())
+            }
+        };
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
         if Instant::now() >= deadline {
             return Err(AppError::message("camera capability probe timed out"));
         }
+        let (_source, reader) = match input_path {
+            CameraInputPath::NativeNv12 => (source, reader),
+            CameraInputPath::Yuy2ToNv12 => {
+                // Only reopen with video processing when the camera exposes no native NV12 mode.
+                drop(reader);
+                drop(source);
+                camera_format_reader_until(camera_id, Some(deadline), true)?
+            }
+        };
         let encoder = activate_h264_encoder()?;
         let mut modes = Vec::new();
         for profile in candidates {
             if Instant::now() >= deadline {
                 break;
             }
-            let Some(media_type) = native_types.get(&profile) else { continue; };
+            let target_type = match input_path {
+                CameraInputPath::NativeNv12 => {
+                    let Some(media_type) = native_types.nv12.get(&profile) else {
+                        continue;
+                    };
+                    media_type.clone()
+                }
+                CameraInputPath::Yuy2ToNv12 => {
+                    let Some(&frame_rate) = native_types.yuy2_frame_rates.get(&profile) else {
+                        continue;
+                    };
+                    converted_nv12_type(profile, frame_rate)?
+                }
+            };
             if unsafe {
                 reader.SetCurrentMediaType(
                     MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
                     None,
-                    media_type,
+                    &target_type,
                 )
             }
             .is_err()
@@ -1381,6 +1474,14 @@ mod platform {
         if modes.is_empty() && Instant::now() >= deadline {
             return Err(AppError::message("camera capability probe timed out"));
         }
+        if modes.is_empty() {
+            tracing::warn!(
+                %camera_id,
+                ?input_path,
+                native_subtypes = %format_subtype_summary(&native_types.subtype_counts),
+                "camera exposed candidate modes but none passed H.264 encoder verification"
+            );
+        }
         Ok(modes)
     }
 
@@ -1388,24 +1489,8 @@ mod platform {
         camera_id: &str,
         profile: CameraCaptureProfile,
     ) -> AppResult<CameraCaptureProfile> {
-        let (_source, reader) = camera_format_reader(camera_id)?;
-        let media_type = native_nv12_type(&reader, profile)
-            .map_err(|_| AppError::message("requested camera mode was not promised"))?;
-        unsafe {
-            reader.SetCurrentMediaType(
-                MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
-                None,
-                &media_type,
-            )
-        }
-        .map_err(|_| AppError::message("requested camera mode was not promised"))?;
-        let actual_input_type = unsafe {
-            reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
-        }
-        .map_err(windows_error)?;
-        if native_nv12_profile(&actual_input_type) != Some(profile) {
-            return Err(AppError::message("requested camera mode was not promised"));
-        }
+        let (_source, _reader, actual_input_type) =
+            open_capture_reader_with_mode(camera_id, profile, false)?;
         let encoder = activate_h264_encoder()?;
         if !h264_encoder_accepts(&encoder.transform, &actual_input_type, profile)? {
             return Err(AppError::message("requested camera mode was not promised"));
@@ -1413,13 +1498,84 @@ mod platform {
         Ok(profile)
     }
 
+    fn open_capture_reader(
+        camera_id: &str,
+        profile: CameraCaptureProfile,
+    ) -> AppResult<(MediaSourceSession, IMFSourceReader, IMFMediaType)> {
+        open_capture_reader_with_mode(camera_id, profile, true)
+    }
+
+    fn open_capture_reader_with_mode(
+        camera_id: &str,
+        profile: CameraCaptureProfile,
+        select_video_stream: bool,
+    ) -> AppResult<(MediaSourceSession, IMFSourceReader, IMFMediaType)> {
+        let (source, reader) = camera_format_reader(camera_id)?;
+        let native_types = collect_native_video_types(&reader, None);
+        let input_path = select_camera_input_path(
+            !native_types.nv12.is_empty(),
+            !native_types.yuy2_frame_rates.is_empty(),
+        )
+        .ok_or_else(|| AppError::message("requested camera mode was not promised"))?;
+        let (source, reader, target_type) = match input_path {
+            CameraInputPath::NativeNv12 => {
+                let media_type = native_types
+                    .nv12
+                    .get(&profile)
+                    .cloned()
+                    .ok_or_else(|| AppError::message("requested camera mode was not promised"))?;
+                (source, reader, media_type)
+            }
+            CameraInputPath::Yuy2ToNv12 => {
+                let frame_rate = native_types
+                    .yuy2_frame_rates
+                    .get(&profile)
+                    .copied()
+                    .ok_or_else(|| AppError::message("requested camera mode was not promised"))?;
+                drop(reader);
+                drop(source);
+                let (source, reader) = camera_format_reader_until(camera_id, None, true)?;
+                let media_type = converted_nv12_type(profile, frame_rate)?;
+                (source, reader, media_type)
+            }
+        };
+        if select_video_stream {
+            unsafe {
+                reader
+                    .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
+                    .map_err(windows_error)?;
+                reader
+                    .SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, true)
+                    .map_err(windows_error)?;
+            }
+        }
+        unsafe {
+            reader
+                .SetCurrentMediaType(
+                    MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                    None,
+                    &target_type,
+                )
+                .map_err(|error| camera_error("configure camera source type", error))?;
+        }
+        let actual_input_type = unsafe {
+            reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
+        }
+        .map_err(windows_error)?;
+        if native_nv12_profile(&actual_input_type) != Some(profile) {
+            return Err(AppError::message("requested camera mode was not promised"));
+        }
+        Ok((source, reader, actual_input_type))
+    }
+
     fn camera_format_reader(camera_id: &str) -> AppResult<(MediaSourceSession, IMFSourceReader)> {
-        camera_format_reader_until(camera_id, None)
+        camera_format_reader_until(camera_id, None, false)
     }
 
     fn camera_format_reader_until(
         camera_id: &str,
         deadline: Option<Instant>,
+        enable_video_processing: bool,
     ) -> AppResult<(MediaSourceSession, IMFSourceReader)> {
         let mut last_error = None;
         for attempt in 1..=CAMERA_FORMAT_OPEN_ATTEMPTS {
@@ -1433,8 +1589,19 @@ mod platform {
                     unsafe { activate.ActivateObject::<IMFMediaSource>() }
                         .map_err(|error| camera_error("open camera for format negotiation", error))?,
                 );
-                let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source.0, None) }
-                    .map_err(|error| camera_error("create camera format reader", error))?;
+                let reader = if enable_video_processing {
+                    let attributes = create_attributes(1)?;
+                    unsafe {
+                        attributes
+                            .SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)
+                            .map_err(windows_error)?;
+                        MFCreateSourceReaderFromMediaSource(&source.0, &attributes)
+                    }
+                    .map_err(|error| camera_error("create camera format reader", error))?
+                } else {
+                    unsafe { MFCreateSourceReaderFromMediaSource(&source.0, None) }
+                        .map_err(|error| camera_error("create camera format reader", error))?
+                };
                 Ok((source, reader))
             })();
             match result {
@@ -1461,6 +1628,13 @@ mod platform {
     }
 
     fn native_nv12_profile(media_type: &IMFMediaType) -> Option<CameraCaptureProfile> {
+        video_profile_and_rate(media_type, MFVideoFormat_NV12).map(|(profile, _)| profile)
+    }
+
+    fn video_profile_and_rate(
+        media_type: &IMFMediaType,
+        expected_subtype: windows::core::GUID,
+    ) -> Option<(CameraCaptureProfile, u64)> {
         let major_type = unsafe { media_type.GetGUID(&MF_MT_MAJOR_TYPE) }.ok()?;
         let subtype = unsafe { media_type.GetGUID(&MF_MT_SUBTYPE) }.ok()?;
         let frame_size = unsafe { media_type.GetUINT64(&MF_MT_FRAME_SIZE) }.ok()?;
@@ -1470,7 +1644,7 @@ mod platform {
         let rate_numerator = (frame_rate >> 32) as u32;
         let rate_denominator = frame_rate as u32;
         if major_type != MFMediaType_Video
-            || subtype != MFVideoFormat_NV12
+            || subtype != expected_subtype
             || width == 0
             || height == 0
             || rate_numerator == 0
@@ -1478,14 +1652,42 @@ mod platform {
         {
             return None;
         }
-        Some(CameraCaptureProfile {
-            width,
-            height,
-            fps: rate_numerator
-                .saturating_add(rate_denominator / 2)
-                .checked_div(rate_denominator)?
-                .max(1),
-        })
+        Some((
+            CameraCaptureProfile {
+                width,
+                height,
+                fps: rate_numerator
+                    .saturating_add(rate_denominator / 2)
+                    .checked_div(rate_denominator)?
+                    .max(1),
+            },
+            frame_rate,
+        ))
+    }
+
+    fn converted_nv12_type(
+        profile: CameraCaptureProfile,
+        frame_rate: u64,
+    ) -> AppResult<IMFMediaType> {
+        let media_type = unsafe { MFCreateMediaType() }.map_err(windows_error)?;
+        unsafe {
+            media_type
+                .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+                .map_err(windows_error)?;
+            media_type
+                .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
+                .map_err(windows_error)?;
+            media_type
+                .SetUINT64(&MF_MT_FRAME_SIZE, pack_pair(profile.width, profile.height))
+                .map_err(windows_error)?;
+            media_type
+                .SetUINT64(&MF_MT_FRAME_RATE, frame_rate)
+                .map_err(windows_error)?;
+            media_type
+                .SetUINT32(&MF_MT_INTERLACE_MODE, 2)
+                .map_err(windows_error)?;
+        }
+        Ok(media_type)
     }
 
     fn h264_encoder_accepts(
@@ -1517,41 +1719,6 @@ mod platform {
             area_delta,
             mode.fps.abs_diff(requested.fps),
         )
-    }
-
-    fn native_nv12_type(
-        reader: &IMFSourceReader,
-        profile: CameraCaptureProfile,
-    ) -> AppResult<IMFMediaType> {
-        for index in 0.. {
-            let media_type = match unsafe {
-                reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, index)
-            } {
-                Ok(media_type) => media_type,
-                Err(_) => break,
-            };
-            let subtype = unsafe { media_type.GetGUID(&MF_MT_SUBTYPE) }.unwrap_or_default();
-            let frame_size = unsafe { media_type.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or_default();
-            let frame_rate = unsafe { media_type.GetUINT64(&MF_MT_FRAME_RATE) }.unwrap_or_default();
-            let width = (frame_size >> 32) as u32;
-            let height = frame_size as u32;
-            let rate_numerator = (frame_rate >> 32) as u32;
-            let rate_denominator = frame_rate as u32;
-            if subtype == MFVideoFormat_NV12
-                && width == profile.width
-                && height == profile.height
-                && rate_denominator != 0
-                && rate_numerator
-                    .saturating_add(rate_denominator / 2)
-                    .checked_div(rate_denominator)
-                    .unwrap_or(0)
-                    .max(1)
-                    == profile.fps
-            {
-                return Ok(media_type);
-            }
-        }
-        Err(AppError::message("negotiated native NV12 camera mode is no longer available"))
     }
 
     fn enum_device_activations(
@@ -1893,9 +2060,37 @@ mod platform {
         };
 
         use super::{
-            avcc_parameter_sets_to_annex_b, capture, h264_to_annex_b, list_devices,
-            list_devices_v2, negotiate, CameraCaptureRequest, AtomicBool,
+            avcc_parameter_sets_to_annex_b, capture, format_subtype_summary, h264_to_annex_b,
+            list_devices, list_devices_v2, negotiate, select_camera_input_path,
+            subtype_label, CameraCaptureRequest, CameraInputPath, AtomicBool,
+            MFVideoFormat_NV12, MFVideoFormat_YUY2,
         };
+
+        #[test]
+        fn prefers_native_nv12_and_falls_back_to_yuy2_only_when_missing() {
+            assert_eq!(
+                select_camera_input_path(true, false),
+                Some(CameraInputPath::NativeNv12)
+            );
+            assert_eq!(
+                select_camera_input_path(true, true),
+                Some(CameraInputPath::NativeNv12)
+            );
+            assert_eq!(
+                select_camera_input_path(false, true),
+                Some(CameraInputPath::Yuy2ToNv12)
+            );
+            assert_eq!(select_camera_input_path(false, false), None);
+        }
+
+        #[test]
+        fn formats_video_subtype_labels_and_summary() {
+            assert_eq!(subtype_label(MFVideoFormat_NV12), "NV12");
+            assert_eq!(subtype_label(MFVideoFormat_YUY2), "YUY2");
+            let counts = HashMap::from([("YUY2".to_string(), 55), ("MJPG".to_string(), 10)]);
+            assert_eq!(format_subtype_summary(&counts), "MJPG:10, YUY2:55");
+            assert_eq!(format_subtype_summary(&HashMap::new()), "none");
+        }
 
         #[test]
         fn converts_length_prefixed_h264_access_unit_to_annex_b() {
