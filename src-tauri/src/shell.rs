@@ -42,6 +42,7 @@ const MENU_QUIT: &str = "tray-quit";
 const MENU_DEVICES: &str = "tray-devices";
 const MENU_DEVICE_PREFIX: &str = "tray-device:";
 const MAX_TRAY_DEVICES: usize = 8;
+#[cfg(windows)]
 const CONTEXT_MENU_FILE_KEY: &str = "Software\\Classes\\*\\shell\\CoLinkSend";
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -144,10 +145,6 @@ impl ShellState {
         }
     }
 
-    pub fn allow_exit(&self) {
-        self.allow_exit.store(true, Ordering::SeqCst);
-    }
-
     pub fn should_allow_exit(&self) -> bool {
         self.allow_exit.load(Ordering::SeqCst)
     }
@@ -245,7 +242,13 @@ pub fn is_dark_mode(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-pub fn refresh_tray_menu_labels(app: &AppHandle, _language: &str) -> AppResult<()> {
+pub fn refresh_tray_menu_labels(app: &AppHandle, language: &str) -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::macos_menu::apply(app, language) {
+        tracing::warn!(%error, "failed to relabel the macOS menu bar");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = language;
     refresh_tray(app)
 }
 
@@ -370,10 +373,39 @@ pub fn apply_auto_start(enabled: bool) -> AppResult<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     apply_linux_auto_start(enabled)?;
 
-    #[cfg(any(target_os = "macos", not(any(windows, unix))))]
+    #[cfg(target_os = "macos")]
+    apply_macos_auto_start(enabled)?;
+
+    #[cfg(not(any(windows, unix)))]
     let _ = enabled;
 
     Ok(())
+}
+
+/// Registers the app bundle itself as a login item (System Settings > General > Login Items).
+#[cfg(target_os = "macos")]
+fn apply_macos_auto_start(enabled: bool) -> AppResult<()> {
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    let service = unsafe { SMAppService::mainAppService() };
+    let status = unsafe { service.status() };
+    let registered = status == SMAppServiceStatus::Enabled || status == SMAppServiceStatus::RequiresApproval;
+    if enabled == registered {
+        return Ok(());
+    }
+    let result = unsafe {
+        if enabled {
+            service.registerAndReturnError()
+        } else {
+            service.unregisterAndReturnError()
+        }
+    };
+    result.map_err(|error| {
+        crate::error::AppError::message(format!(
+            "failed to update the login item: {}",
+            error.localizedDescription()
+        ))
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -472,14 +504,22 @@ pub fn open_external_url(url: &str) -> AppResult<()> {
 }
 
 pub fn quit_app(app: &AppHandle) -> AppResult<()> {
-    app.state::<ShellState>().allow_exit();
-    {
-        let state = app.state::<AppState>();
-        state.cloud.stop();
-        let _ = state.runtime.deactivate();
-    }
+    shutdown_services(app);
     app.exit(0);
     Ok(())
+}
+
+/// Stops cloud and LAN services once, whichever exit path runs first.
+pub fn shutdown_services(app: &AppHandle) {
+    let Some(shell) = app.try_state::<ShellState>() else {
+        return;
+    };
+    if shell.allow_exit.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppState>();
+    state.cloud.stop();
+    let _ = state.runtime.deactivate();
 }
 
 fn build_tray_menu(app: &AppHandle, snapshot: &TrayMenuSnapshot) -> AppResult<Menu<tauri::Wry>> {

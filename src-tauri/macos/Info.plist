@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>CoLink discovers and connects to your devices on the local network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_colink._tcp</string>
+  </array>
+  <!-- Lets Finder offer CoLink under "Open With" and accept files dropped on the Dock icon. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Item</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.item</string>
+      </array>
+    </dict>
+  </array>
+  <key>NSCameraUsageDescription</key>
+  <string>CoLink uses the camera when one of your paired devices asks to view it.</string>
+</dict>
+</plist>

@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "CoLink находит ваши устройства в локальной сети и подключается к ним.";
+"NSCameraUsageDescription" = "CoLink использует камеру, когда одно из сопряжённых устройств запрашивает её просмотр.";

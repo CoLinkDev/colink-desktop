@@ -25,7 +25,7 @@ pub fn can_schedule_system_control_action(action: SystemControlAction) -> bool {
         | SystemControlAction::SetVolume
         | SystemControlAction::Mute
         | SystemControlAction::DisplayOff
-        | SystemControlAction::DisplayOn => cfg!(windows),
+        | SystemControlAction::DisplayOn => cfg!(any(windows, target_os = "macos")),
         SystemControlAction::Sleep
         | SystemControlAction::Shutdown
         | SystemControlAction::Lock => {
@@ -69,6 +69,11 @@ pub fn execute_system_control(
     #[cfg(target_os = "windows")]
     if action == SystemControlAction::Sleep {
         return suspend_windows().map(|_| SystemControlExecution::Executed);
+    }
+
+    #[cfg(target_os = "macos")]
+    if action == SystemControlAction::Lock {
+        return lock_macos_screen().map(|_| SystemControlExecution::Executed);
     }
 
     let mut command = system_command(action);
@@ -189,7 +194,37 @@ fn execute_display_control(
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn execute_display_control(
+    action: SystemControlAction,
+) -> io::Result<SystemControlExecution> {
+    let mut command = match action {
+        SystemControlAction::DisplayOff => {
+            let mut command = Command::new("/usr/bin/pmset");
+            command.arg("displaysleepnow");
+            command
+        }
+        // A user-activity assertion wakes the display like a key press would.
+        SystemControlAction::DisplayOn => {
+            let mut command = Command::new("/usr/bin/caffeinate");
+            command.args(["-u", "-t", "1"]);
+            command
+        }
+        _ => unreachable!("only display actions reach this function"),
+    };
+    let status = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(if status.success() {
+        SystemControlExecution::Executed
+    } else {
+        SystemControlExecution::Ignored
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn execute_display_control(
     _action: SystemControlAction,
 ) -> io::Result<SystemControlExecution> {
@@ -270,23 +305,41 @@ fn system_command(action: SystemControlAction) -> Command {
             command.args(["sleepnow"]);
             command
         }
+        // `shutdown` needs root; asking loginwindow performs a normal user shutdown.
         SystemControlAction::Shutdown => {
-            let mut command = Command::new("/sbin/shutdown");
-            command.args(["-h", "now"]);
+            let mut command = Command::new("/usr/bin/osascript");
+            command.args(["-e", "tell application \"loginwindow\" to «event aevtshut»"]);
             command
         }
-        SystemControlAction::Lock => {
-            let mut command = Command::new(
-                "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
-            );
-            command.arg("-suspend");
-            command
-        }
+        SystemControlAction::Lock => unreachable!("lock is handled through SACLockScreenImmediate"),
         _ => unreachable!(
             "media, audio, Wake-on-LAN, and display actions are handled before system commands"
         ),
     };
     command
+}
+
+/// The `CGSession -suspend` tool was removed from macOS; the login framework still exports the
+/// call the menu bar uses for "Lock Screen".
+#[cfg(target_os = "macos")]
+fn lock_macos_screen() -> io::Result<()> {
+    const LOGIN_FRAMEWORK: &[u8] = b"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login\0";
+    const SYMBOL: &[u8] = b"SACLockScreenImmediate\0";
+    unsafe {
+        let handle = libc::dlopen(LOGIN_FRAMEWORK.as_ptr().cast(), libc::RTLD_NOW);
+        if handle.is_null() {
+            return Err(io::Error::other("login framework is unavailable"));
+        }
+        let symbol = libc::dlsym(handle, SYMBOL.as_ptr().cast());
+        if symbol.is_null() {
+            return Err(io::Error::other("SACLockScreenImmediate is unavailable"));
+        }
+        let lock: extern "C" fn() -> i32 = std::mem::transmute(symbol);
+        match lock() {
+            0 => Ok(()),
+            code => Err(io::Error::other(format!("SACLockScreenImmediate failed with {code}"))),
+        }
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -337,7 +390,24 @@ fn execute_media_control(action: SystemControlAction) -> io::Result<SystemContro
     .map_err(io::Error::other)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn execute_media_control(action: SystemControlAction) -> io::Result<SystemControlExecution> {
+    use crate::macos_media::{send_command, MediaCommand};
+    let command = match action {
+        SystemControlAction::Play => MediaCommand::Play,
+        SystemControlAction::Pause => MediaCommand::Pause,
+        SystemControlAction::Next => MediaCommand::NextTrack,
+        SystemControlAction::Previous => MediaCommand::PreviousTrack,
+        _ => unreachable!("only media transport actions reach this function"),
+    };
+    Ok(if send_command(command)? {
+        SystemControlExecution::Executed
+    } else {
+        SystemControlExecution::Ignored
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn execute_media_control(_action: SystemControlAction) -> io::Result<SystemControlExecution> {
     Ok(SystemControlExecution::Ignored)
 }
@@ -367,7 +437,13 @@ fn query_media_playback_state() -> io::Result<Option<String>> {
     .map_err(io::Error::other)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn query_media_playback_state() -> io::Result<Option<String>> {
+    let snapshot = crate::macos_media::now_playing_blocking(std::time::Duration::from_secs(2))?;
+    Ok(snapshot.map(|item| if item.playing { "playing" } else { "paused" }.to_string()))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn query_media_playback_state() -> io::Result<Option<String>> {
     Ok(None)
 }
@@ -385,7 +461,23 @@ fn set_system_volume(volume: i32) -> io::Result<SystemControlExecution> {
     Ok(SystemControlExecution::Executed)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn set_system_volume(volume: i32) -> io::Result<SystemControlExecution> {
+    let script = format!("set volume output volume {} without output muted", volume.clamp(0, 100));
+    let status = Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(if status.success() {
+        SystemControlExecution::Executed
+    } else {
+        SystemControlExecution::Ignored
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn set_system_volume(_volume: i32) -> io::Result<SystemControlExecution> {
     Ok(SystemControlExecution::Ignored)
 }
@@ -404,7 +496,34 @@ fn query_system_audio_state() -> io::Result<Option<(i32, bool)>> {
     Ok(Some((volume, volume == 0 || natively_muted)))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn query_system_audio_state() -> io::Result<Option<(i32, bool)>> {
+    let output = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "set settings to get volume settings",
+            "-e",
+            "return (output volume of settings as text) & \",\" & (output muted of settings as text)",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other("osascript failed to read volume settings"));
+    }
+    Ok(parse_macos_volume_settings(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Parses `"<volume>,<muted>"`; devices without a software volume report `missing value`.
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_volume_settings(output: &str) -> Option<(i32, bool)> {
+    let (volume, muted) = output.trim().split_once(',')?;
+    let volume = volume.trim().parse::<i32>().ok()?.clamp(0, 100);
+    let muted = muted.trim() == "true";
+    Some((volume, volume == 0 || muted))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn query_system_audio_state() -> io::Result<Option<(i32, bool)>> {
     Ok(None)
 }
@@ -468,6 +587,14 @@ fn windows_error(error: windows::core::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use crate::protocol::{SystemControlAction, SystemControlResultPayload};
+
+    #[test]
+    fn parses_macos_volume_settings() {
+        assert_eq!(super::parse_macos_volume_settings("35,false\n"), Some((35, false)));
+        assert_eq!(super::parse_macos_volume_settings("35,true"), Some((35, true)));
+        assert_eq!(super::parse_macos_volume_settings("0,false"), Some((0, true)));
+        assert_eq!(super::parse_macos_volume_settings("missing value,false"), None);
+    }
 
     #[test]
     fn recognizes_documented_actions() {

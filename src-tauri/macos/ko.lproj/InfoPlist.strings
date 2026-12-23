@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "CoLink는 로컬 네트워크에서 기기를 찾아 연결합니다.";
+"NSCameraUsageDescription" = "페어링된 기기가 카메라 보기를 요청하면 CoLink가 카메라를 사용합니다.";

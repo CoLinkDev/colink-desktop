@@ -13,6 +13,7 @@
 | **Application Identifier** | `dev.colink.desktop` | `dev.colink.desktop.debug` |
 | **Application Name** | `CoLink Desktop` | `CoLink Desktop` |
 | **Application Data Directory (Windows)** | `%APPDATA%\dev.colink.desktop` | `%APPDATA%\dev.colink.desktop.debug` |
+| **Application Data Directory (macOS)** | `~/Library/Application Support/dev.colink.desktop` | `~/Library/Application Support/dev.colink.desktop.debug` |
 | **Database** | `%APPDATA%\dev.colink.desktop\colink.db` | `%APPDATA%\dev.colink.desktop.debug\colink.db` |
 | **Logs** | `%APPDATA%\dev.colink.desktop\logs` | `%APPDATA%\dev.colink.desktop.debug\logs` |
 

@@ -332,7 +332,38 @@ fn castboard_monitor_name(
         .unwrap_or_else(|| format!("Display {}", index + 1))
 }
 
-#[cfg(not(windows))]
+/// tao names macOS displays `Monitor #<model number>`; map those to the names AppKit shows.
+#[cfg(target_os = "macos")]
+fn friendly_monitor_names() -> HashMap<String, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    use objc2_foundation::{NSNumber, NSString};
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayModelNumber(display: u32) -> u32;
+    }
+
+    // Sync Tauri commands run on the main thread, which AppKit requires here.
+    let Some(mtm) = MainThreadMarker::new() else {
+        return HashMap::new();
+    };
+    let screen_number_key = NSString::from_str("NSScreenNumber");
+    let mut names = HashMap::new();
+    for screen in NSScreen::screens(mtm).iter() {
+        let Some(number) = screen.deviceDescription().objectForKey(&screen_number_key) else {
+            continue;
+        };
+        let Ok(number) = number.downcast::<NSNumber>() else {
+            continue;
+        };
+        let model = unsafe { CGDisplayModelNumber(number.unsignedIntValue()) };
+        names.insert(format!("MONITOR #{model}"), screen.localizedName().to_string());
+    }
+    names
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn friendly_monitor_names() -> HashMap<String, String> {
     HashMap::new()
 }

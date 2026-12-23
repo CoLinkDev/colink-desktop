@@ -1158,7 +1158,7 @@ fn is_hidden(name: &str, _metadata: &Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, fs};
+    use std::{collections::HashMap, fs, path::PathBuf};
 
     use uuid::Uuid;
 
@@ -1236,7 +1236,7 @@ mod tests {
 
     #[test]
     fn lists_directories_first_with_stable_pagination() {
-        let root = std::env::temp_dir().join(format!("colink-filesystem-test-{}", Uuid::new_v4()));
+        let root = test_temp_dir().join(format!("colink-filesystem-test-{}", Uuid::new_v4()));
         fs::create_dir_all(root.join("zebra")).unwrap();
         fs::write(root.join("alpha.txt"), b"alpha").unwrap();
         fs::write(root.join("bravo.txt"), b"bravo").unwrap();
@@ -1303,9 +1303,15 @@ mod tests {
         );
     }
 
+    /// macOS resolves the temp directory through the `/var` -> `/private/var` link, which
+    /// upload validation rejects by design.
+    fn test_temp_dir() -> PathBuf {
+        fs::canonicalize(std::env::temp_dir()).unwrap()
+    }
+
     #[test]
     fn commits_authorized_upload_without_overwriting() {
-        let root = std::env::temp_dir().join(format!("colink-upload-test-{}", Uuid::new_v4()));
+        let root = test_temp_dir().join(format!("colink-upload-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let target = root.join("report.txt");
         let destination = prepare_filesystem_upload(&target.to_string_lossy()).unwrap();
@@ -1319,7 +1325,7 @@ mod tests {
 
     #[test]
     fn directory_download_and_upload_authorization_use_exact_paths() {
-        let root = std::env::temp_dir().join(format!("colink-directory-fs-test-{}", Uuid::new_v4()));
+        let root = test_temp_dir().join(format!("colink-directory-fs-test-{}", Uuid::new_v4()));
         let source = root.join("Source");
         fs::create_dir_all(&source).unwrap();
         let selected = filesystem_download_path(FsDownloadPayload {
@@ -1342,7 +1348,7 @@ mod tests {
 
     #[test]
     fn device_bound_upload_authorization_survives_transport_changes() {
-        let root = std::env::temp_dir().join(format!("colink-upload-auth-test-{}", Uuid::new_v4()));
+        let root = test_temp_dir().join(format!("colink-upload-auth-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let destination = prepare_filesystem_upload(&root.join("target").to_string_lossy()).unwrap();
         let mut pending = HashMap::from([(
@@ -1374,7 +1380,7 @@ mod tests {
 
     #[test]
     fn upload_commit_preserves_a_file_created_after_authorization() {
-        let root = std::env::temp_dir().join(format!("colink-upload-race-test-{}", Uuid::new_v4()));
+        let root = test_temp_dir().join(format!("colink-upload-race-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let target = root.join("report.txt");
         let destination = prepare_filesystem_upload(&target.to_string_lossy()).unwrap();

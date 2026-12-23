@@ -170,7 +170,9 @@ impl Database {
         let Some((kind, material)) = stored else { return Ok(None) };
         #[cfg(windows)]
         { Ok((kind == "dpapi").then(|| unprotect_key(&material)).flatten()) }
-        #[cfg(not(windows))]
+        #[cfg(all(target_os = "macos", not(test)))]
+        { Ok((kind == "keychain").then(|| keychain::load_key(&material)).flatten()) }
+        #[cfg(not(any(windows, all(target_os = "macos", not(test)))))]
         { Ok((kind == "hkdf" && material.len() == 32).then(|| self.derive_credential_key(&material))) }
     }
 
@@ -179,11 +181,20 @@ impl Database {
         OsRng.fill_bytes(&mut material);
         #[cfg(windows)]
         { Ok(("dpapi", protect_key(&material)?, material)) }
-        #[cfg(not(windows))]
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            // The key lives in the login Keychain; the database only keeps the item's account name.
+            let mut account = [0u8; 16];
+            OsRng.fill_bytes(&mut account);
+            keychain::store_key(&account, &material)?;
+            Ok(("keychain", account.to_vec(), material))
+        }
+        #[cfg(not(any(windows, all(target_os = "macos", not(test)))))]
         { Ok(("hkdf", material.to_vec(), self.derive_credential_key(&material))) }
     }
 
-    #[cfg(not(windows))]
+    // Tests on macOS use this path too so they never touch the user's Keychain.
+    #[cfg(not(any(windows, all(target_os = "macos", not(test)))))]
     fn derive_credential_key(&self, salt: &[u8]) -> [u8; 32] {
         // Development fallback: bound to the app directory and local machine;
         // unlike DPAPI this does not provide an OS-protected secret.
@@ -248,6 +259,28 @@ fn protect_key(key: &[u8; 32]) -> AppResult<Vec<u8>> {
 #[cfg(windows)]
 fn unprotect_key(material: &[u8]) -> Option<[u8; 32]> {
     dpapi(material, false)?.try_into().ok()
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+mod keychain {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+
+    use crate::error::{AppError, AppResult};
+
+    const SERVICE: &str = "dev.colink.desktop.saved-login-key";
+
+    fn account_name(account: &[u8]) -> String {
+        account.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub(super) fn store_key(account: &[u8], key: &[u8; 32]) -> AppResult<()> {
+        set_generic_password(SERVICE, &account_name(account), key)
+            .map_err(|_| AppError::Crypto("could not protect login key".into()))
+    }
+
+    pub(super) fn load_key(account: &[u8]) -> Option<[u8; 32]> {
+        get_generic_password(SERVICE, &account_name(account)).ok()?.try_into().ok()
+    }
 }
 
 #[cfg(test)]

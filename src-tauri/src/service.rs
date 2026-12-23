@@ -512,6 +512,8 @@ pub async fn install_tauri_update(
 fn update_platform() -> &'static str {
     if cfg!(target_os = "linux") {
         "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
     } else {
         "windows"
     }
@@ -989,13 +991,31 @@ pub(crate) fn is_auth_error(error: &AppError) -> bool {
 }
 
 fn detect_device_name() -> String {
-    detect_device_name_from(
-        get()
-            .ok()
-            .and_then(|value| value.into_string().ok())
-            .as_deref(),
-        cfg!(debug_assertions),
-    )
+    detect_device_name_from(system_device_name().as_deref(), cfg!(debug_assertions))
+}
+
+/// macOS hostnames carry a `.local` suffix; the user-facing computer name is the one shown in
+/// System Settings > General > Sharing.
+#[cfg(target_os = "macos")]
+fn system_device_name() -> Option<String> {
+    let computer_name = std::process::Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    computer_name.or_else(|| {
+        get().ok().and_then(|value| value.into_string().ok()).map(|value| {
+            value.strip_suffix(".local").unwrap_or(&value).to_string()
+        })
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_device_name() -> Option<String> {
+    get().ok().and_then(|value| value.into_string().ok())
 }
 
 fn detect_device_type() -> String {

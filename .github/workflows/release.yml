@@ -4,12 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  # Builds every installer as workflow artifacts without publishing a release.
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   create-release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Create GitHub Release
@@ -19,6 +22,7 @@ jobs:
 
   build:
     needs: create-release
+    if: ${{ !cancelled() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +50,15 @@ jobs:
             target: aarch64-unknown-linux-gnu
             bundle: deb
             artifact-path: colink-desktop/src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/deb/*.deb
+          # Unsigned (ad-hoc) disk images; users approve the first launch in System Settings.
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundle: dmg
+            artifact-path: colink-desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundle: dmg
+            artifact-path: colink-desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Desktop
@@ -104,6 +117,7 @@ jobs:
         run: pnpm install
 
       - name: Set release version from tag
+        if: startsWith(github.ref, 'refs/tags/')
         working-directory: colink-desktop
         shell: bash
         run: |
@@ -128,13 +142,33 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - name: Build Tauri app on Linux
-        if: runner.os == 'Linux'
+      - name: Build Tauri app on Linux or macOS
+        if: runner.os != 'Windows'
         working-directory: colink-desktop
         run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
 
+      # Tauri removes the intermediate .app after creating the disk image, so verify the copy inside it.
+      - name: Verify macOS bundle signature
+        if: runner.os == 'macOS'
+        working-directory: colink-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
+        run: |
+          mount_point=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" ./*.dmg
+          codesign --verify --deep --strict --verbose=2 "$mount_point/CoLink Desktop.app"
+          codesign --display --verbose=2 "$mount_point/CoLink Desktop.app"
+          hdiutil detach "$mount_point"
+
       - name: Upload release artifact
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact-path }}
           fail_on_unmatched_files: true
+
+      - name: Upload workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: colink-desktop-${{ matrix.target }}
+          path: ${{ matrix.artifact-path }}
+          if-no-files-found: error
