@@ -443,7 +443,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             {/* Brand */}
             <div className="flex h-[46px] shrink-0 items-center gap-[9px] pl-[10px]">
               <BrandLogo />
-              <span className="font-display text-[13.5px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
+              <span className="font-display text-[15px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
                 CoLink Desktop
               </span>
             </div>
