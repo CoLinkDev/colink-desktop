@@ -465,7 +465,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                 label={t('nav.castboard')}
                 to="/castboard"
                 trailing={castBoardStatus.state === 'open' ? (
-                  <span className="ml-auto flex shrink-0 items-center gap-[5px] text-[11.5px] font-medium text-[hsl(var(--success))]">
+                  <span className="ml-auto flex shrink-0 items-center gap-[5px] font-sans text-[11.5px] font-medium text-[hsl(var(--success))]">
                     <span className="h-[6px] w-[6px] rounded-full bg-[hsl(var(--success))] animate-pulse-soft" />
                     {t('castboard.running')}
                   </span>
@@ -920,7 +920,8 @@ function SidebarNavItem({ icon: Icon, label, to, className, trailing }: SidebarN
             )}
             strokeWidth={1.6}
           />
-          <span className="min-w-0 truncate">{label}</span>
+          {/* Google Sans sits ~1px high in its line box; nudge it onto the icon's optical center. */}
+          <span className="min-w-0 translate-y-px truncate">{label}</span>
           {trailing}
         </span>
       )}
