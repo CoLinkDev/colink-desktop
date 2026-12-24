@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { useTranslation } from 'react-i18next'
@@ -10,8 +10,10 @@ import { hasProtocolCode, isNetworkError } from '../lib/command-error'
 import { getSavedLogin, saveSavedLogin } from '../lib/api'
 import { DEFAULT_SERVER_URL, normalizeServerUrl } from '../lib/server-url'
 import { Button } from './ui/button'
+import { Checkbox } from './ui/checkbox'
 import { Dialog } from './ui/dialog'
 import { Input } from './ui/input'
+import { Segmented } from './ui/segmented'
 
 interface AuthDialogProps {
   open: boolean
@@ -32,6 +34,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   })
   const [rememberPassword, setRememberPassword] = useState(true)
   const [credentialsLoading, setCredentialsLoading] = useState(true)
+  const [serverExpanded, setServerExpanded] = useState(false)
   const credentialRequest = useRef(0)
   const normalizedServerUrl = normalizeServerUrl(serverUrl)
   const [registerForm, setRegisterForm] = useState({
@@ -184,79 +187,118 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
   }
 
+  const isOfficialServer = normalizeServerUrl(serverUrl) === normalizeServerUrl(DEFAULT_SERVER_URL)
+  const hasServerError = Boolean(error && (error === t('auth.serverRequired') || error === t('settings.validation.serverUrl')))
+  const showServerEditor = serverExpanded || !isOfficialServer || hasServerError
+  const serverSummary = (() => {
+    const candidate = normalizedServerUrl || serverUrl.trim()
+    if (!candidate) return '—'
+    try {
+      return new URL(candidate).host || candidate
+    } catch {
+      return candidate
+    }
+  })()
+
   return (
     <>
-      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={open}>
+      <Dialog className="w-[400px] px-6 pb-5 pt-5" dismissible={false} open={open}>
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
-            <p className="mt-1 text-[12px] text-[hsl(var(--muted))]">{t('auth.subtitle')}</p>
+          <div className="min-w-0">
+            <h3 className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
+            <p className="mt-0.5 text-[12.5px] text-[hsl(var(--muted))]">{t('auth.subtitle')}</p>
           </div>
           <button
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:opacity-45"
             disabled={submitting}
             onClick={onClose}
             title={t('common.close')}
             type="button"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.65} />
           </button>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 rounded-lg border bg-[hsl(var(--panel-2))] p-1">
-          <button
-            className={mode === 'login'
-              ? 'rounded-md bg-[hsl(var(--panel))] px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--text))] shadow-sm'
-              : 'rounded-md px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--muted))] hover:text-[hsl(var(--text))]'}
+        <div className="mt-4">
+          <Segmented
+            ariaLabel={t('auth.title')}
+            className="flex w-full"
             disabled={submitting}
-            onClick={() => {
-              setMode('login')
+            onChange={(nextMode) => {
+              setMode(nextMode)
               setError(null)
             }}
-            type="button"
-          >
-            {t('auth.login')}
-          </button>
-          <button
-            className={mode === 'register'
-              ? 'rounded-md bg-[hsl(var(--panel))] px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--text))] shadow-sm'
-              : 'rounded-md px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--muted))] hover:text-[hsl(var(--text))]'}
-            disabled={submitting}
-            onClick={() => {
-              setMode('register')
-              setError(null)
-            }}
-            type="button"
-          >
-            {t('auth.register')}
-          </button>
+            options={[
+              { value: 'login', label: t('auth.login') },
+              { value: 'register', label: t('auth.register') },
+            ]}
+            value={mode}
+          />
         </div>
 
         {(bootstrapError || error) && (
-          <div className="mt-5 rounded-lg bg-[hsl(var(--danger)/0.08)] px-4 py-2.5 text-[13px] text-[hsl(var(--danger))]">
-            {error ?? bootstrapError}
+          <div className="mt-4 flex items-start gap-2 rounded-[8px] bg-[hsl(var(--danger)/0.08)] px-3 py-2.5 text-[12.5px] leading-[1.45] text-[hsl(var(--danger))]">
+            <TriangleAlert className="mt-[2px] h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+            <span className="min-w-0 break-words">{error ?? bootstrapError}</span>
           </div>
         )}
 
-        <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
-          <Field label={t('auth.server')}>
-            <Input
-              disabled={submitting}
-              onChange={(event) => changeServerUrl(event.target.value)}
-              placeholder={DEFAULT_SERVER_URL}
-              value={serverUrl}
-            />
-            <Button type="button" variant="secondary" disabled={submitting} onClick={() => changeServerUrl(DEFAULT_SERVER_URL)}>
-              {t('settings.useOfficialServer')}
-            </Button>
-          </Field>
+        <form className="mt-4" onSubmit={handleSubmit}>
+          {/* Compact server summary with collapsible inline editor */}
+          <div className="rounded-[8px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)] px-3 py-2">
+            <div className="flex items-center justify-between gap-2 text-[12.5px]">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-[hsl(var(--muted))]">{t('auth.server')}</span>
+                <span className="min-w-0 truncate text-[hsl(var(--text))]">{serverSummary}</span>
+              </span>
+              {!hasServerError && isOfficialServer && (
+                <button
+                  className="shrink-0 whitespace-nowrap text-[12px] font-medium text-[hsl(var(--text-secondary))] transition-colors duration-150 hover:text-[hsl(var(--text))] disabled:opacity-45"
+                  disabled={submitting}
+                  onClick={() => setServerExpanded((current) => !current)}
+                  type="button"
+                >
+                  {serverExpanded ? t('auth.hideServer') : t('auth.changeServer')}
+                </button>
+              )}
+            </div>
+            <div
+              className={
+                showServerEditor
+                  ? 'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out)]'
+                  : 'grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out)]'
+              }
+            >
+              <div className="overflow-hidden">
+                <div className="flex items-center gap-2 pt-2">
+                  <Input
+                    className="h-[34px] min-w-0 flex-1"
+                    disabled={submitting}
+                    onChange={(event) => changeServerUrl(event.target.value)}
+                    placeholder={DEFAULT_SERVER_URL}
+                    value={serverUrl}
+                  />
+                  <Button
+                    className="h-[34px] shrink-0 whitespace-nowrap"
+                    disabled={submitting}
+                    onClick={() => changeServerUrl(DEFAULT_SERVER_URL)}
+                    type="button"
+                    variant="secondary"
+                  >
+                    {t('settings.useOfficialServer')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
 
-          <fieldset className="space-y-4" disabled={submitting || credentialsLoading}>
+          <fieldset className="mt-4 space-y-[14px]" disabled={submitting || credentialsLoading}>
           {mode === 'login' ? (
             <>
               <Field label={t('auth.account')}>
                 <Input
                   autoComplete="username"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setForm((current) => ({
                       ...current,
@@ -271,6 +313,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               <Field label={t('auth.password')}>
                 <Input
                   autoComplete="current-password"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setForm((current) => ({
                       ...current,
@@ -288,6 +331,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               <Field label={t('auth.email')}>
                 <Input
                   autoComplete="email"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setRegisterForm((current) => ({
                       ...current,
@@ -303,6 +347,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               <Field label={t('auth.username')}>
                 <Input
                   autoComplete="username"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setRegisterForm((current) => ({
                       ...current,
@@ -317,6 +362,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               <Field label={t('auth.password')}>
                 <Input
                   autoComplete="new-password"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setRegisterForm((current) => ({
                       ...current,
@@ -332,6 +378,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               <Field label={t('auth.confirmPassword')}>
                 <Input
                   autoComplete="new-password"
+                  className="h-[34px]"
                   onChange={(event) =>
                     setRegisterForm((current) => ({
                       ...current,
@@ -346,32 +393,31 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             </>
           )}
 
-              <label className="flex items-center gap-2 text-[12px] font-medium text-[hsl(var(--text-secondary))]">
-                <input
-                  checked={rememberPassword}
-                  className="h-3.5 w-3.5 rounded border border-[hsl(var(--border))] accent-[hsl(var(--accent))]"
-                  disabled={submitting}
-                  onChange={(event) => setRememberPassword(event.target.checked)}
-                  type="checkbox"
-                />
-                <span>{t('auth.rememberPassword')}</span>
-              </label>
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-[12.5px] text-[hsl(var(--text-secondary))] select-none">
+              <Checkbox
+                checked={rememberPassword}
+                disabled={submitting}
+                onChange={(event) => setRememberPassword(event.target.checked)}
+              />
+              <span>{t('auth.rememberPassword')}</span>
+            </label>
           </fieldset>
 
-          <div className="mt-5 flex items-center justify-end gap-2 pt-2">
-            <Button disabled={submitting} onClick={onClose} type="button" variant="secondary">
-              {t('common.cancel')}
-            </Button>
-            <Button disabled={submitting || credentialsLoading} type="submit" variant="primary">
-              {submitting
-                ? mode === 'login'
-                  ? t('auth.loggingIn')
-                  : t('auth.registering')
-                : mode === 'login'
-                  ? t('auth.login')
-                  : t('auth.register')}
-            </Button>
-          </div>
+          <Button
+            className="mt-5 h-9 w-full"
+            disabled={submitting || credentialsLoading}
+            type="submit"
+            variant="primary"
+          >
+            {submitting && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
+            {submitting
+              ? mode === 'login'
+                ? t('auth.loggingIn')
+                : t('auth.registering')
+              : mode === 'login'
+                ? t('auth.login')
+                : t('auth.register')}
+          </Button>
         </form>
       </Dialog>
       <Dialog
@@ -383,6 +429,9 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t('auth.deviceLimitReached')}
         </h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {t('auth.deviceLimitDesc')}
+        </p>
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button onClick={() => setDeviceLimitOpen(false)} variant="primary">
             {t('common.confirm')}

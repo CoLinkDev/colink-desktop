@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Copy, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
 import { formatDeviceSecurityState, getDeviceStatusSummary } from '../lib/device-display'
 import type { DeviceInfo } from '../lib/types'
-import { formatLastSeen, formatPlatformName } from '../lib/utils'
+import { cn, formatLastSeen, formatPlatformName } from '../lib/utils'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
+import { PropertyGroup, PropertyRow } from './ui/property-list'
 
 interface DeviceDetailsDialogProps {
   device: DeviceInfo
@@ -34,7 +35,10 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
   }, [device.publicKey])
 
   const statusSummary = getDeviceStatusSummary(device, isLocalDevice, t)
+  const fingerprintText = device.publicKey ? fingerprint || t('common.calculating') : t('common.none')
+  const publicKeyText = device.publicKey || t('common.none')
 
+  // Plain-text export preserves the original row order and `label: value` format verbatim.
   const rows: DetailRowData[] = [
     { label: t('devices.detailsFields.name'), value: device.name },
     { label: t('devices.deviceId'), value: device.deviceId, mono: true },
@@ -50,13 +54,22 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
     { label: t('devices.detailsFields.trustedByLan'), value: formatBoolean(device.trustedByLan, t) },
     { label: t('devices.detailsFields.trustedByCloud'), value: formatBoolean(device.trustedByCloud, t) },
     { label: t('devices.detailsFields.lastAlive'), value: formatLastSeen(device.lastSeen, t('devices.neverConnected')) },
-    {
-      label: t('devices.detailsFields.publicKeyFingerprint'),
-      value: device.publicKey ? fingerprint || t('common.calculating') : t('common.none'),
-      mono: true,
-    },
-    { label: t('devices.detailsFields.publicKey'), value: device.publicKey || t('common.none'), mono: true },
+    { label: t('devices.detailsFields.publicKeyFingerprint'), value: fingerprintText, mono: true },
+    { label: t('devices.detailsFields.publicKey'), value: publicKeyText, mono: true },
   ]
+
+  const renderBoolean = (value: boolean): ReactNode => (
+    <span className="inline-flex items-center gap-2">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'h-[7px] w-[7px] shrink-0 rounded-full',
+          value ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--gray-dot))]',
+        )}
+      />
+      <span>{formatBoolean(value, t)}</span>
+    </span>
+  )
 
   return (
     <Dialog
@@ -78,12 +91,43 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
         </button>
       </div>
 
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-        <div className="divide-y">
-          {rows.map((row) => (
-            <DetailRow key={row.label} row={row} />
-          ))}
-        </div>
+      <div className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+        <PropertyGroup title={t('devices.detailsGroups.basic')}>
+          <PropertyRow label={t('devices.detailsFields.name')} value={device.name} />
+          <PropertyRow copyable label={t('devices.deviceId')} mono value={device.deviceId} />
+          <PropertyRow label={t('devices.detailsFields.platform')} value={formatPlatformName(device.type, t)} />
+          <PropertyRow label={t('devices.columns.status')} value={statusSummary.label} />
+          <PropertyRow label={t('devices.detailsFields.fetchSource')} value={describeSources(device, isLocalDevice, t)} />
+          <PropertyRow label={t('devices.detailsFields.localReachable')} value={renderBoolean(isLocalDevice)} />
+        </PropertyGroup>
+
+        <PropertyGroup title={t('devices.detailsGroups.connection')}>
+          <PropertyRow label={t('devices.detailsFields.cloudAvailable')} value={renderBoolean(device.cloudAvailable)} />
+          <PropertyRow label={t('devices.detailsFields.lanAvailable')} value={renderBoolean(device.lanAvailable)} />
+          <PropertyRow label={t('devices.detailsFields.lanEndpoint')} mono value={formatLanEndpoint(device, t)} />
+          <PropertyRow label={t('devices.detailsFields.activeRoute')} value={formatRoute(device.activeRoute, t)} />
+          <PropertyRow label={t('devices.detailsFields.lastAlive')} value={formatLastSeen(device.lastSeen, t('devices.neverConnected'))} />
+        </PropertyGroup>
+
+        <PropertyGroup title={t('devices.detailsGroups.security')}>
+          <PropertyRow label={t('devices.columns.security')} value={formatDeviceSecurityState(device.securityState, t)} />
+          <PropertyRow label={t('devices.detailsFields.trustedByLan')} value={renderBoolean(device.trustedByLan)} />
+          <PropertyRow label={t('devices.detailsFields.trustedByCloud')} value={renderBoolean(device.trustedByCloud)} />
+          <PropertyRow
+            copyable={Boolean(device.publicKey && fingerprint)}
+            copyValue={fingerprint}
+            label={t('devices.detailsFields.publicKeyFingerprint')}
+            mono
+            value={fingerprintText}
+          />
+          <PropertyRow
+            copyable={Boolean(device.publicKey)}
+            copyValue={device.publicKey}
+            label={t('devices.detailsFields.publicKey')}
+            mono
+            value={publicKeyText}
+          />
+        </PropertyGroup>
       </div>
 
       <div className="mt-5 flex shrink-0 items-center justify-end gap-2">
@@ -111,23 +155,6 @@ interface DetailRowData {
   label: string
   value: string
   mono?: boolean
-}
-
-function DetailRow({ row }: { row: DetailRowData }) {
-  return (
-    <div className="grid gap-1 py-2.5 md:grid-cols-[160px_minmax(0,1fr)] md:gap-4">
-      <div className="text-[12px] text-[hsl(var(--muted))]">{row.label}</div>
-      <div
-        className={
-          row.mono
-            ? 'break-all font-mono text-[12px] leading-relaxed text-[hsl(var(--text-secondary))]'
-            : 'break-words text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]'
-        }
-      >
-        {row.value}
-      </div>
-    </div>
-  )
 }
 
 function describeSources(device: DeviceInfo, isLocalDevice: boolean, t: (key: string) => string) {

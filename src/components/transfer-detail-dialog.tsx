@@ -6,18 +6,13 @@ import type { FileTransferRecord } from '../lib/types'
 import { formatBytes } from '../lib/utils'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
+import { PropertyGroup, PropertyRow } from './ui/property-list'
 
 interface TransferDetailDialogProps {
   open: boolean
   transfer: FileTransferRecord | null
   deviceName: string | null
   onClose: () => void
-}
-
-interface DetailRowData {
-  label: string
-  value: string
-  mono?: boolean
 }
 
 export function TransferDetailDialog({ open, transfer, deviceName, onClose }: TransferDetailDialogProps) {
@@ -48,27 +43,6 @@ export function TransferDetailDialog({ open, transfer, deviceName, onClose }: Tr
     ? `${t(`transfers.status.${result.outcome === 'success' ? 'completed' : result.outcome}`, { defaultValue: result.outcome })} · ${t('transfers.failureCount', { count: result.failures.length })}`
     : null
 
-  const rows: DetailRowData[] = transfer ? [
-    { label: t('transfers.details.status'), value: statusLabel },
-    ...(transferError
-      ? [{ label: t('transfers.details.error'), value: transferError }]
-      : []),
-    { label: t('transfers.details.time'), value: timeText },
-    { label: t('transfers.details.fileSize'), value: formatBytes(transfer.fileSize) },
-    { label: t('transfers.details.protocol'), value: transfer.protocol.toUpperCase() },
-    { label: t('transfers.details.items'), value: String(transfer.itemCount) },
-    { label: t('transfers.details.retries'), value: String(transfer.retryCount) },
-    ...(resultLabel
-      ? [{ label: t('transfers.details.result'), value: resultLabel }]
-      : []),
-    { label: t('transfers.details.localLocation'), value: localPath || t('common.none'), mono: true },
-    { label: t('transfers.details.hashAlgorithm'), value: algorithmLabel },
-    { label: t('transfers.details.hash'), value: hashLabel, mono: true },
-    { label: t('transfers.details.direction'), value: directionLabel },
-    { label: t('transfers.details.route'), value: routeLabel },
-    { label: t('transfers.details.device'), value: deviceName || transfer.deviceId },
-  ] : []
-
   return (
     <Dialog
       className="flex max-h-[82vh] w-[560px] max-w-[calc(100vw-48px)] flex-col overflow-hidden px-5 pb-4 pt-5"
@@ -94,12 +68,41 @@ export function TransferDetailDialog({ open, transfer, deviceName, onClose }: Tr
             </button>
           </div>
 
-          <div className="mt-3.5 min-h-0 flex-1 overflow-y-auto pr-1">
-            <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-[9px] text-[13px] select-text">
-              {rows.map((row) => (
-                <DetailRow key={row.label} row={row} />
-              ))}
-            </div>
+          <div className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            <PropertyGroup title={t('transfers.detailsGroups.basic')}>
+              <PropertyRow label={t('transfers.details.status')} value={statusLabel} />
+              {transferError && <PropertyRow label={t('transfers.details.error')} value={transferError} />}
+              <PropertyRow label={t('transfers.details.time')} value={timeText} />
+              <PropertyRow label={t('transfers.details.fileSize')} value={formatBytes(transfer.fileSize)} />
+              <PropertyRow label={t('transfers.details.protocol')} value={transfer.protocol.toUpperCase()} />
+              <PropertyRow label={t('transfers.details.items')} value={String(transfer.itemCount)} />
+              <PropertyRow label={t('transfers.details.retries')} value={String(transfer.retryCount)} />
+              {resultLabel && <PropertyRow label={t('transfers.details.result')} value={resultLabel} />}
+            </PropertyGroup>
+
+            <PropertyGroup title={t('transfers.detailsGroups.integrity')}>
+              <PropertyRow
+                copyable={Boolean(localPath)}
+                copyValue={localPath ?? undefined}
+                label={t('transfers.details.localLocation')}
+                mono
+                value={localPath || t('common.none')}
+              />
+              <PropertyRow label={t('transfers.details.hashAlgorithm')} value={algorithmLabel} />
+              <PropertyRow
+                copyable={Boolean(hashContent && algorithm !== 'none')}
+                copyValue={hashContent}
+                label={t('transfers.details.hash')}
+                mono
+                value={hashLabel}
+              />
+            </PropertyGroup>
+
+            <PropertyGroup title={t('transfers.detailsGroups.transfer')}>
+              <PropertyRow label={t('transfers.details.direction')} value={directionLabel} />
+              <PropertyRow label={t('transfers.details.route')} value={routeLabel} />
+              <PropertyRow label={t('transfers.details.device')} value={deviceName || transfer.deviceId} />
+            </PropertyGroup>
           </div>
 
           <div className="mt-5 flex shrink-0 items-center justify-end gap-2">
@@ -128,21 +131,4 @@ function parseTransferResult(value: string | null): TransferResultSummary | null
   } catch {
     return null
   }
-}
-
-function DetailRow({ row }: { row: DetailRowData }) {
-  return (
-    <>
-      <span className="text-[hsl(var(--muted))]">{row.label}</span>
-      <span
-        className={
-          row.mono
-            ? 'break-all font-mono text-[12px] text-[hsl(var(--text))]'
-            : 'break-all text-[hsl(var(--text))]'
-        }
-      >
-        {row.value}
-      </span>
-    </>
-  )
 }

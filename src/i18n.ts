@@ -57,6 +57,7 @@ const resources = {
         requestFailed: '请求失败',
         empty: '暂无设备',
         retry: '重试',
+        copied: '已复制',
       },
       sidebar: {
         addDevice: '添加设备',
@@ -281,6 +282,11 @@ const resources = {
         deviceNotFound: '设备不存在',
         details: '详细信息',
         detailsTitle: '设备详细信息',
+        detailsGroups: {
+          basic: '基本信息',
+          connection: '连接',
+          security: '安全',
+        },
         detailsCopied: '设备详细信息已复制',
         columns: {
           status: '状态',
@@ -414,6 +420,11 @@ const resources = {
         cancelTitle: '取消传输',
         clearBtn: '清空已完成',
         detailsTitle: '详情',
+        detailsGroups: {
+          basic: '基本信息',
+          integrity: '位置与校验',
+          transfer: '传输来源',
+        },
         failureGeneric: '传输未能完成。',
         failures: {
           checksumMismatch: '文件校验失败。', destinationExists: '目标位置已存在同名项目。', generic: '传输失败。', interrupted: '传输已中断。', manifestInvalid: '传输清单无效。', nameConflict: '项目名称冲突。', noRoute: '没有可用的传输路由。', offerExpired: '传输请求已过期。', peerUnreachable: '无法连接对方设备。', routeFailed: '传输路由失败。', routeUnsupported: '不支持此传输路由。', sourceChanged: '源文件在传输期间发生变化。', storageFull: '目标存储空间不足。', userCancelled: '传输已取消。', userRejected: '接收方拒绝了传输。', writeFailed: '无法保存接收的项目。',
@@ -566,6 +577,8 @@ const resources = {
         title: 'CoLink',
         subtitle: '连接账户以同步设备',
         server: '服务器',
+        changeServer: '更改',
+        hideServer: '收起',
         account: '账户',
         accountPlaceholder: '邮箱或用户名',
         password: '密码',
@@ -589,6 +602,7 @@ const resources = {
         usernameTaken: '用户名已存在',
         serverUnreachable: '无法连接到服务器，请检查地址或网络',
         deviceLimitReached: '账号已绑定设备达上限',
+        deviceLimitDesc: '请先移除一台已绑定设备，然后重试。',
         formIncomplete: '请输入完整信息',
         validation: {
           identifier: '请输入邮箱或用户名',
@@ -870,6 +884,7 @@ const resources = {
         requestFailed: 'Request failed',
         empty: 'No devices',
         retry: 'Retry',
+        copied: 'Copied',
       },
       sidebar: {
         addDevice: 'Add Device',
@@ -1094,6 +1109,11 @@ const resources = {
         deviceNotFound: 'Device does not exist',
         details: 'Details',
         detailsTitle: 'Device details',
+        detailsGroups: {
+          basic: 'Basic information',
+          connection: 'Connection',
+          security: 'Security',
+        },
         detailsCopied: 'Device details copied',
         columns: {
           status: 'Status',
@@ -1230,6 +1250,11 @@ const resources = {
         cancelTitle: 'Cancel Transfer',
         clearBtn: 'Clear Completed',
         detailsTitle: 'Details',
+        detailsGroups: {
+          basic: 'Basic information',
+          integrity: 'Location & verification',
+          transfer: 'Transfer source',
+        },
         failureGeneric: 'The transfer could not be completed.',
         failures: {
           checksumMismatch: 'File verification failed.', destinationExists: 'An item with the same name already exists.', generic: 'The transfer failed.', interrupted: 'The transfer was interrupted.', manifestInvalid: 'The transfer manifest is invalid.', nameConflict: 'Item names conflict.', noRoute: 'No transfer route is available.', offerExpired: 'The transfer offer expired.', peerUnreachable: 'The other device could not be reached.', routeFailed: 'The transfer route failed.', routeUnsupported: 'This transfer route is not supported.', sourceChanged: 'A source file changed during transfer.', storageFull: 'The destination does not have enough storage.', userCancelled: 'The transfer was cancelled.', userRejected: 'The recipient declined the transfer.', writeFailed: 'The received items could not be saved.',
@@ -1382,6 +1407,8 @@ const resources = {
         title: 'CoLink',
         subtitle: 'Connect your account to sync devices',
         server: 'Server',
+        changeServer: 'Change',
+        hideServer: 'Hide',
         account: 'Account',
         accountPlaceholder: 'Email or username',
         password: 'Password',
@@ -1405,6 +1432,7 @@ const resources = {
         usernameTaken: 'This username already exists',
         serverUnreachable: 'Unable to connect to the server. Check the address or network.',
         deviceLimitReached: 'This account has reached its device limit',
+        deviceLimitDesc: 'Remove a linked device first, then try again.',
         formIncomplete: 'Please fill in all fields',
         validation: {
           identifier: 'Please enter email or username',
@@ -1686,6 +1714,7 @@ const resources = {
         requestFailed: '請求失敗',
         empty: '沒有裝置',
         retry: '重試',
+        copied: '已複製',
       },
       sidebar: {
         addDevice: '新增裝置',
@@ -1910,6 +1939,11 @@ const resources = {
         deviceNotFound: '裝置不存在',
         details: '詳細資訊',
         detailsTitle: '設備詳細資訊',
+        detailsGroups: {
+          basic: '基本資訊',
+          connection: '連線',
+          security: '安全',
+        },
         detailsCopied: '設備詳細資訊已複製',
         columns: {
           status: '狀態',
@@ -2043,6 +2077,11 @@ const resources = {
         cancelTitle: '取消傳輸',
         clearBtn: '清空已完成',
         detailsTitle: '詳情',
+        detailsGroups: {
+          basic: '基本資訊',
+          integrity: '位置與校驗',
+          transfer: '傳輸來源',
+        },
         failureGeneric: '傳輸未能完成。',
         failures: {
           checksumMismatch: '檔案校驗失敗。', destinationExists: '目標位置已有同名項目。', generic: '傳輸失敗。', interrupted: '傳輸已中斷。', manifestInvalid: '傳輸清單無效。', nameConflict: '項目名稱衝突。', noRoute: '沒有可用的傳輸路由。', offerExpired: '傳輸要求已過期。', peerUnreachable: '無法連線對方裝置。', routeFailed: '傳輸路由失敗。', routeUnsupported: '不支援此傳輸路由。', sourceChanged: '來源檔案在傳輸期間發生變更。', storageFull: '目標儲存空間不足。', userCancelled: '傳輸已取消。', userRejected: '接收方拒絕了傳輸。', writeFailed: '無法儲存接收的項目。',
@@ -2195,6 +2234,8 @@ const resources = {
         title: 'CoLink',
         subtitle: '連接帳戶以同步設備',
         server: '伺服器',
+        changeServer: '變更',
+        hideServer: '收合',
         account: '帳戶',
         accountPlaceholder: '電子郵件或使用者名稱',
         password: '密碼',
@@ -2218,6 +2259,7 @@ const resources = {
         usernameTaken: '使用者名稱已存在',
         serverUnreachable: '無法連線到伺服器，請檢查地址或網路',
         deviceLimitReached: '帳號已綁定裝置達上限',
+        deviceLimitDesc: '請先移除一台已綁定裝置，然後重試。',
         formIncomplete: '請輸入完整資訊',
         validation: {
           identifier: '請輸入電子郵件或使用者名稱',
@@ -2499,6 +2541,7 @@ const resources = {
         requestFailed: 'リクエストに失敗しました',
         empty: 'デバイスがありません',
         retry: '再試行',
+        copied: 'コピーしました',
       },
       sidebar: {
         addDevice: 'デバイスを追加',
@@ -2723,6 +2766,11 @@ const resources = {
         deviceNotFound: '端末が存在しません',
         details: '詳細',
         detailsTitle: 'デバイス詳細',
+        detailsGroups: {
+          basic: '基本情報',
+          connection: '接続',
+          security: 'セキュリティ',
+        },
         detailsCopied: 'デバイス詳細をコピーしました',
         columns: {
           status: '状態',
@@ -2856,6 +2904,11 @@ const resources = {
         cancelTitle: '転送をキャンセル',
         clearBtn: '完了をクリア',
         detailsTitle: '詳細',
+        detailsGroups: {
+          basic: '基本情報',
+          integrity: '保存先と検証',
+          transfer: '転送元',
+        },
         failureGeneric: '転送を完了できませんでした。',
         failures: {
           checksumMismatch: 'ファイルの検証に失敗しました。', destinationExists: '同じ名前の項目が既に存在します。', generic: '転送に失敗しました。', interrupted: '転送が中断されました。', manifestInvalid: '転送マニフェストが無効です。', nameConflict: '項目名が重複しています。', noRoute: '利用できる転送経路がありません。', offerExpired: '転送リクエストの期限が切れました。', peerUnreachable: '相手のデバイスに接続できません。', routeFailed: '転送経路でエラーが発生しました。', routeUnsupported: 'この転送経路は対応していません。', sourceChanged: '転送中に送信元ファイルが変更されました。', storageFull: '保存先の空き容量が不足しています。', userCancelled: '転送がキャンセルされました。', userRejected: '受信者が転送を拒否しました。', writeFailed: '受信した項目を保存できませんでした。',
@@ -3008,6 +3061,8 @@ const resources = {
         title: 'CoLink',
         subtitle: 'デバイスを同期するためにアカウントに接続',
         server: 'サーバー',
+        changeServer: '変更',
+        hideServer: '閉じる',
         account: 'アカウント',
         accountPlaceholder: 'メールアドレスまたはユーザー名',
         password: 'パスワード',
@@ -3031,6 +3086,7 @@ const resources = {
         usernameTaken: 'このユーザー名はすでに使用されています',
         serverUnreachable: 'サーバーに接続できません。アドレスまたはネットワークを確認してください。',
         deviceLimitReached: 'アカウントに登録できる端末数の上限に達しました',
+        deviceLimitDesc: '登録済みの端末を1台削除してから、もう一度お試しください。',
         formIncomplete: 'すべての項目を入力してください',
         validation: {
           identifier: 'メールアドレスまたはユーザー名を入力してください',
@@ -3312,6 +3368,7 @@ const resources = {
         requestFailed: '요청 실패',
         empty: '기기 없음',
         retry: '다시 시도',
+        copied: '복사됨',
       },
       sidebar: {
         addDevice: '기기 추가',
@@ -3536,6 +3593,11 @@ const resources = {
         deviceNotFound: '기기가 존재하지 않습니다',
         details: '상세 정보',
         detailsTitle: '디바이스 상세 정보',
+        detailsGroups: {
+          basic: '기본 정보',
+          connection: '연결',
+          security: '보안',
+        },
         detailsCopied: '디바이스 상세 정보가 복사되었습니다',
         columns: {
           status: '상태',
@@ -3669,6 +3731,11 @@ const resources = {
         cancelTitle: '전송 취소',
         clearBtn: '완료 항목 지우기',
         detailsTitle: '세부 정보',
+        detailsGroups: {
+          basic: '기본 정보',
+          integrity: '위치 및 검증',
+          transfer: '전송 출처',
+        },
         failureGeneric: '전송을 완료하지 못했습니다.',
         failures: {
           checksumMismatch: '파일 검증에 실패했습니다.', destinationExists: '대상 위치에 같은 이름의 항목이 있습니다.', generic: '전송에 실패했습니다.', interrupted: '전송이 중단되었습니다.', manifestInvalid: '전송 목록이 올바르지 않습니다.', nameConflict: '항목 이름이 충돌합니다.', noRoute: '사용 가능한 전송 경로가 없습니다.', offerExpired: '전송 요청이 만료되었습니다.', peerUnreachable: '상대 기기에 연결할 수 없습니다.', routeFailed: '전송 경로에 실패했습니다.', routeUnsupported: '지원하지 않는 전송 경로입니다.', sourceChanged: '전송 중 원본 파일이 변경되었습니다.', storageFull: '대상 저장 공간이 부족합니다.', userCancelled: '전송이 취소되었습니다.', userRejected: '수신자가 전송을 거절했습니다.', writeFailed: '받은 항목을 저장할 수 없습니다.',
@@ -3821,6 +3888,8 @@ const resources = {
         title: 'CoLink',
         subtitle: '디바이스 동기화를 위해 계정에 로그인하세요',
         server: '서버',
+        changeServer: '변경',
+        hideServer: '접기',
         account: '계정',
         accountPlaceholder: '이메일 또는 사용자 이름',
         password: '비밀번호',
@@ -3844,6 +3913,7 @@ const resources = {
         usernameTaken: '이미 존재하는 사용자 이름입니다',
         serverUnreachable: '서버에 연결할 수 없습니다. 주소 또는 네트워크를 확인하세요.',
         deviceLimitReached: '계정에 연결할 수 있는 기기 수가 한도에 도달했습니다',
+        deviceLimitDesc: '연결된 기기를 먼저 제거한 후 다시 시도하십시오.',
         formIncomplete: '모든 필드를 채워주세요',
         validation: {
           identifier: '이메일 또는 사용자 이름을 입력하세요',
@@ -4125,6 +4195,7 @@ const resources = {
         requestFailed: 'Error en la solicitud',
         empty: 'No hay dispositivos',
         retry: 'Reintentar',
+        copied: 'Copiado',
       },
       sidebar: {
         addDevice: 'Añadir dispositivo',
@@ -4349,6 +4420,11 @@ const resources = {
         deviceNotFound: 'El dispositivo no existe',
         details: 'Detalles',
         detailsTitle: 'Detalles del dispositivo',
+        detailsGroups: {
+          basic: 'Información básica',
+          connection: 'Conexión',
+          security: 'Seguridad',
+        },
         detailsCopied: 'Detalles del dispositivo copiados',
         columns: {
           status: 'Estado',
@@ -4485,6 +4561,11 @@ const resources = {
         cancelTitle: 'Cancelar transferencia',
         clearBtn: 'Limpiar completados',
         detailsTitle: 'Detalles',
+        detailsGroups: {
+          basic: 'Información básica',
+          integrity: 'Ubicación y verificación',
+          transfer: 'Origen de transferencia',
+        },
         failureGeneric: 'No se pudo completar la transferencia.',
         failures: {
           checksumMismatch: 'Falló la verificación del archivo.', destinationExists: 'Ya existe un elemento con el mismo nombre.', generic: 'La transferencia falló.', interrupted: 'La transferencia se interrumpió.', manifestInvalid: 'El manifiesto de transferencia no es válido.', nameConflict: 'Los nombres de los elementos entran en conflicto.', noRoute: 'No hay ninguna ruta de transferencia disponible.', offerExpired: 'La oferta de transferencia caducó.', peerUnreachable: 'No se pudo contactar con el otro dispositivo.', routeFailed: 'La ruta de transferencia falló.', routeUnsupported: 'Esta ruta de transferencia no es compatible.', sourceChanged: 'Un archivo de origen cambió durante la transferencia.', storageFull: 'No hay suficiente espacio en el destino.', userCancelled: 'La transferencia se canceló.', userRejected: 'El destinatario rechazó la transferencia.', writeFailed: 'No se pudieron guardar los elementos recibidos.',
@@ -4637,6 +4718,8 @@ const resources = {
         title: 'CoLink',
         subtitle: 'Conecte su cuenta para sincronizar dispositivos',
         server: 'Servidor',
+        changeServer: 'Cambiar',
+        hideServer: 'Ocultar',
         account: 'Cuenta',
         accountPlaceholder: 'Correo o nombre de usuario',
         password: 'Contraseña',
@@ -4660,6 +4743,7 @@ const resources = {
         usernameTaken: 'Este nombre de usuario ya existe',
         serverUnreachable: 'No se puede conectar al servidor. Comprueba la dirección o la red.',
         deviceLimitReached: 'La cuenta ha alcanzado el límite de dispositivos vinculados',
+        deviceLimitDesc: 'Elimine primero un dispositivo vinculado e inténtelo de nuevo.',
         formIncomplete: 'Por favor, rellene todos los campos',
         validation: {
           identifier: 'Por favor, introduzca su correo o nombre de usuario',
@@ -4941,6 +5025,7 @@ const resources = {
         requestFailed: 'Anfrage fehlgeschlagen',
         empty: 'Keine Geräte',
         retry: 'Erneut versuchen',
+        copied: 'Kopiert',
       },
       sidebar: {
         addDevice: 'Gerät hinzufügen',
@@ -5165,6 +5250,11 @@ const resources = {
         deviceNotFound: 'Das Gerät ist nicht vorhanden',
         details: 'Details',
         detailsTitle: 'Gerätedetails',
+        detailsGroups: {
+          basic: 'Basisinformationen',
+          connection: 'Verbindung',
+          security: 'Sicherheit',
+        },
         detailsCopied: 'Gerätedetails kopiert',
         columns: {
           status: 'Status',
@@ -5301,6 +5391,11 @@ const resources = {
         cancelTitle: 'Übertragung abbrechen',
         clearBtn: 'Abgeschlossene leeren',
         detailsTitle: 'Details',
+        detailsGroups: {
+          basic: 'Basisinformationen',
+          integrity: 'Speicherort & Prüfung',
+          transfer: 'Übertragungsquelle',
+        },
         failureGeneric: 'Die Übertragung konnte nicht abgeschlossen werden.',
         failures: {
           checksumMismatch: 'Die Dateiprüfung ist fehlgeschlagen.', destinationExists: 'Am Ziel existiert bereits ein Element mit diesem Namen.', generic: 'Die Übertragung ist fehlgeschlagen.', interrupted: 'Die Übertragung wurde unterbrochen.', manifestInvalid: 'Das Übertragungsmanifest ist ungültig.', nameConflict: 'Elementnamen stehen in Konflikt.', noRoute: 'Es ist kein Übertragungsweg verfügbar.', offerExpired: 'Das Übertragungsangebot ist abgelaufen.', peerUnreachable: 'Das andere Gerät ist nicht erreichbar.', routeFailed: 'Der Übertragungsweg ist fehlgeschlagen.', routeUnsupported: 'Dieser Übertragungsweg wird nicht unterstützt.', sourceChanged: 'Eine Quelldatei wurde während der Übertragung geändert.', storageFull: 'Am Ziel ist nicht genügend Speicherplatz verfügbar.', userCancelled: 'Die Übertragung wurde abgebrochen.', userRejected: 'Der Empfänger hat die Übertragung abgelehnt.', writeFailed: 'Die empfangenen Elemente konnten nicht gespeichert werden.',
@@ -5453,6 +5548,8 @@ const resources = {
         title: 'CoLink',
         subtitle: 'Verbinden Sie Ihr Konto, um Geräte zu synchronisieren',
         server: 'Server',
+        changeServer: 'Ändern',
+        hideServer: 'Ausblenden',
         account: 'Konto',
         accountPlaceholder: 'E-Mail oder Benutzername',
         password: 'Passwort',
@@ -5476,6 +5573,7 @@ const resources = {
         usernameTaken: 'Dieser Benutzername ist bereits vergeben',
         serverUnreachable: 'Keine Verbindung zum Server. Prüfen Sie die Adresse oder das Netzwerk.',
         deviceLimitReached: 'Das Konto hat die maximale Anzahl verknüpfter Geräte erreicht',
+        deviceLimitDesc: 'Entfernen Sie zunächst ein verknüpftes Gerät und versuchen Sie es erneut.',
         formIncomplete: 'Bitte alle Felder ausfüllen',
         validation: {
           identifier: 'Bitte geben Sie E-Mail oder Benutzernamen ein',
@@ -5757,6 +5855,7 @@ const resources = {
         requestFailed: 'Не удалось выполнить запрос',
         empty: 'Нет устройств',
         retry: 'Повторить',
+        copied: 'Скопировано',
       },
       sidebar: {
         addDevice: 'Добавить устройство',
@@ -5981,6 +6080,11 @@ const resources = {
         deviceNotFound: 'Устройство не существует',
         details: 'Подробнее',
         detailsTitle: 'Сведения об устройстве',
+        detailsGroups: {
+          basic: 'Основные сведения',
+          connection: 'Подключение',
+          security: 'Безопасность',
+        },
         detailsCopied: 'Сведения об устройстве скопированы',
         columns: {
           status: 'Статус',
@@ -6123,6 +6227,11 @@ const resources = {
         cancelTitle: 'Отменить передачу',
         clearBtn: 'Очистить завершенные',
         detailsTitle: 'Подробности',
+        detailsGroups: {
+          basic: 'Основные сведения',
+          integrity: 'Расположение и проверка',
+          transfer: 'Источник передачи',
+        },
         failureGeneric: 'Не удалось завершить передачу.',
         failures: {
           checksumMismatch: 'Не удалось проверить файл.', destinationExists: 'В месте назначения уже есть элемент с таким именем.', generic: 'Передача завершилась с ошибкой.', interrupted: 'Передача была прервана.', manifestInvalid: 'Список передачи недействителен.', nameConflict: 'Имена элементов конфликтуют.', noRoute: 'Нет доступного маршрута передачи.', offerExpired: 'Срок действия предложения передачи истёк.', peerUnreachable: 'Не удалось связаться с другим устройством.', routeFailed: 'Ошибка маршрута передачи.', routeUnsupported: 'Этот маршрут передачи не поддерживается.', sourceChanged: 'Исходный файл изменился во время передачи.', storageFull: 'В месте назначения недостаточно места.', userCancelled: 'Передача отменена.', userRejected: 'Получатель отклонил передачу.', writeFailed: 'Не удалось сохранить полученные элементы.',
@@ -6275,6 +6384,8 @@ const resources = {
         title: 'CoLink',
         subtitle: 'Войдите в аккаунт для синхронизации',
         server: 'Сервер',
+        changeServer: 'Изменить',
+        hideServer: 'Скрыть',
         account: 'Аккаунт',
         accountPlaceholder: 'Эл. почта или имя пользователя',
         password: 'Пароль',
@@ -6298,6 +6409,7 @@ const resources = {
         usernameTaken: 'Такое имя пользователя уже существует',
         serverUnreachable: 'Не удалось подключиться к серверу. Проверьте адрес или сеть.',
         deviceLimitReached: 'Достигнут лимит устройств, привязанных к учётной записи',
+        deviceLimitDesc: 'Сначала удалите одно из привязанных устройств и повторите попытку.',
         formIncomplete: 'Пожалуйста, заполните все поля',
         validation: {
           identifier: 'Введите эл. почту или имя пользователя',
