@@ -12,10 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand};
 use colink_control::{
-    is_terminal_transfer_status, methods, Device, DevicesListParams, IdParams, Message,
-    MessagesListParams, MessagesSendParams, Offer, OffersRespondParams, StatusResult, Transfer,
+    is_terminal_transfer_status, methods, Device, DeviceParams, DevicesListParams,
+    FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot, FsUploadParams, IdParams,
+    Message, MessagesListParams, MessagesSendParams, Note, NoteSummary, NoteTag, NotesCreateParams,
+    NotesListParams, NotesUpdateParams, Offer, OffersRespondParams, StatusResult, Transfer,
     TransfersListParams, TransfersSendParams,
 };
 use serde::{de::IgnoredAny, Serialize};
@@ -26,6 +28,8 @@ use error::CliError;
 const AFTER_HELP: &str = "\
 CoLink Desktop must be running with \"Allow command-line control\" turned on in Settings.
 Devices are named by id or by name, as `colink devices` shows them.
+Remote file (`fs`) commands operate on the other device's filesystem; local paths refer to
+the computer running CoLink Desktop.
 
 Exit codes:
   0  success
@@ -106,6 +110,22 @@ enum Command {
         #[command(subcommand)]
         action: Option<OfferAction>,
     },
+    /// Browse and transfer files on another device's filesystem.
+    Fs {
+        #[command(subcommand)]
+        action: FsAction,
+    },
+    /// List, view, create, or update local notes (synced with the cloud).
+    Notes {
+        /// Filter by tag name (when listing).
+        #[arg(long)]
+        tag: Option<String>,
+        /// Filter by text in title or body, ignoring case (when listing).
+        #[arg(long)]
+        query: Option<String>,
+        #[command(subcommand)]
+        action: Option<NotesAction>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -161,6 +181,110 @@ enum OfferAction {
     },
     /// Reject an offer.
     Reject { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum FsAction {
+    /// List filesystem roots on another device.
+    Roots {
+        /// Remote device id or name.
+        #[arg(long)]
+        device: String,
+    },
+    /// List a directory on another device.
+    Ls {
+        /// Remote device id or name.
+        #[arg(long)]
+        device: String,
+        /// Absolute path of the directory on the remote device.
+        path: String,
+        /// Start listing from this entry index.
+        #[arg(long, conflicts_with = "all")]
+        offset: Option<i64>,
+        /// Fetch every page and print the combined listing.
+        #[arg(long, conflicts_with = "offset")]
+        all: bool,
+    },
+    /// Download a file or directory from another device. Downloads are accepted
+    /// automatically and saved into the receive folder configured in CoLink Desktop settings.
+    Get {
+        /// Remote device id or name.
+        #[arg(long)]
+        device: String,
+        /// Absolute path of the file or directory on the remote device.
+        remote_path: String,
+        /// Wait for the download request and transfer to finish, showing progress on stderr.
+        #[arg(long)]
+        wait: bool,
+        /// Stop waiting after this many seconds (covers both request and transfer).
+        #[arg(long, requires = "wait")]
+        timeout: Option<u64>,
+    },
+    /// Upload a local file or directory to another device.
+    Put {
+        /// Remote device id or name.
+        #[arg(long)]
+        device: String,
+        /// Local file or directory path on the computer running CoLink Desktop.
+        local_path: PathBuf,
+        /// Full destination path on the remote device (not a parent directory; must not exist yet).
+        remote_path: String,
+        /// Wait for the upload request and transfer to finish, showing progress on stderr.
+        #[arg(long)]
+        wait: bool,
+        /// Stop waiting after this many seconds (covers both request and transfer).
+        #[arg(long, requires = "wait")]
+        timeout: Option<u64>,
+    },
+    /// Wait for a remote file request (`fs get` / `fs put`) and its transfer to finish.
+    Wait {
+        id: String,
+        /// Stop waiting after this many seconds (covers both request and transfer).
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum NotesAction {
+    /// Show one note with its markdown body.
+    Show { id: String },
+    /// Create a new note.
+    #[command(group(ArgGroup::new("body_source").required(true).multiple(false).args(["body", "body_file"])))]
+    Create {
+        #[arg(long)]
+        title: String,
+        /// Existing tag name. Repeat for multiple tags.
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        /// Markdown body text.
+        #[arg(long)]
+        body: Option<String>,
+        /// Read markdown body from a UTF-8 file, or `-` for standard input.
+        #[arg(long = "body-file")]
+        body_file: Option<PathBuf>,
+    },
+    /// Update an existing note. Unset fields keep their current values.
+    #[command(
+        group(ArgGroup::new("body_source").multiple(false).args(["body", "body_file"])),
+        group(ArgGroup::new("fields").required(true).multiple(true).args(["title", "tags", "body", "body_file"]))
+    )]
+    Update {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        /// Replace all tags with these existing tag names. Repeat for multiple tags.
+        #[arg(long = "tag")]
+        tags: Option<Vec<String>>,
+        /// New markdown body text.
+        #[arg(long)]
+        body: Option<String>,
+        /// Read new markdown body from a UTF-8 file, or `-` for standard input.
+        #[arg(long = "body-file")]
+        body_file: Option<PathBuf>,
+    },
+    /// List available note tags.
+    Tags,
 }
 
 /// What a command prints, and an error to report after it, such as a transfer that
@@ -264,6 +388,80 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             let _: IgnoredAny = client.call(methods::OFFERS_RESPOND, &params)?;
             render(json, &serde_json::json!({"id": id, "accepted": false}), format!("Rejected offer {id}.\n"))
         }
+        Command::Fs { action: FsAction::Roots { device } } => {
+            let roots: Vec<FsRoot> = client.call(methods::FS_ROOTS, &DeviceParams { device: device.clone() })?;
+            render(json, &roots, format::fs_roots(&roots))
+        }
+        Command::Fs { action: FsAction::Ls { device, path, offset, all } } => {
+            let listing = if *all {
+                list_fs_all(&client, device, path)?
+            } else {
+                client.call(
+                    methods::FS_LIST,
+                    &FsListParams { device: device.clone(), path: path.clone(), offset: *offset },
+                )?
+            };
+            render(json, &listing, format::fs_listing(&listing))
+        }
+        Command::Fs { action: FsAction::Get { device, remote_path, wait, timeout } } => {
+            let params = FsDownloadParams { device: device.clone(), path: remote_path.clone() };
+            let request: FsRequest = client.call(methods::FS_DOWNLOAD, &params)?;
+            if *wait {
+                return wait_fs_and_report(&client, &request.id, *timeout, json);
+            }
+            let text = format!("Requested download {} ({}).\nFollow it with: colink fs wait {}\n", request.id, request.remote_path, request.id);
+            render(json, &request, text)
+        }
+        Command::Fs { action: FsAction::Put { device, local_path, remote_path, wait, timeout } } => {
+            let params = FsUploadParams {
+                device: device.clone(),
+                source: absolute_path(local_path)?,
+                path: remote_path.clone(),
+            };
+            let request: FsRequest = client.call(methods::FS_UPLOAD, &params)?;
+            if *wait {
+                return wait_fs_and_report(&client, &request.id, *timeout, json);
+            }
+            let text = format!("Requested upload {} ({}).\nFollow it with: colink fs wait {}\n", request.id, request.remote_path, request.id);
+            render(json, &request, text)
+        }
+        Command::Fs { action: FsAction::Wait { id, timeout } } => {
+            wait_fs_and_report(&client, id, *timeout, json)
+        }
+        Command::Notes { tag, query, action: None } => {
+            let params = NotesListParams { tag: tag.clone(), query: query.clone() };
+            let notes: Vec<NoteSummary> = client.call(methods::NOTES_LIST, &params)?;
+            render(json, &notes, format::notes(&notes))
+        }
+        Command::Notes { action: Some(NotesAction::Show { id }), .. } => {
+            let note: Note = client.call(methods::NOTES_GET, &IdParams { id: id.clone() })?;
+            render(json, &note, format::note(&note))
+        }
+        Command::Notes { action: Some(NotesAction::Create { title, tags, body, body_file }), .. } => {
+            let markdown = read_note_body(body.as_deref(), body_file.as_ref())?.unwrap_or_default();
+            let params = NotesCreateParams {
+                title: title.clone(),
+                markdown,
+                tags: if tags.is_empty() { None } else { Some(tags.clone()) },
+            };
+            let note: Note = client.call(methods::NOTES_CREATE, &params)?;
+            render(json, &note, format!("Saved note {}.\n", note.id))
+        }
+        Command::Notes { action: Some(NotesAction::Update { id, title, tags, body, body_file }), .. } => {
+            let markdown = read_note_body(body.as_deref(), body_file.as_ref())?;
+            let params = NotesUpdateParams {
+                id: id.clone(),
+                title: title.clone(),
+                markdown,
+                tags: tags.clone(),
+            };
+            let note: Note = client.call(methods::NOTES_UPDATE, &params)?;
+            render(json, &note, format!("Saved note {}.\n", note.id))
+        }
+        Command::Notes { action: Some(NotesAction::Tags), .. } => {
+            let tags: Vec<NoteTag> = client.call(methods::NOTES_TAGS_LIST, &serde_json::json!({}))?;
+            render(json, &tags, format::note_tags(&tags))
+        }
     }
 }
 
@@ -301,11 +499,101 @@ fn absolute_paths(paths: &[PathBuf]) -> Result<Vec<String>, CliError> {
     paths.iter().map(absolute_path).collect()
 }
 
+fn read_note_body(body: Option<&str>, body_file: Option<&PathBuf>) -> Result<Option<String>, CliError> {
+    if let Some(body) = body {
+        return Ok(Some(body.to_string()));
+    }
+    let Some(path) = body_file else {
+        return Ok(None);
+    };
+    if path.as_os_str() == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|error| CliError::Internal(format!("cannot read standard input: {error}")))?;
+        return Ok(Some(text));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| CliError::Internal(format!("cannot read {}: {error}", path.display())))?;
+    Ok(Some(text))
+}
+
+fn list_fs_all(client: &Client, device: &str, path: &str) -> Result<FsListing, CliError> {
+    let mut offset = 0_i64;
+    let mut entries = Vec::new();
+    let total;
+    let resolved_path;
+    loop {
+        let page: FsListing = client.call(
+            methods::FS_LIST,
+            &FsListParams { device: device.to_string(), path: path.to_string(), offset: Some(offset) },
+        )?;
+        let fetched = page.entries.len() as i64;
+        entries.extend(page.entries);
+        if !page.has_more || fetched == 0 {
+            resolved_path = page.path;
+            total = page.total;
+            break;
+        }
+        offset = page.offset.saturating_add(fetched);
+    }
+    Ok(FsListing {
+        path: resolved_path,
+        entries,
+        total,
+        offset: 0,
+        has_more: false,
+    })
+}
+
+fn wait_fs_and_report(client: &Client, id: &str, timeout: Option<u64>, json: bool) -> Result<Report, CliError> {
+    let deadline = timeout.map(|secs| Instant::now() + Duration::from_secs(secs));
+    let transfer_id = wait_for_fs_request(
+        id,
+        deadline,
+        |req_id| client.call(methods::FS_REQUESTS_GET, &IdParams { id: req_id.to_string() }),
+        thread::sleep,
+    )?;
+    let remaining = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+    wait_and_report_duration(client, &[transfer_id], remaining, json)
+}
+
+/// Polls a remote file request until it gets a transfer id or fails.
+fn wait_for_fs_request(
+    id: &str,
+    deadline: Option<Instant>,
+    mut fetch: impl FnMut(&str) -> Result<FsRequest, CliError>,
+    mut sleep: impl FnMut(Duration),
+) -> Result<String, CliError> {
+    loop {
+        let request = fetch(id)?;
+        if let Some(error) = request.error {
+            return Err(CliError::RequestFailed { id: request.id, error });
+        }
+        if let Some(transfer_id) = request.transfer_id {
+            return Ok(transfer_id);
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(CliError::Timeout { id: id.to_string(), status: "waiting".to_string() });
+        }
+        sleep(POLL_INTERVAL);
+    }
+}
+
 fn wait_and_report(client: &Client, ids: &[String], timeout: Option<u64>, json: bool) -> Result<Report, CliError> {
+    wait_and_report_duration(client, ids, timeout.map(Duration::from_secs), json)
+}
+
+fn wait_and_report_duration(
+    client: &Client,
+    ids: &[String],
+    timeout: Option<Duration>,
+    json: bool,
+) -> Result<Report, CliError> {
     let live = !json && std::io::stderr().is_terminal();
     let transfers = wait_for(
         ids,
-        timeout.map(Duration::from_secs),
+        timeout,
         |id| client.call(methods::TRANSFERS_GET, &IdParams { id: id.to_string() }),
         thread::sleep,
         |transfer| {
@@ -506,5 +794,63 @@ mod tests {
         assert!(matches!(cli.command, Command::Offers { action: Some(OfferAction::Accept { .. }) }));
         let cli = Cli::try_parse_from(["colink", "messages", "--device", "Pad", "--since", "5"]).unwrap();
         assert!(matches!(cli.command, Command::Messages { since: Some(5), limit: 50, .. }));
+
+        // M3: fs & notes parsing constraints
+        assert!(Cli::try_parse_from(["colink", "fs", "ls", "--device", "Pad", "/", "--all", "--offset", "5"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "fs", "get", "--device", "Pad", "/a", "--timeout", "3"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "notes", "create", "--title", "T"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "notes", "create", "--title", "T", "--body", "a", "--body-file", "b"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "notes", "update", "n1"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "notes", "update", "n1", "--title", "T"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "update", "n1", "--tag", "a", "--tag", "b"]).is_ok());
+    }
+
+    fn fs_request(id: &str, transfer_id: Option<&str>, error: Option<&str>) -> FsRequest {
+        FsRequest {
+            id: id.into(),
+            kind: colink_control::FsRequestKind::Download,
+            device_id: "d1".into(),
+            device_name: None,
+            remote_path: "/a".into(),
+            requested_at: 0,
+            transfer_id: transfer_id.map(str::to_string),
+            error: error.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn wait_for_fs_request_handles_ready_error_and_timeout() {
+        let mut states = VecDeque::from([
+            fs_request("r1", None, None),
+            fs_request("r1", Some("t1"), None),
+        ]);
+        let mut sleeps = 0;
+        let transfer_id = wait_for_fs_request(
+            "r1",
+            None,
+            |_| Ok(states.pop_front().unwrap()),
+            |_| sleeps += 1,
+        )
+        .unwrap();
+        assert_eq!(transfer_id, "t1");
+        assert_eq!(sleeps, 1);
+
+        let err = wait_for_fs_request(
+            "r2",
+            None,
+            |_| Ok(fs_request("r2", None, Some("denied"))),
+            |_| panic!("must not sleep on error"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CliError::RequestFailed { ref id, ref error } if id == "r2" && error == "denied"));
+
+        let err = wait_for_fs_request(
+            "r3",
+            Some(Instant::now()),
+            |_| Ok(fs_request("r3", None, None)),
+            |_| panic!("must not sleep after deadline"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CliError::Timeout { ref id, .. } if id == "r3"));
     }
 }

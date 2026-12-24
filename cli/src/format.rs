@@ -1,7 +1,10 @@
 //! Text output. `--json` prints the wire types instead.
 
 use chrono::{Local, TimeZone};
-use colink_control::{BuildVariant, Device, Message, Offer, StatusResult, Transfer};
+use colink_control::{
+    BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteSummary, NoteTag, Offer,
+    StatusResult, Transfer,
+};
 use unicode_width::UnicodeWidthStr;
 
 pub fn status(status: &StatusResult) -> String {
@@ -128,6 +131,114 @@ pub fn offers(offers: &[Offer]) -> String {
         })
         .collect();
     table(&["DEVICE", "NAME", "SIZE", "PURPOSE", "ID"], &rows)
+}
+
+pub fn fs_roots(roots: &[FsRoot]) -> String {
+    if roots.is_empty() {
+        return "No roots.\n".to_string();
+    }
+    let rows: Vec<[String; 3]> = roots
+        .iter()
+        .map(|root| {
+            let capacity = match (root.free_bytes, root.total_bytes) {
+                (Some(free), Some(total)) => format!("{} / {}", size(free), size(total)),
+                (Some(free), None) => format!("{} free", size(free)),
+                (None, Some(total)) => size(total),
+                (None, None) => "-".to_string(),
+            };
+            [
+                root.path.clone(),
+                root.label.clone().unwrap_or_else(|| "-".to_string()),
+                capacity,
+            ]
+        })
+        .collect();
+    table(&["PATH", "LABEL", "FREE / TOTAL"], &rows)
+}
+
+pub fn fs_listing(listing: &FsListing) -> String {
+    if listing.entries.is_empty() {
+        return "Empty directory.\n".to_string();
+    }
+    let rows: Vec<[String; 4]> = listing
+        .entries
+        .iter()
+        .map(|entry| {
+            let name = if entry.kind == "directory" {
+                format!("{}/", entry.name)
+            } else {
+                entry.name.clone()
+            };
+            let entry_size = entry.size.map_or_else(|| "-".to_string(), size);
+            let modified = entry.modified.map_or_else(|| "-".to_string(), time);
+            [fs_entry_kind(entry), entry_size, modified, name]
+        })
+        .collect();
+    table(&["TYPE", "SIZE", "MODIFIED", "NAME"], &rows)
+}
+
+fn fs_entry_kind(entry: &FsEntry) -> String {
+    let mut flags = Vec::new();
+    if entry.hidden {
+        flags.push("hidden");
+    }
+    if entry.readonly {
+        flags.push("readonly");
+    }
+    if flags.is_empty() {
+        entry.kind.clone()
+    } else {
+        format!("{} ({})", entry.kind, flags.join(", "))
+    }
+}
+
+pub fn notes(notes: &[NoteSummary]) -> String {
+    if notes.is_empty() {
+        return "No notes.\n".to_string();
+    }
+    let rows: Vec<[String; 5]> = notes
+        .iter()
+        .map(|note| {
+            let status = if note.conflict { "conflict" } else { note.sync_state.as_str() };
+            let tags = if note.tags.is_empty() {
+                "-".to_string()
+            } else {
+                note.tags.join(", ")
+            };
+            [
+                note.id.clone(),
+                one_line(&note.title),
+                tags,
+                time(note.updated_at),
+                status.to_string(),
+            ]
+        })
+        .collect();
+    table(&["ID", "TITLE", "TAGS", "UPDATED", "STATUS"], &rows)
+}
+
+pub fn note(note: &Note) -> String {
+    let tags = if note.tags.is_empty() {
+        "-".to_string()
+    } else {
+        note.tags.join(", ")
+    };
+    let status = if note.conflict { "conflict" } else { note.sync_state.as_str() };
+    format!(
+        "Title   {}\nTags    {tags}\nStatus  {status}\n\n{}\n",
+        note.title, note.markdown
+    )
+}
+
+pub fn note_tags(tags: &[NoteTag]) -> String {
+    if tags.is_empty() {
+        return "No tags.\n".to_string();
+    }
+    let rows: Vec<[String; 2]> = tags
+        .iter()
+        .map(|tag| [tag.name.clone(), tag.id.clone()])
+        .collect();
+    table(&["NAME", "ID"], &rows)
 }
 
 /// One-line progress for `--wait`, written over itself on a terminal.
@@ -363,5 +474,73 @@ mod tests {
         assert_eq!(size(1536), "1.5 KiB");
         assert_eq!(size(5 * 1024 * 1024), "5.0 MiB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[test]
+    fn fs_ls_marks_directories_and_flags() {
+        let listing = FsListing {
+            path: "/tmp".into(),
+            entries: vec![
+                FsEntry {
+                    name: "docs".into(),
+                    kind: "directory".into(),
+                    size: None,
+                    modified: None,
+                    created: None,
+                    readonly: true,
+                    hidden: true,
+                },
+                FsEntry {
+                    name: "a.txt".into(),
+                    kind: "file".into(),
+                    size: Some(12),
+                    modified: None,
+                    created: None,
+                    readonly: false,
+                    hidden: false,
+                },
+            ],
+            total: 2,
+            offset: 0,
+            has_more: false,
+        };
+        let text = fs_listing(&listing);
+        assert!(text.contains("directory (hidden, readonly)"), "{text}");
+        assert!(text.contains("docs/\n"), "{text}");
+        assert!(text.contains("a.txt\n"), "{text}");
+    }
+
+    #[test]
+    fn note_show_prints_markdown_verbatim() {
+        let markdown = "第一行\n\n第二行\n\n# 标题";
+        let sample = Note {
+            id: "n1".into(),
+            title: "测试笔记".into(),
+            markdown: markdown.into(),
+            tags: vec!["work".into(), "daily".into()],
+            attachment_count: 0,
+            revision: 1,
+            sync_state: "synced".into(),
+            conflict: false,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let text = note(&sample);
+        assert!(text.starts_with("Title   测试笔记\nTags    work, daily\nStatus  synced\n\n"), "{text}");
+        assert!(text.ends_with(&format!("\n\n{markdown}\n")), "{text}");
+    }
+
+    #[test]
+    fn notes_table_shows_conflict_status() {
+        let text = notes(&[NoteSummary {
+            id: "n1".into(),
+            title: "Title".into(),
+            tags: vec![],
+            sync_state: "conflict".into(),
+            conflict: true,
+            created_at: 0,
+            updated_at: 0,
+        }]);
+        assert!(text.contains("conflict"), "{text}");
     }
 }

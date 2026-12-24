@@ -17,6 +17,8 @@ pub enum CliError {
     App { code: ErrorCode, message: String },
     /// A transfer ended in a status other than `completed`.
     TransferEnded { id: String, status: String, error: Option<String> },
+    /// A remote file request failed before a transfer started.
+    RequestFailed { id: String, error: String },
     /// `--timeout` passed before the transfer ended.
     Timeout { id: String, status: String },
     Internal(String),
@@ -31,7 +33,10 @@ impl CliError {
                 code: ErrorCode::Unauthorized | ErrorCode::Forbidden,
                 ..
             } => EXIT_REFUSED,
-            Self::App { .. } | Self::TransferEnded { .. } | Self::Timeout { .. } => EXIT_FAILED,
+            Self::App { .. }
+            | Self::TransferEnded { .. }
+            | Self::RequestFailed { .. }
+            | Self::Timeout { .. } => EXIT_FAILED,
             Self::Incompatible { .. } | Self::Internal(_) => EXIT_OTHER,
         }
     }
@@ -51,6 +56,7 @@ impl CliError {
                 ErrorCode::Failed => "failed",
             },
             Self::TransferEnded { .. } => "transfer_not_completed",
+            Self::RequestFailed { .. } => "request_failed",
             Self::Timeout { .. } => "timeout",
             Self::Internal(_) => "internal",
         }
@@ -69,6 +75,7 @@ impl CliError {
                 Some(error) => format!("transfer {id} ended as {status}: {error}"),
                 None => format!("transfer {id} ended as {status}"),
             },
+            Self::RequestFailed { id, error } => format!("remote file request {id} failed: {error}"),
             Self::Timeout { id, status } => {
                 format!("timed out waiting for transfer {id}, which is still {status}")
             }
@@ -94,6 +101,9 @@ mod tests {
         assert_eq!(app(ErrorCode::NotFound).exit_code(), 5);
         let ended = CliError::TransferEnded { id: "f".into(), status: "failed".into(), error: None };
         assert_eq!(ended.exit_code(), 5);
+        let req_failed = CliError::RequestFailed { id: "r".into(), error: "nope".into() };
+        assert_eq!(req_failed.exit_code(), 5);
+        assert_eq!(req_failed.code(), "request_failed");
         assert_eq!(CliError::Timeout { id: "f".into(), status: "sending".into() }.exit_code(), 5);
         assert_eq!(CliError::Incompatible { app: 2 }.exit_code(), 1);
         assert_eq!(CliError::Internal(String::new()).exit_code(), 1);
