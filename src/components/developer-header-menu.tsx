@@ -211,7 +211,7 @@ export function DeveloperHeaderMenu() {
             {activeItems.length > 0 ? (
               activeItems.map((item) => (
                 <button
-                  className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] leading-[1.4] text-[hsl(var(--text-secondary))] transition-colors duration-100 [overflow-wrap:anywhere] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
+                  className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] leading-[1.4] text-[hsl(var(--text-secondary))] transition-colors duration-100 [overflow-wrap:anywhere] hover:bg-[hsl(var(--elev-hover))] hover:text-[hsl(var(--text))]"
                   key={item.text}
                   onClick={() => {
                     setOpen(false)

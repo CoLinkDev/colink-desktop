@@ -747,7 +747,7 @@ function NcmHelpDialog({ open, onClose }: { open: boolean; onClose: () => void }
       <p className="mt-3.5 whitespace-pre-line break-words text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
         <Trans
           components={{
-            code: <code className="rounded bg-[hsl(var(--panel-2))] px-1.5 py-0.5 font-mono text-[12px] text-[hsl(var(--text))]" />,
+            code: <code className="whitespace-nowrap rounded bg-[hsl(var(--panel-2))] px-1.5 py-0.5 font-mono text-[12px] text-[hsl(var(--text))]" />,
           }}
           i18nKey={isMacOS ? 'nowPlaying.ncmHelpMessageMac' : 'nowPlaying.ncmHelpMessage'}
         />

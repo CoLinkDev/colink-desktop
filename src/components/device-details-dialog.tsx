@@ -59,7 +59,7 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
   ]
 
   const renderBoolean = (value: boolean): ReactNode => (
-    <span className="inline-flex items-center gap-2">
+    <span className="flex h-5 items-center gap-2">
       <span
         aria-hidden="true"
         className={cn(

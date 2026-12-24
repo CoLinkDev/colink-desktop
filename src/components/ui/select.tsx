@@ -20,6 +20,7 @@ interface SelectProps {
 
 const OPTION_HEIGHT = 30
 const MENU_PADDING = 4
+const MENU_BORDER = 1
 const MAX_VISIBLE_OPTIONS = 8
 const EXIT_FALLBACK_MS = 120
 
@@ -84,8 +85,8 @@ export function Select({
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect()
       if (!rect) return
-      const naturalHeight = options.length * OPTION_HEIGHT + MENU_PADDING * 2
-      const maxHeight = Math.min(naturalHeight, MAX_VISIBLE_OPTIONS * OPTION_HEIGHT + MENU_PADDING * 2)
+      const naturalHeight = options.length * OPTION_HEIGHT + MENU_PADDING * 2 + MENU_BORDER * 2
+      const maxHeight = Math.min(naturalHeight, MAX_VISIBLE_OPTIONS * OPTION_HEIGHT + MENU_PADDING * 2 + MENU_BORDER * 2)
       const below = rect.bottom + 4
       const fitsBelow = below + maxHeight <= window.innerHeight - 8
       const nextPlacement: 'bottom' | 'top' = fitsBelow || rect.top - 4 < maxHeight ? 'bottom' : 'top'
@@ -242,7 +243,7 @@ export function Select({
             top: menuPosition.top,
             minWidth: menuPosition.minWidth,
             maxWidth: 'calc(100vw - 16px)',
-            maxHeight: menuPosition.maxHeight || 248,
+            maxHeight: menuPosition.maxHeight || 250,
           }}
         >
           {options.map((option, index) => {
@@ -253,7 +254,7 @@ export function Select({
                 aria-selected={isSelected}
                 className={cn(
                   'flex h-[30px] w-full items-center gap-1.5 rounded-[6px] px-2 text-left text-[13px] transition-colors duration-100',
-                  isActive && 'bg-[hsl(var(--hover))]',
+                  isActive && 'bg-[hsl(var(--elev-hover))]',
                   isSelected
                     ? 'font-medium text-[hsl(var(--text))]'
                     : isActive

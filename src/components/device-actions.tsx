@@ -174,7 +174,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
           style={{ top: menuPos.top, right: menuPos.right }}
         >
           <button
-            className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--text))] transition-colors duration-100 hover:bg-[hsl(var(--hover))]"
+            className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--text))] transition-colors duration-100 hover:bg-[hsl(var(--elev-hover))]"
             onClick={() => {
               closeMenu()
               setDetailsDevice(device)
@@ -192,7 +192,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
 
           {canForgetTrust && (
             <button
-              className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--danger))] transition-colors duration-100 hover:bg-[hsl(var(--hover))]"
+              className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--danger))] transition-colors duration-100 hover:bg-[hsl(var(--elev-hover))]"
               onClick={() => {
                 closeMenu()
                 setForgetTarget(device)
@@ -207,7 +207,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
 
           {canDeleteCloud && (
             <button
-              className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--danger))] transition-colors duration-100 hover:bg-[hsl(var(--hover))]"
+              className="flex h-8 w-full items-center gap-2.5 rounded-[5px] px-2.5 text-left text-[13px] text-[hsl(var(--danger))] transition-colors duration-100 hover:bg-[hsl(var(--elev-hover))]"
               onClick={() => {
                 closeMenu()
                 setDeleteTarget(device)

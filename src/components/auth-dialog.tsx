@@ -251,7 +251,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 <span className="shrink-0 text-[hsl(var(--muted))]">{t('auth.server')}</span>
                 <span className="min-w-0 truncate text-[hsl(var(--text))]">{serverSummary}</span>
               </span>
-              {!hasServerError && isOfficialServer && (
+              {isOfficialServer && !hasServerError ? (
                 <button
                   className="shrink-0 whitespace-nowrap text-[12px] font-medium text-[hsl(var(--text-secondary))] transition-colors duration-150 hover:text-[hsl(var(--text))] disabled:opacity-45"
                   disabled={submitting}
@@ -260,7 +260,16 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                 >
                   {serverExpanded ? t('auth.hideServer') : t('auth.changeServer')}
                 </button>
-              )}
+              ) : !isOfficialServer ? (
+                <button
+                  className="shrink-0 whitespace-nowrap text-[12px] font-medium text-[hsl(var(--text-secondary))] transition-colors duration-150 hover:text-[hsl(var(--text))] disabled:opacity-45"
+                  disabled={submitting}
+                  onClick={() => changeServerUrl(DEFAULT_SERVER_URL)}
+                  type="button"
+                >
+                  {t('settings.useOfficialServer')}
+                </button>
+              ) : null}
             </div>
             <div
               className={
@@ -271,23 +280,14 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               inert={!showServerEditor}
             >
               <div className="overflow-hidden">
-                <div className="flex items-center gap-2 pt-2">
+                <div className="pt-2">
                   <Input
-                    className="h-[34px] min-w-0 flex-1"
+                    className="h-[34px] w-full"
                     disabled={submitting}
                     onChange={(event) => changeServerUrl(event.target.value)}
                     placeholder={DEFAULT_SERVER_URL}
                     value={serverUrl}
                   />
-                  <Button
-                    className="h-[34px] shrink-0 whitespace-nowrap"
-                    disabled={submitting}
-                    onClick={() => changeServerUrl(DEFAULT_SERVER_URL)}
-                    type="button"
-                    variant="secondary"
-                  >
-                    {t('settings.useOfficialServer')}
-                  </Button>
                 </div>
               </div>
             </div>
