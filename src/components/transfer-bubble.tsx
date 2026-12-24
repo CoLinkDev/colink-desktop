@@ -109,7 +109,7 @@ export function TransferBubbleCard({
   return (
     <div
       className={cn(
-        'group/tcard mt-1.5 flex w-[clamp(360px,56%,640px)] max-w-full items-center gap-2.5 rounded-[10px] border border-[hsl(var(--border))] py-2.5 pl-3 pr-2 transition-colors duration-200',
+        'mt-1.5 flex w-[clamp(360px,56%,640px)] max-w-full items-center gap-2.5 rounded-[10px] border border-[hsl(var(--border))] py-2.5 pl-3 pr-2 transition-colors duration-200',
       )}
     >
       <span className={cn('text-[hsl(var(--muted))]', muted && 'opacity-55')}>
@@ -214,7 +214,7 @@ export function TransferBubbleCard({
 
         <button
           aria-label={t('transfers.detailsTitle')}
-          className="grid h-7 w-7 place-items-center rounded-[6px] text-[hsl(var(--muted))] opacity-0 transition-[opacity,background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] focus-visible:opacity-100 active:scale-[0.94] group-hover/tcard:opacity-100"
+          className="grid h-7 w-7 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94]"
           onClick={() => onDetails(transfer)}
           title={t('transfers.detailsTitle')}
           type="button"
