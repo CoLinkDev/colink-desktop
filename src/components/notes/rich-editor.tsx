@@ -343,7 +343,15 @@ export const RichEditor = forwardRef<RichEditorHandle, RichEditorProps>(function
           </div>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-8 pt-[18px]">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-7 pb-8 pt-[18px]"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !actionDisabled) {
+            event.preventDefault()
+            editor.chain().focus('end').run()
+          }
+        }}
+      >
         <EditorContent editor={editor} />
         {afterContent}
       </div>

@@ -1142,6 +1142,7 @@ export function NotesPage() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={draftDirty || editorBusy}
                     onClick={() => {
                       setConflictNote(selected)
                       setConflictDraft(conflictDraftFromNote(selected))
