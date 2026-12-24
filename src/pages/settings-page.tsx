@@ -152,6 +152,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     autoAcceptFileOffers: z.boolean(),
     developerEnabled: z.boolean(),
     recordTraffic: z.boolean(),
+    cliControlEnabled: z.boolean(),
     language: z.string().min(1),
   }), [t])
 
@@ -567,6 +568,12 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
                 checked={form.autoAcceptFileOffers}
                 label={t('settings.autoAcceptFileOffers')}
                 onChange={(v) => setForm((c) => ({ ...c, autoAcceptFileOffers: v }))}
+              />
+              <SwitchRow
+                checked={form.cliControlEnabled}
+                label={t('settings.cliControl')}
+                tip={t('settings.cliControlTip')}
+                onChange={(v) => setForm((c) => ({ ...c, cliControlEnabled: v }))}
               />
             </Section>
 

@@ -10,6 +10,7 @@ serde_json = "1.0.132"
 
 [dependencies]
 async-trait = "0.1"
+colink-control = { path = "../control" }
 base64 = "0.22.1"
 bytes = "1.11.1"
 aes-gcm = "0.10.3"

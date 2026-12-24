@@ -518,6 +518,7 @@ pub fn shutdown_services(app: &AppHandle) {
         return;
     }
     let state = app.state::<AppState>();
+    state.control.shutdown();
     state.cloud.stop();
     let _ = state.runtime.deactivate();
 }

@@ -7,6 +7,7 @@ mod auth;
 mod castboard_ipc;
 mod castboard_plugins;
 mod commands;
+mod control;
 mod crypto;
 mod dev_log;
 mod developer;
@@ -121,6 +122,13 @@ fn main() {
                 panic!("application settings should exist after initialization")
             });
             app.manage(state);
+            if let Err(error) = app
+                .state::<AppState>()
+                .control
+                .apply(app.handle(), settings.cli_control_enabled)
+            {
+                tracing::warn!(%error, "failed to apply the command-line control setting");
+            }
             if let Err(error) = shell::apply_auto_start(settings.auto_start) {
                 tracing::warn!(%error, "failed to apply the auto-start setting");
             }

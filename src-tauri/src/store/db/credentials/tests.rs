@@ -1,5 +1,13 @@
 use super::*;
 use super::super::{latest_applied_migration, MIGRATIONS};
+use crate::models::AppSettings;
+
+/// Settings in the shape v32 stored, before v34 added `cliControlEnabled`.
+fn v32_settings() -> serde_json::Value {
+    let mut settings = serde_json::to_value(AppSettings::new("/downloads".into())).unwrap();
+    settings.as_object_mut().unwrap().remove("cliControlEnabled");
+    settings
+}
 
 fn fixture(version: i64) -> (tempfile::TempDir, Database) {
     let root = tempfile::tempdir().unwrap();
@@ -24,7 +32,7 @@ fn v33_fresh_database_and_incremental_upgrade() {
     for version in [0, 1, 32] {
         let (_root, database) = fixture(version);
         database.initialize().unwrap();
-        assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 33);
+        assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 34);
         assert!(database.get_saved_login("https://example.com").unwrap().is_none());
         database.save_saved_login("https://example.com", &credentials(true)).unwrap();
     }
@@ -33,19 +41,21 @@ fn v33_fresh_database_and_incremental_upgrade() {
 #[test]
 fn v33_preserves_old_settings_unknown_fields_and_local_server() {
     let (_root, database) = fixture(32);
-    let mut settings = serde_json::to_value(AppSettings::new("/downloads".into())).unwrap();
+    let mut settings = v32_settings();
     settings["serverUrl"] = "http://127.0.0.1:8080".into();
     settings["futureField"] = serde_json::json!({"keep": true});
     database.open().unwrap().execute("INSERT INTO kv_store VALUES ('settings', ?1, 1)", [settings.to_string()]).unwrap();
     database.initialize().unwrap();
     let raw: String = database.open().unwrap().query_row("SELECT value FROM kv_store WHERE key = 'settings'", [], |row| row.get(0)).unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap(), settings);
+    let mut expected = settings;
+    expected["cliControlEnabled"] = false.into();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap(), expected);
 }
 
 #[test]
 fn v33_normalizes_settings_and_is_idempotent() {
     let (_root, database) = fixture(32);
-    let mut settings = serde_json::to_value(AppSettings::new("/downloads".into())).unwrap();
+    let mut settings = v32_settings();
     settings["serverUrl"] = " HTTPS://Example.COM/Path/// ".into();
     database.open().unwrap().execute("INSERT INTO kv_store VALUES ('settings', ?1, 1)", [settings.to_string()]).unwrap();
     database.initialize().unwrap();
@@ -89,15 +99,15 @@ fn v33_preserves_notes_and_attachment_cache_when_server_case_changes() {
 #[test]
 fn v33_rejects_future_version() {
     let (_root, database) = fixture(33);
-    database.open().unwrap().execute("INSERT INTO schema_migrations VALUES (34, 'future', 1)", []).unwrap();
+    database.open().unwrap().execute("INSERT INTO schema_migrations VALUES (35, 'future', 1)", []).unwrap();
     assert!(database.initialize().is_err());
-    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 34);
+    assert_eq!(latest_applied_migration(&database.open().unwrap()).unwrap(), 35);
 }
 
 #[test]
 fn v33_rolls_back_schema_settings_and_marker_together() {
     let (_root, database) = fixture(32);
-    let mut settings = serde_json::to_value(AppSettings::new("/downloads".into())).unwrap();
+    let mut settings = v32_settings();
     settings["serverUrl"] = " HTTPS://Example.COM/// ".into();
     let connection = database.open().unwrap();
     connection.execute("INSERT INTO kv_store VALUES ('settings', ?1, 1)", [settings.to_string()]).unwrap();

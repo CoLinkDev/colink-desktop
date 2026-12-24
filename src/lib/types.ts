@@ -11,6 +11,7 @@ export interface AppSettings {
   autoAcceptFileOffers: boolean
   developerEnabled: boolean
   recordTraffic: boolean
+  cliControlEnabled: boolean
   language: string
 }
 
@@ -568,6 +569,7 @@ export const defaultSettings: AppSettings = {
   autoAcceptFileOffers: true,
   developerEnabled: !isReleaseBuild,
   recordTraffic: true,
+  cliControlEnabled: false,
   language: resolveLanguage(),
 }
 

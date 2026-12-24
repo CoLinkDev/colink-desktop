@@ -21,6 +21,7 @@ pub struct AppState {
     pub cloud: CloudConnectionManager,
     pub runtime: AppRuntime,
     pub developer: crate::developer::DeveloperState,
+    pub control: crate::control::ControlService,
     pending_share_files: Mutex<Vec<String>>,
 }
 
@@ -54,6 +55,7 @@ impl AppState {
             cloud,
             runtime,
             developer,
+            control: crate::control::ControlService::new(&app_dir),
             pending_share_files: Mutex::new(Vec::new()),
         })
     }

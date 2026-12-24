@@ -35,6 +35,8 @@ pub struct AppSettings {
     pub auto_accept_file_offers: bool,
     pub developer_enabled: bool,
     pub record_traffic: bool,
+    /// Lets the `colink` CLI control this app through the local control service.
+    pub cli_control_enabled: bool,
     pub language: String,
 }
 
@@ -48,6 +50,7 @@ impl AppSettings {
             auto_accept_file_offers: true,
             developer_enabled: default_developer_enabled(),
             record_traffic: true,
+            cli_control_enabled: false,
             language: crate::i18n::default_language_code(),
         }
     }

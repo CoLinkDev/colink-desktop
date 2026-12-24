@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use super::Database;
 use crate::{
     error::{AppError, AppResult},
-    models::{normalize_server_url, AppSettings, SavedLoginCredentials},
+    models::{normalize_server_url, SavedLoginCredentials},
 };
 
 pub(super) fn migrate_33(transaction: &Transaction<'_>) -> AppResult<()> {
@@ -26,9 +26,9 @@ pub(super) fn migrate_33(transaction: &Transaction<'_>) -> AppResult<()> {
     ")?;
     migrate_notes_server_scopes(transaction)?;
     super::migrate_json_record(transaction, super::SETTINGS_KEY, |mut value| {
-        let settings: AppSettings = serde_json::from_value(value.clone())?;
+        let settings: super::AppSettingsBeforeCliControl = serde_json::from_value(value.clone())?;
         value["serverUrl"] = normalize_server_url(&settings.server_url)?.into();
-        serde_json::from_value::<AppSettings>(value.clone())?;
+        serde_json::from_value::<super::AppSettingsBeforeCliControl>(value.clone())?;
         Ok(value)
     })
 }

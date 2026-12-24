@@ -362,6 +362,12 @@ pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<App
         state.developer.reset();
     }
     shell::apply_auto_start(normalized.auto_start)?;
+    if let Err(error) = state
+        .control
+        .apply(&state.app, normalized.cli_control_enabled)
+    {
+        warn!(%error, "failed to apply the command-line control setting");
+    }
     if current.language != normalized.language {
         shell::refresh_tray_menu_labels(&state.app, &normalized.language)?;
         if shell::context_menu_status().unwrap_or(false) {
