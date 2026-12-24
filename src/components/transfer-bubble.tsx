@@ -98,7 +98,8 @@ export function TransferBubbleCard({
   const transferError = transferErrorMessage(transfer.error, transfer.protocol, t)
   const routeLabel = transferRouteLabel(transfer.route, t)
   const partialFailures = isPartial ? parsePartialFailureCount(transfer.resultJson) : 0
-  const showStatus = transfer.status !== 'completed'
+  // Success is implicit: completed shows nothing; in-flight transfers already show progress and speed.
+  const showStatus = transfer.status !== 'completed' && !inFlight
   const statusText = failed
     ? (transferError || statusLabel)
     : isPartial && partialFailures > 0

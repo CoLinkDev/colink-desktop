@@ -289,7 +289,8 @@ export function TransfersPage() {
     return items.sort((left, right) => left.timestamp - right.timestamp || left.id.localeCompare(right.id))
   }, [messages, pendingOffers, selectedDeviceId, transfers])
 
-  // Merge headers for consecutive plain items (messages & transfers) from the same sender.
+  // Group consecutive plain items (messages & transfers): a new group starts on a sender change,
+  // a gap over 5 minutes, or a new day (see computeGroupFlags).
   // Pending file offers never merge headers and reset the run.
   const displayItems = useMemo<DisplayTimelineItem[]>(() => {
     const flags = computeGroupFlags(timelineItems)
