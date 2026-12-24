@@ -485,7 +485,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                   aria-label={t('sidebar.addDevice')}
                   className={({ isActive }) =>
                     cn(
-                      'inline-flex h-[22px] min-w-[22px] items-center justify-center gap-1 rounded-[5px] px-[4px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--success))]',
+                      'inline-flex h-[22px] min-w-[22px] items-center justify-center gap-[3px] rounded-[5px] px-[4px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--success))]',
                       isActive
                         ? 'bg-[hsl(var(--selected))] text-[hsl(var(--text))]'
                         : 'text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
@@ -855,7 +855,7 @@ function PairingCountBadge({ count }: { count: number }) {
     <span
       aria-label={label}
       className={cn(
-        'ml-auto inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-1 text-[11px] font-medium leading-none tabular-nums text-[hsl(var(--accent-foreground))]',
+        'ml-auto inline-flex h-[14px] min-w-[14px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-[3px] text-[10px] font-medium leading-none tabular-nums text-[hsl(var(--accent-foreground))]',
         exiting ? 'animate-badge-out' : 'animate-badge-in',
       )}
       onAnimationEnd={(event) => {
