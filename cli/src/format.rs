@@ -3,7 +3,7 @@
 use chrono::{Local, TimeZone};
 use colink_control::{
     BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteSummary, NoteTag, Offer,
-    StatusResult, Transfer,
+    StatusResult, Transfer, UpdateInfo,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -239,6 +239,32 @@ pub fn note_tags(tags: &[NoteTag]) -> String {
         .map(|tag| [tag.name.clone(), tag.id.clone()])
         .collect();
     table(&["NAME", "ID"], &rows)
+}
+
+pub fn update_info(info: &UpdateInfo) -> String {
+    if !info.available {
+        return format!("Up to date ({}).\n", info.current_version);
+    }
+    let Some(latest) = &info.latest else {
+        return format!("Update available (current {}).\n", info.current_version);
+    };
+    let mut lines = vec![
+        format!("Update available: {} -> {}", info.current_version, latest.version),
+        format!("Published: {}", latest.published_at),
+        format!("Automatic install: {}", if latest.automatic_install { "yes" } else { "no" }),
+    ];
+    if !latest.automatic_install {
+        if let Some(asset) = latest.assets.first() {
+            lines.push(format!("Download: {}", asset.download_url));
+        }
+    }
+    let notes: Vec<&str> = latest.release_notes.lines().take(20).collect();
+    if !notes.is_empty() {
+        lines.push(String::new());
+        lines.extend(notes.into_iter().map(str::to_string));
+    }
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 /// One-line progress for `--wait`, written over itself on a terminal.

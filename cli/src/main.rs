@@ -18,7 +18,7 @@ use colink_control::{
     DeviceParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot,
     FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams, Note, NoteSummary,
     NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer, OffersRespondParams,
-    StatusResult, Transfer, TransfersListParams, TransfersSendParams,
+    StatusResult, Transfer, TransfersListParams, TransfersSendParams, UpdateInfo,
 };
 use serde::{de::IgnoredAny, Serialize};
 
@@ -99,6 +99,11 @@ enum Command {
     },
     /// Sign out of the current CoLink account.
     Logout,
+    /// Check for updates, or install an available update.
+    Update {
+        #[command(subcommand)]
+        action: Option<UpdateAction>,
+    },
     /// List the account's other devices and how each one can be reached.
     Devices {
         /// Probe the local network and fetch the cloud list first, like the app's refresh button.
@@ -157,6 +162,12 @@ enum Command {
         #[command(subcommand)]
         action: Option<NotesAction>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum UpdateAction {
+    /// Download and install the available update in the background.
+    Install,
 }
 
 #[derive(Debug, Subcommand)]
@@ -394,6 +405,19 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
         Command::Logout => {
             let result: serde_json::Value = client.call(methods::ACCOUNT_LOGOUT, &serde_json::json!({}))?;
             render(json, &result, "Signed out.\n".to_string())
+        }
+        Command::Update { action: None } => {
+            let info: UpdateInfo = client.call(methods::UPDATE_CHECK, &serde_json::json!({}))?;
+            render(json, &info, format::update_info(&info))
+        }
+        Command::Update { action: Some(UpdateAction::Install) } => {
+            let result: serde_json::Value = client.call(methods::UPDATE_INSTALL, &serde_json::json!({}))?;
+            let version = result["version"].as_str().unwrap_or("update");
+            render(
+                json,
+                &result,
+                format!("Installing {version}; CoLink Desktop will restart when it finishes.\n"),
+            )
         }
         Command::Devices { refresh } => {
             let params = DevicesListParams { refresh: *refresh };
@@ -911,6 +935,8 @@ mod tests {
         assert!(Cli::try_parse_from(["colink", "login", "--user", "alice", "--password-stdin"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "account"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "logout"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "update"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "update", "install"]).is_ok());
     }
 
     #[test]

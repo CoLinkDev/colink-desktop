@@ -40,6 +40,10 @@ pub mod methods {
     pub const ACCOUNT_REGISTER: &str = "account.register";
     /// Params: none. Result: `{loggedOut: true}`.
     pub const ACCOUNT_LOGOUT: &str = "account.logout";
+    /// Params: none. Result: [`crate::UpdateInfo`].
+    pub const UPDATE_CHECK: &str = "update.check";
+    /// Params: none. Result: `{version, started: true}`.
+    pub const UPDATE_INSTALL: &str = "update.install";
     /// Params: [`crate::MessagesSendParams`]. Result: [`crate::Message`].
     pub const MESSAGES_SEND: &str = "messages.send";
     /// Params: [`crate::MessagesListParams`]. Result: `Vec<`[`crate::Message`]`>`, oldest first.
@@ -268,6 +272,35 @@ impl std::fmt::Debug for AccountRegisterParams {
             .field("server", &self.server)
             .finish()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAsset {
+    pub name: String,
+    pub size: i64,
+    pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRelease {
+    pub version: String,
+    pub published_at: String,
+    pub release_notes: String,
+    pub automatic_install: bool,
+    pub assets: Vec<UpdateAsset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<UpdateRelease>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -755,5 +788,31 @@ mod tests {
         let reg_dbg = format!("{register:?}");
         assert!(!reg_dbg.contains("another-fake-password"), "{reg_dbg}");
         assert!(reg_dbg.contains("[REDACTED]"), "{reg_dbg}");
+    }
+
+    #[test]
+    fn update_info_uses_camel_case_wire_names() {
+        let info = UpdateInfo {
+            current_version: "1.0.0".into(),
+            available: true,
+            latest: Some(UpdateRelease {
+                version: "1.1.0".into(),
+                published_at: "2026-12-25T00:00:00Z".into(),
+                release_notes: "notes".into(),
+                automatic_install: false,
+                assets: vec![UpdateAsset {
+                    name: "setup.exe".into(),
+                    size: 100,
+                    download_url: "https://example.com/setup.exe".into(),
+                    sha256: None,
+                }],
+            }),
+        };
+        let value = serde_json::to_value(&info).unwrap();
+        assert_eq!(value["currentVersion"], "1.0.0");
+        assert_eq!(value["latest"]["publishedAt"], "2026-12-25T00:00:00Z");
+        assert_eq!(value["latest"]["releaseNotes"], "notes");
+        assert_eq!(value["latest"]["automaticInstall"], false);
+        assert_eq!(value["latest"]["assets"][0]["downloadUrl"], "https://example.com/setup.exe");
     }
 }

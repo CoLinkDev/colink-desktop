@@ -13,6 +13,7 @@ mod messaging;
 mod methods;
 mod notes;
 mod server;
+mod update;
 
 use std::{
     fs,
