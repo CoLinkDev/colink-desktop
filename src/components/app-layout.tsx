@@ -1,11 +1,10 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowUpDown, Camera, Cast, Code2, Computer, FolderOpen, Laptop, LogIn, LogOut, Moon, Save, Settings2, SquarePen, Sun, Terminal } from 'lucide-react'
+import { ArrowUpDown, Camera, Cast, CircleCheck, CircleX, Code2, Computer, FolderOpen, Info, Laptop, LogIn, LogOut, Moon, Save, Settings2, SquarePen, Sun, Terminal, TriangleAlert, X } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { NavLink, useNavigate, useLocation, useBlocker } from 'react-router-dom'
-import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { Toaster } from 'sonner'
@@ -17,6 +16,8 @@ import { DestinationDeviceDialog } from './destination-device-dialog'
 import { DeveloperActivePopup } from './developer-active-popup'
 import { FileOfferDialog } from './file-offer-dialog'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
+import { Segmented } from './ui/segmented'
 
 export function AppLayout({ children }: PropsWithChildren) {
   const navigate = useNavigate()
@@ -377,148 +378,134 @@ export function AppLayout({ children }: PropsWithChildren) {
       <DeveloperActivePopup />
 
       {/* Theme Modal */}
-      {showThemeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-xs rounded-xl border bg-[hsl(var(--panel))] p-5 shadow-xl animate-scale-in">
-            <div className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.theme')}</div>
-            <p className="mt-1 text-[12px] text-[hsl(var(--muted))]">
-              {t('theme.subtitle')}
-            </p>
-            <div className="mt-5 grid grid-cols-3 gap-1.5">
-              <ThemeOption
-                active={theme === 'light'}
-                icon={Sun}
-                label={t('theme.light')}
-                onClick={() => setTheme('light')}
-              />
-              <ThemeOption
-                active={theme === 'dark'}
-                icon={Moon}
-                label={t('theme.dark')}
-                onClick={() => setTheme('dark')}
-              />
-              <ThemeOption
-                active={theme === 'auto'}
-                icon={Laptop}
-                label={t('theme.auto')}
-                onClick={() => setTheme('auto')}
-              />
-            </div>
-
-            <div className="mt-5 flex justify-end">
-              <Button
-                onClick={() => setShowThemeModal(false)}
-                size="sm"
-                variant="secondary"
-              >
-                {t('theme.done')}
-              </Button>
-            </div>
-          </div>
+      <Dialog className="w-[340px] px-5 pb-4 pt-5" dismissible={false} open={showThemeModal}>
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.theme')}</h3>
+        <p className="mt-1.5 text-[12.5px] text-[hsl(var(--text-secondary))]">
+          {t('theme.subtitle')}
+        </p>
+        <div className="mt-4">
+          <Segmented
+            ariaLabel={t('nav.theme')}
+            className="w-full"
+            onChange={(next) => setTheme(next)}
+            options={[
+              { value: 'light', label: t('theme.light'), icon: Sun },
+              { value: 'dark', label: t('theme.dark'), icon: Moon },
+              { value: 'auto', label: t('theme.auto'), icon: Laptop },
+            ]}
+            size="sm"
+            value={theme}
+          />
         </div>
-      )}
 
-      {showLogoutConfirm && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
-            <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</div>
-            <p className="mt-2 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-              {t('auth.logoutConfirmDesc')}
-            </p>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button
+            onClick={() => setShowThemeModal(false)}
+            size="sm"
+            variant="secondary"
+          >
+            {t('theme.done')}
+          </Button>
+        </div>
+      </Dialog>
 
-            {logoutError && (
-              <div className="mt-4 rounded-lg border border-[hsl(var(--danger)/0.15)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5 text-[12px] text-[hsl(var(--danger))]">
-                {logoutError}
-              </div>
-            )}
+      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showLogoutConfirm}>
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {t('auth.logoutConfirmDesc')}
+        </p>
 
-            <div className="mt-6 flex justify-end gap-2">
-              <Button
-                disabled={loggingOut}
-                onClick={() => setShowLogoutConfirm(false)}
-                variant="secondary"
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                disabled={loggingOut}
-                onClick={handleConfirmLogout}
-                variant="danger"
-              >
-                {loggingOut ? t('nav.logout') : t('common.confirm')}
-              </Button>
-            </div>
+        {logoutError && (
+          <div className="mt-4 rounded-lg border border-[hsl(var(--danger)/0.15)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5 text-[12px] text-[hsl(var(--danger))]">
+            {logoutError}
           </div>
-        </div>,
-        document.body,
-      )}
+        )}
 
-      {blocker.state === 'blocked' && !trafficStayBlocked && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
-            <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">
-              {t(notesRouteBlocked ? 'notes.discardChangesTitle' : terminalRouteActive ? 'terminal.leaveTitle' : 'settings.unsavedChangesTitle')}
-            </div>
-            <p className="mt-2 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-              {t(notesRouteBlocked ? 'notes.discardChangesDescription' : terminalRouteActive ? 'terminal.leaveDescription' : 'settings.unsavedChangesDesc')}
-            </p>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button
+            disabled={loggingOut}
+            onClick={() => setShowLogoutConfirm(false)}
+            variant="secondary"
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            disabled={loggingOut}
+            onClick={handleConfirmLogout}
+            variant="danger"
+          >
+            {loggingOut ? t('nav.logout') : t('common.confirm')}
+          </Button>
+        </div>
+      </Dialog>
 
-            <div className="mt-6 flex justify-end gap-2">
-              <Button
-                disabled={discardingNavigation}
-                onClick={() => blocker.reset?.()}
-                variant="secondary"
-              >
-                {t('common.cancel')}
-              </Button>
-              <Button
-                disabled={discardingNavigation || notesDraftBusy}
-                onClick={() => { void handleBlockedProceed() }}
-                variant="danger"
-              >
-                {t(notesRouteBlocked ? 'notes.discardChanges' : terminalRouteActive ? 'terminal.leave' : 'settings.leave')}
-              </Button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      <Dialog
+        className="w-[384px] px-5 pb-4 pt-5"
+        dismissible={false}
+        open={blocker.state === 'blocked' && !trafficStayBlocked}
+      >
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+          {t(notesRouteBlocked ? 'notes.discardChangesTitle' : terminalRouteActive ? 'terminal.leaveTitle' : 'settings.unsavedChangesTitle')}
+        </h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {t(notesRouteBlocked ? 'notes.discardChangesDescription' : terminalRouteActive ? 'terminal.leaveDescription' : 'settings.unsavedChangesDesc')}
+        </p>
+
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button
+            disabled={discardingNavigation}
+            onClick={() => blocker.reset?.()}
+            variant="secondary"
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            disabled={discardingNavigation || notesDraftBusy}
+            onClick={() => { void handleBlockedProceed() }}
+            variant="danger"
+          >
+            {t(notesRouteBlocked ? 'notes.discardChanges' : terminalRouteActive ? 'terminal.leave' : 'settings.leave')}
+          </Button>
+        </div>
+      </Dialog>
 
       <AuthDialog open={showAuthDialog} onClose={() => setShowAuthDialog(false)} />
       <DestinationDeviceDialog />
       <FileOfferDialog />
 
       {/* Toast Notification Container */}
-      <Toaster theme={theme === 'auto' ? 'system' : theme} position="top-right" closeButton richColors />
+      <Toaster
+        closeButton
+        gap={10}
+        icons={{
+          success: <CircleCheck className="h-4 w-4 text-[hsl(var(--success))]" strokeWidth={1.6} />,
+          error: <CircleX className="h-4 w-4 text-[hsl(var(--danger))]" strokeWidth={1.6} />,
+          warning: <TriangleAlert className="h-4 w-4 text-[hsl(var(--warning))]" strokeWidth={1.6} />,
+          info: <Info className="h-4 w-4 text-[hsl(var(--muted))]" strokeWidth={1.6} />,
+          close: <X className="h-[11px] w-[11px]" strokeWidth={2} />,
+        }}
+        offset={16}
+        position="bottom-right"
+        theme={theme === 'auto' ? 'system' : theme}
+        toastOptions={{
+          unstyled: true,
+          classNames: {
+            toast:
+              'group flex w-[356px] items-start gap-[10px] rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--elev))] py-3 pl-[13px] pr-[14px] text-[13px] leading-[1.45] text-[hsl(var(--text))] [box-shadow:var(--shadow-toast)]',
+            icon: 'mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center',
+            content: 'min-w-0 flex-1',
+            title: 'block text-[13px] font-medium leading-[1.45] text-[hsl(var(--text))]',
+            description: 'mt-[1px] block break-words text-[12.5px] leading-[1.45] text-[hsl(var(--text-secondary))]',
+            actionButton:
+              'inline-flex h-[28px] shrink-0 items-center justify-center self-center whitespace-nowrap rounded-[6px] border border-[hsl(var(--border-strong))] bg-[hsl(var(--panel))] px-[10px] text-[12.5px] font-medium text-[hsl(var(--text))] transition-colors duration-150 hover:bg-[hsl(var(--hover-2))]',
+            cancelButton:
+              'inline-flex h-[28px] shrink-0 items-center justify-center self-center whitespace-nowrap rounded-[6px] border border-[hsl(var(--border-strong))] bg-transparent px-[10px] text-[12.5px] font-medium text-[hsl(var(--text-secondary))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
+            closeButton:
+              'absolute -left-[7px] -top-[7px] z-[1] grid h-5 w-5 place-items-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--elev))] text-[hsl(var(--muted))] opacity-0 transition-[opacity,color] duration-150 hover:text-[hsl(var(--text))] focus-visible:opacity-100 group-hover:opacity-100',
+          },
+        }}
+      />
     </>
-  )
-}
-
-function ThemeOption({
-  active,
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  active: boolean
-  icon: LucideIcon
-  label: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={cn(
-        "flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[12px] font-medium transition-all w-full",
-        active
-          ? "border-[hsl(var(--text))] bg-[hsl(var(--text)/0.06)] text-[hsl(var(--text))]"
-          : "border-[hsl(var(--border))] text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
-      )}
-      type="button"
-    >
-      <Icon className="h-3.5 w-3.5 shrink-0" />
-      <span>{label}</span>
-    </button>
   )
 }
 

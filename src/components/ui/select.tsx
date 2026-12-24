@@ -85,7 +85,7 @@ export function Select({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={ariaLabel}
-        className="flex h-9 w-full items-center justify-between gap-3 rounded-lg border border-[hsl(var(--border))] bg-transparent px-3 text-left text-[13px] text-[hsl(var(--text))] outline-none transition-colors duration-150 hover:bg-[hsl(var(--panel-2))] focus:border-[hsl(var(--ring))] focus:ring-1 focus:ring-[hsl(var(--ring))] disabled:pointer-events-none disabled:opacity-40"
+        className="flex h-[30px] w-full items-center justify-between gap-2 rounded-[6px] border border-[hsl(var(--border-strong))] bg-[hsl(var(--panel))] px-[10px] text-left text-[13px] text-[hsl(var(--text))] outline-none transition-[border-color,box-shadow] duration-150 hover:border-[hsl(var(--muted))] focus:border-[hsl(var(--muted))] focus:shadow-[0_0_0_3px_hsl(var(--muted)/0.18)] disabled:pointer-events-none disabled:opacity-45"
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
         ref={triggerRef}
@@ -96,7 +96,7 @@ export function Select({
       </button>
       {open && createPortal(
         <div
-          className="fixed z-[80] max-h-60 overflow-y-auto rounded-lg border bg-[hsl(var(--panel))] p-1 shadow-xl animate-fade-in"
+          className="fixed z-[80] max-h-60 overflow-y-auto rounded-[9px] border border-[hsl(var(--border))] bg-[hsl(var(--elev))] p-1 [box-shadow:var(--shadow-pop)] animate-fade-in"
           ref={menuRef}
           role="listbox"
           style={menuPosition}
@@ -107,10 +107,10 @@ export function Select({
               <button
                 aria-selected={isSelected}
                 className={cn(
-                  'flex h-9 w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-[13px] transition-colors',
+                  'flex h-8 w-full items-center justify-between gap-2.5 rounded-[5px] px-[10px] text-left text-[13px] transition-colors duration-100',
                   isSelected
-                    ? 'bg-[hsl(var(--panel-2))] font-medium text-[hsl(var(--text))]'
-                    : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]',
+                    ? 'bg-[hsl(var(--hover))] font-medium text-[hsl(var(--text))]'
+                    : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
                 )}
                 key={option.value}
                 onClick={() => {

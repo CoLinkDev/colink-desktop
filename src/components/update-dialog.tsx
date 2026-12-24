@@ -11,6 +11,7 @@ import { localizeReleaseNotes } from '../lib/release-notes'
 import type { AppReleaseNotes, AppUpdateRelease } from '../lib/types'
 import { cn, isMacOS } from '../lib/utils'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 
 interface UpdateDialogProps {
   update: AppUpdateRelease | null
@@ -139,15 +140,13 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
     }
   }, [])
 
-  if (!update) {
-    return null
-  }
-
-  const asset = isMacOS
-    ? update.assets.find(({ name }) => name.toLowerCase().endsWith('.dmg'))
-    : update.assets.find(({ name }) => name.toLowerCase().endsWith('.exe'))
-      ?? update.assets.find(({ name }) => name.toLowerCase().endsWith('.msi'))
-  const canInstallAutomatically = update.automaticInstallAvailable
+  const asset = update
+    ? (isMacOS
+      ? update.assets.find(({ name }) => name.toLowerCase().endsWith('.dmg'))
+      : update.assets.find(({ name }) => name.toLowerCase().endsWith('.exe'))
+        ?? update.assets.find(({ name }) => name.toLowerCase().endsWith('.msi')))
+    : undefined
+  const canInstallAutomatically = update?.automaticInstallAvailable ?? false
   const progressText = phase === 'installing'
     ? t('updates.installing')
     : progress === null
@@ -192,90 +191,97 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
-      <div className="flex h-[34rem] max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
-              {required ? (
-                <AlertTriangle className="h-4 w-4 text-[hsl(var(--warning))]" />
-              ) : (
-                <Download className="h-4 w-4 text-[hsl(var(--accent))]" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
-                {t('updates.available', { version: update.version })}
+    <Dialog
+      backdropClassName="z-[80] px-4"
+      className="flex h-[34rem] max-h-[calc(100vh-2rem)] w-[576px] max-w-full flex-col overflow-hidden px-5 pb-4 pt-5"
+      dismissible={false}
+      open={Boolean(update)}
+    >
+      {update && (
+        <>
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
+                {required ? (
+                  <AlertTriangle className="h-4 w-4 text-[hsl(var(--warning))]" />
+                ) : (
+                  <Download className="h-4 w-4 text-[hsl(var(--accent))]" />
+                )}
               </div>
-              <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
-                {required
-                  ? t('updates.required')
-                  : currentVersion
-                    ? t('updates.versionsSummary', { current: currentVersion, count: update.releases.length })
-                    : t('updates.description')}
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+                  {t('updates.available', { version: update.version })}
+                </h3>
+                <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
+                  {required
+                    ? t('updates.required')
+                    : currentVersion
+                      ? t('updates.versionsSummary', { current: currentVersion, count: update.releases.length })
+                      : t('updates.description')}
+                </div>
               </div>
             </div>
+            {!required && (
+              <button
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
+                disabled={installing}
+                onClick={onClose}
+                title={t('common.close')}
+                type="button"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
-          {!required && (
-            <button
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
-              disabled={installing}
-              onClick={onClose}
-              title={t('common.close')}
-              type="button"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
 
-        <div className="mt-5 min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[hsl(var(--panel-2))] text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-          {update.releases.map((release, index) => (
-            <ReleaseNotesItem
-              expanded={expandedVersions.has(release.version)}
-              key={release.version}
-              latest={index === 0}
-              onToggle={() => toggleVersion(release.version)}
-              release={release}
-            />
-          ))}
-        </div>
-
-        {installing && (
-          <div className="mt-4">
-            <div className="flex items-center justify-between text-[12px] text-[hsl(var(--muted))]">
-              <span>{progressText}</span>
-              {progress !== null && phase === 'downloading' && <span>{progress}%</span>}
-            </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[hsl(var(--border))]">
-              <div
-                className="h-full bg-[hsl(var(--accent))] transition-[width] duration-150"
-                style={{ width: `${phase === 'installing' ? 100 : progress ?? 0}%` }}
+          <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-lg border bg-[hsl(var(--panel-2))] text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+            {update.releases.map((release, index) => (
+              <ReleaseNotesItem
+                expanded={expandedVersions.has(release.version)}
+                key={release.version}
+                latest={index === 0}
+                onToggle={() => toggleVersion(release.version)}
+                release={release}
               />
-            </div>
+            ))}
           </div>
-        )}
 
-        <div className="mt-6 flex justify-end gap-2">
-          {!required && (
-            <Button disabled={installing} onClick={onClose} variant="secondary">
-              {t('updates.later')}
-            </Button>
+          {installing && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[12px] text-[hsl(var(--muted))]">
+                <span>{progressText}</span>
+                {progress !== null && phase === 'downloading' && <span>{progress}%</span>}
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[hsl(var(--border))]">
+                <div
+                  className="h-full bg-[hsl(var(--accent))] transition-[width] duration-150"
+                  style={{ width: `${phase === 'installing' ? 100 : progress ?? 0}%` }}
+                />
+              </div>
+            </div>
           )}
-          {asset && (
-            <Button disabled={installing} onClick={openDownload} variant={canInstallAutomatically ? 'secondary' : 'primary'}>
-              <Download className="h-4 w-4" />
-              {t('updates.download')}
-            </Button>
-          )}
-          {canInstallAutomatically && (
-            <Button disabled={installing} onClick={installUpdate} variant="primary">
-              {installing ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              {t('updates.install')}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
+
+          <div className="mt-5 flex items-center justify-end gap-2">
+            {!required && (
+              <Button disabled={installing} onClick={onClose} variant="secondary">
+                {t('updates.later')}
+              </Button>
+            )}
+            {asset && (
+              <Button disabled={installing} onClick={openDownload} variant={canInstallAutomatically ? 'secondary' : 'primary'}>
+                <Download className="h-4 w-4" />
+                {t('updates.download')}
+              </Button>
+            )}
+            {canInstallAutomatically && (
+              <Button disabled={installing} onClick={installUpdate} variant="primary">
+                {installing ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                {t('updates.install')}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </Dialog>
   )
 }

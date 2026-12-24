@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Copy, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import type { DeviceInfo } from '../lib/types'
 import { formatPlatformName } from '../lib/utils'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 
 interface DeviceDetailsDialogProps {
   device: DeviceInfo
@@ -53,51 +53,52 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
     { label: t('devices.detailsFields.publicKey'), value: device.publicKey || t('common.none'), mono: true },
   ]
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
-      <div className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
-        <div className="flex shrink-0 items-center justify-between">
-          <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">
-            {t('devices.detailsTitle')}
-          </div>
-          <button
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
-            onClick={onClose}
-            title={t('common.close')}
-            type="button"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+  return (
+    <Dialog
+      className="flex max-h-[82vh] w-[672px] max-w-[calc(100vw-48px)] flex-col overflow-hidden px-5 pb-4 pt-5"
+      dismissible={false}
+      open
+    >
+      <div className="flex shrink-0 items-center justify-between">
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+          {t('devices.detailsTitle')}
+        </h3>
+        <button
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
+          onClick={onClose}
+          title={t('common.close')}
+          type="button"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="divide-y">
-            {rows.map((row) => (
-              <DetailRow key={row.label} row={row} />
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-6 flex shrink-0 justify-end gap-2">
-          <Button
-            onClick={() => {
-              void navigator.clipboard.writeText(
-                rows.map((row) => `${row.label}: ${row.value}`).join('\n'),
-              )
-              toast.success(t('devices.detailsCopied'))
-            }}
-            variant="secondary"
-          >
-            <Copy className="h-3.5 w-3.5" />
-            {t('common.copy')}
-          </Button>
-          <Button onClick={onClose} variant="primary">
-            {t('common.close')}
-          </Button>
+      <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="divide-y">
+          {rows.map((row) => (
+            <DetailRow key={row.label} row={row} />
+          ))}
         </div>
       </div>
-    </div>,
-    document.body,
+
+      <div className="mt-5 flex shrink-0 items-center justify-end gap-2">
+        <Button
+          onClick={() => {
+            void navigator.clipboard.writeText(
+              rows.map((row) => `${row.label}: ${row.value}`).join('\n'),
+            )
+            toast.success(t('devices.detailsCopied'))
+          }}
+          variant="secondary"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          {t('common.copy')}
+        </Button>
+        <Button onClick={onClose} variant="primary">
+          {t('common.close')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

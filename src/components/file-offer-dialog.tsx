@@ -11,6 +11,7 @@ import { useAppState } from '../hooks/use-app-state'
 import { transferDisplayName } from '../lib/transfer-display'
 import type { FileOfferRequest } from '../lib/types'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 
 function formatBytes(value: number) {
   if (!Number.isFinite(value) || value <= 0) return '0 B'
@@ -75,11 +76,7 @@ export function FileOfferDialog() {
     }
   }, [])
 
-  if (!request) {
-    return null
-  }
-
-  const displayName = transferDisplayName(request, t)
+  const displayName = request ? transferDisplayName(request, t) : ''
 
   async function respond(accepted: boolean) {
     if (!request) return
@@ -95,75 +92,82 @@ export function FileOfferDialog() {
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
-            <Download className="h-4 w-4 text-[hsl(var(--accent))]" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
-              {t('fileOffers.title')}
+    <Dialog
+      backdropClassName="z-[70]"
+      className="w-[448px] px-5 pb-4 pt-5"
+      dismissible={false}
+      open={Boolean(request)}
+    >
+      {request && (
+        <>
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
+              <Download className="h-4 w-4 text-[hsl(var(--accent))]" />
             </div>
-            <div className="mt-0.5 truncate text-[12px] text-[hsl(var(--muted))]">
-              {request.deviceName || request.deviceId}
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-5 rounded-lg border bg-[hsl(var(--panel-2))] px-4 py-4">
-          <div className="flex items-start gap-3">
-            <FileArchive className="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--muted))]" />
             <div className="min-w-0">
-              <div className="break-words text-[14px] font-medium text-[hsl(var(--text))]">
-                {displayName}
+              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+                {t('fileOffers.title')}
+              </h3>
+              <div className="mt-0.5 truncate text-[12px] text-[hsl(var(--muted))]">
+                {request.deviceName || request.deviceId}
               </div>
-              <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
-                {formatBytes(request.fileSize)}
-                {request.itemCount > 1 ? ` · ${t('files.itemCount', { count: request.itemCount })}` : ''}
-              </div>
-              {request.itemCount > 1 && (
-                <div className="mt-1 text-[11px] text-[hsl(var(--muted))]">
-                  {t('fileOffers.itemSummary', { files: request.fileCount, folders: request.dirCount })}
-                </div>
-              )}
             </div>
           </div>
-        </div>
 
-        <p className="mt-4 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-          {t('fileOffers.description', { name: request.deviceName || request.deviceId })}
-        </p>
-
-        <div className="mt-4">
-          <div className="text-[12px] font-medium text-[hsl(var(--text-secondary))]">{t('fileOffers.destination')}</div>
-          <div className="mt-1.5 flex gap-2">
-            <div className="min-w-0 flex-1 truncate rounded-md border bg-[hsl(var(--panel-2))] px-3 py-2 text-[12px] text-[hsl(var(--text))]" title={destinationPath}>
-              {destinationPath}
+          <div className="mt-4 rounded-lg border bg-[hsl(var(--panel-2))] px-4 py-4">
+            <div className="flex items-start gap-3">
+              <FileArchive className="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--muted))]" />
+              <div className="min-w-0">
+                <div className="break-words text-[14px] font-medium text-[hsl(var(--text))]">
+                  {displayName}
+                </div>
+                <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
+                  {formatBytes(request.fileSize)}
+                  {request.itemCount > 1 ? ` · ${t('files.itemCount', { count: request.itemCount })}` : ''}
+                </div>
+                {request.itemCount > 1 && (
+                  <div className="mt-1 text-[11px] text-[hsl(var(--muted))]">
+                    {t('fileOffers.itemSummary', { files: request.fileCount, folders: request.dirCount })}
+                  </div>
+                )}
+              </div>
             </div>
-            <Button
-              disabled={acting}
-              onClick={async () => {
-                const path = await pickDownloadDirectory()
-                if (path) setDestinationPath(path)
-              }}
-              type="button"
-              variant="secondary"
-            >
-              {t('fileOffers.changeDestination')}
+          </div>
+
+          <p className="mt-4 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+            {t('fileOffers.description', { name: request.deviceName || request.deviceId })}
+          </p>
+
+          <div className="mt-4">
+            <div className="text-[12px] font-medium text-[hsl(var(--text-secondary))]">{t('fileOffers.destination')}</div>
+            <div className="mt-1.5 flex gap-2">
+              <div className="min-w-0 flex-1 truncate rounded-md border bg-[hsl(var(--panel-2))] px-3 py-1.5 text-[12px] text-[hsl(var(--text))]" title={destinationPath}>
+                {destinationPath}
+              </div>
+              <Button
+                disabled={acting}
+                onClick={async () => {
+                  const path = await pickDownloadDirectory()
+                  if (path) setDestinationPath(path)
+                }}
+                type="button"
+                variant="secondary"
+              >
+                {t('fileOffers.changeDestination')}
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <Button disabled={acting} onClick={() => respond(false)} variant="secondary">
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={acting || !destinationPath.trim()} onClick={() => respond(true)} variant="primary">
+              {acting ? t('common.loading') : t('fileOffers.accept')}
             </Button>
           </div>
-        </div>
-
-        <div className="mt-6 flex justify-end gap-2">
-          <Button disabled={acting} onClick={() => respond(false)} variant="secondary">
-            {t('common.cancel')}
-          </Button>
-          <Button disabled={acting || !destinationPath.trim()} onClick={() => respond(true)} variant="primary">
-            {acting ? t('common.loading') : t('fileOffers.accept')}
-          </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </Dialog>
   )
 }

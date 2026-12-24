@@ -1,5 +1,4 @@
 @import '@fontsource-variable/google-sans-flex';
-@import '@fontsource-variable/inter';
 
 @tailwind base;
 @tailwind components;
@@ -8,38 +7,67 @@
 @layer base {
   :root {
     color-scheme: light;
-    --background: 0 0% 97.5%;
+    --ease: cubic-bezier(.2,.8,.2,1);
+    --ease-out: cubic-bezier(.16,1,.3,1);
+    --ease-in: cubic-bezier(.4,0,1,1);
+    --ease-io: cubic-bezier(.4,0,.2,1);
+
+    --background: 220 14.3% 95.9%;
     --panel: 0 0% 100%;
-    --panel-2: 220 6% 95%;
-    --border: 220 6% 90%;
-    --text: 220 14% 10%;
-    --text-secondary: 220 6% 44%;
-    --muted: 220 6% 56%;
-    --accent: 220 14% 10%;
+    --panel-2: 220 17.6% 96.7%;
+    --elev: 0 0% 100%;
+    --selected: 216 10.6% 90.8%;
+    --hover: 210 11.8% 93.3%;
+    --hover-2: 220 15.8% 96.3%;
+    --border: 216 10.2% 90.4%;
+    --border-strong: 214.3 8.9% 84.5%;
+    --text: 214.3 11.5% 12%;
+    --text-secondary: 213.8 8.8% 35.7%;
+    --muted: 214.3 6.4% 56.9%;
+    --accent: 214.3 11.5% 12%;
     --accent-foreground: 0 0% 100%;
-    --danger: 0 60% 54%;
-    --success: 145 40% 46%;
-    --warning: 42 84% 49%;
-    --ring: 220 14% 10%;
-    --sidebar: 220 6% 98%;
+    --accent-hover: 216 8.9% 22%;
+    --danger: 4.6 62.8% 48.4%;
+    --danger-button: 4.6 62.8% 48.4%;
+    --success: 151.7 67.9% 41.6%;
+    --warning: 35.7 100% 34.9%;
+    --ring: 214.3 11.5% 12%;
+    --sidebar: 220 14.3% 95.9%;
+    --seg-on: 0 0% 100%;
+    --gray-dot: 210 9.1% 78.4%;
+    --shadow-pop: 0 8px 28px rgba(16,20,24,.12), 0 1px 3px rgba(16,20,24,.08);
+    --shadow-toast: 0 6px 20px rgba(16,20,24,.09), 0 1px 2px rgba(16,20,24,.06);
+    --backdrop: rgba(20,24,28,.28);
   }
 
   html.dark {
     color-scheme: dark;
-    --background: 220 12% 7%;
-    --panel: 220 10% 10%;
-    --panel-2: 220 8% 14%;
-    --border: 220 8% 18%;
-    --text: 220 10% 93%;
-    --text-secondary: 220 6% 60%;
-    --muted: 220 6% 48%;
-    --accent: 220 10% 93%;
-    --accent-foreground: 0 0% 100%;
-    --danger: 0 55% 58%;
-    --success: 145 35% 50%;
-    --warning: 42 72% 55%;
-    --ring: 220 10% 93%;
-    --sidebar: 220 10% 9%;
+    --background: 216 7.7% 12.7%;
+    --panel: 220 7.3% 16.1%;
+    --panel-2: 214.3 7.2% 19%;
+    --elev: 214.3 7.1% 19.4%;
+    --selected: 214.3 6.7% 20.6%;
+    --hover: 214.3 7.2% 19%;
+    --hover-2: 214.3 7.5% 18.2%;
+    --border: 217.5 7.1% 22%;
+    --border-strong: 213.3 6.5% 27.3%;
+    --text: 216 11.1% 91.2%;
+    --text-secondary: 212.7 7.5% 71.2%;
+    --muted: 212.3 5.4% 52.7%;
+    --accent: 216 11.1% 91.2%;
+    --accent-foreground: 216 7.7% 12.7%;
+    --accent-hover: 0 0% 100%;
+    --danger: 5.3 83.1% 65.3%;
+    --danger-button: 4.8 58.8% 45.7%;
+    --success: 151.1 56.6% 51.2%;
+    --warning: 37.7 74.2% 55.9%;
+    --ring: 216 11.1% 91.2%;
+    --sidebar: 216 7.7% 12.7%;
+    --seg-on: 216 6.8% 29%;
+    --gray-dot: 212.7 5.9% 36.7%;
+    --shadow-pop: 0 10px 32px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.3);
+    --shadow-toast: 0 8px 24px rgba(0,0,0,.4), 0 1px 2px rgba(0,0,0,.3);
+    --backdrop: rgba(0,0,0,.45);
   }
 
   * {
@@ -62,21 +90,17 @@
     transition: background-color 0.3s ease, color 0.3s ease;
     overscroll-behavior: none;
     font-family:
-      -apple-system,
-      BlinkMacSystemFont,
-      'SF Pro Text',
-      'Inter Variable',
+      'Google Sans Flex Variable',
       'Microsoft YaHei UI',
       'PingFang SC',
       system-ui,
       sans-serif;
+    font-variant-numeric: tabular-nums;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-    letter-spacing: -0.01em;
-    line-height: 1.5;
-    font-size: 14px;
+    line-height: 1.55;
+    font-size: 13.5px;
   }
 
   #root {
@@ -112,14 +136,14 @@
   }
 
   .font-google-sans {
-    font-family: 'Google Sans Flex Variable', 'Google Sans', 'Product Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', system-ui, sans-serif;
+    font-family: 'Google Sans Flex Variable', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
   }
 }
 
-/* Refined scrollbar — thin, unobtrusive */
+/* Scrollbar aligned with prototype */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
@@ -127,12 +151,34 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: hsl(var(--border));
-  border-radius: 9999px;
+  background: hsl(var(--border-strong));
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted) / 0.4);
+  background: hsl(var(--muted) / 0.6);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* Sonner toast alignment */
+[data-sonner-toaster] {
+  font-family: inherit;
+}
+
+[data-sonner-toast][data-expanded='false'][data-front='false'] > * {
+  opacity: 0;
+}
+
+/* Switch thumb active stretch */
+.colink-switch:active .colink-switch-input:enabled ~ .colink-switch-thumb {
+  width: 18px;
+}
+
+.colink-switch:active .colink-switch-input:enabled:checked ~ .colink-switch-thumb {
+  left: 15px;
 }
 
 /* Keyframes */
@@ -141,13 +187,26 @@
   to { opacity: 1; }
 }
 
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+
 @keyframes scale-in {
   from { opacity: 0; transform: scale(0.97); }
   to { opacity: 1; transform: scale(1); }
 }
 
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dialog-out {
+  to { opacity: 0; transform: scale(0.98); }
+}
+
 @keyframes slide-up {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -157,15 +216,27 @@
 }
 
 .animate-fade-in {
-  animation: fade-in 0.2s ease-out;
+  animation: fade-in 0.18s ease-out;
+}
+
+.animate-fade-out {
+  animation: fade-out 0.16s ease-in forwards;
 }
 
 .animate-scale-in {
-  animation: scale-in 0.2s ease-out;
+  animation: scale-in 0.28s var(--ease-out);
+}
+
+.animate-dialog-in {
+  animation: dialog-in 0.28s var(--ease-out);
+}
+
+.animate-dialog-out {
+  animation: dialog-out 0.16s var(--ease-in) forwards;
 }
 
 .animate-slide-up {
-  animation: slide-up 0.25s ease-out;
+  animation: slide-up 0.28s var(--ease-out);
 }
 
 .animate-pulse-soft {
@@ -173,23 +244,26 @@
 }
 
 @keyframes page-enter {
-  0% {
+  from {
     opacity: 0;
     transform: translateY(6px);
   }
-  100% {
+  to {
     opacity: 1;
     transform: translateY(0);
   }
 }
 
 .animate-page-enter {
-  animation: page-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: page-enter 0.28s var(--ease-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-page-enter {
-    animation: none;
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 

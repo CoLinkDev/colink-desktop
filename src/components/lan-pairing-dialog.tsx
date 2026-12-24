@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { respondLanPairing } from '../lib/api'
 import type { LanPairingCompleted, LanPairingFailed, LanPairingRequest } from '../lib/types'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 
 export function LanPairingDialog() {
   const { t } = useTranslation()
@@ -81,10 +82,6 @@ export function LanPairingDialog() {
     }
   }, [formatFailure, setCurrentRequest])
 
-  if (!request) {
-    return null
-  }
-
   async function respond(accepted: boolean) {
     if (!request) return
     setActing(true)
@@ -112,54 +109,61 @@ export function LanPairingDialog() {
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 backdrop-blur-sm">
-      <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
-            <ShieldCheck className="h-4 w-4 text-[hsl(var(--accent))]" />
-          </div>
-          <div>
-            <div className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
-              {t('lanPairing.title')}
+    <Dialog
+      backdropClassName="z-[70]"
+      className="w-[384px] px-5 pb-4 pt-5"
+      dismissible={false}
+      open={Boolean(request)}
+    >
+      {request && (
+        <>
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))]">
+              <ShieldCheck className="h-4 w-4 text-[hsl(var(--accent))]" />
             </div>
-            <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">
-              {request.name || request.deviceId}
+            <div>
+              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+                {t('lanPairing.title')}
+              </h3>
+              <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">
+                {request.name || request.deviceId}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="mt-5 rounded-lg border bg-[hsl(var(--panel-2))] px-4 py-4 text-center">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted))]">
-            {t('lanPairing.code')}
+          <div className="mt-4 rounded-lg border bg-[hsl(var(--panel-2))] px-4 py-4 text-center">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted))]">
+              {t('lanPairing.code')}
+            </div>
+            <div className="mt-2 font-mono text-[32px] font-semibold tracking-[0.18em] text-[hsl(var(--text))]">
+              {request.code}
+            </div>
           </div>
-          <div className="mt-2 font-mono text-[32px] font-semibold tracking-[0.18em] text-[hsl(var(--text))]">
-            {request.code}
-          </div>
-        </div>
 
-        <p className="mt-4 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-          {request.error || (waiting ? t('lanPairing.waiting') : t('lanPairing.description'))}
-        </p>
+          <p className="mt-4 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+            {request.error || (waiting ? t('lanPairing.waiting') : t('lanPairing.description'))}
+          </p>
 
-        <div className="mt-6 flex justify-end gap-2">
-          {request.error ? (
-            <Button onClick={() => setCurrentRequest(null)} variant="primary">
-              {t('common.close')}
-            </Button>
-          ) : (
-            <>
-              <Button disabled={acting || waiting} onClick={() => respond(false)} variant="secondary">
-                {request.initiatedLocally ? t('common.cancel') : t('lanPairing.reject')}
+          <div className="mt-5 flex items-center justify-end gap-2">
+            {request.error ? (
+              <Button onClick={() => setCurrentRequest(null)} variant="primary">
+                {t('common.close')}
               </Button>
-              {!request.initiatedLocally && (
-                <Button disabled={acting || waiting} onClick={() => respond(true)} variant="primary">
-                  {waiting ? t('common.loading') : t('lanPairing.accept')}
+            ) : (
+              <>
+                <Button disabled={acting || waiting} onClick={() => respond(false)} variant="secondary">
+                  {request.initiatedLocally ? t('common.cancel') : t('lanPairing.reject')}
                 </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+                {!request.initiatedLocally && (
+                  <Button disabled={acting || waiting} onClick={() => respond(true)} variant="primary">
+                    {waiting ? t('common.loading') : t('lanPairing.accept')}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </Dialog>
   )
 }

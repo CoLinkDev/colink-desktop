@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from './confirm-dialog'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 import { Input } from './ui/input'
 import { Select } from './ui/select'
 import { useAppState } from '../hooks/use-app-state'
@@ -478,21 +479,16 @@ export function TrafficMonitorModal({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm animate-fade-in"
-      onClick={onClose}
+  return (
+    <Dialog
+      className="flex h-[85vh] w-[1152px] max-w-[calc(100vw-48px)] flex-col overflow-hidden p-5"
+      closeOnBackdrop
+      closeOnEscape={false}
+      onClose={onClose}
+      open
     >
-      <div
-        aria-modal="true"
-        className="flex h-[85vh] w-full max-w-6xl flex-col rounded-xl border bg-[hsl(var(--background))] p-5 shadow-2xl animate-scale-in"
-        onClick={(event) => event.stopPropagation()}
-        role="dialog"
-      >
-        <TrafficMonitorView mode="modal" onClose={onClose} />
-      </div>
-    </div>,
-    document.body,
+      <TrafficMonitorView mode="modal" onClose={onClose} />
+    </Dialog>
   )
 }
 

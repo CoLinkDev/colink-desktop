@@ -7,10 +7,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
-          '-apple-system',
-          'BlinkMacSystemFont',
-          '"SF Pro Text"',
-          'Inter',
+          '"Google Sans Flex Variable"',
           '"Microsoft YaHei UI"',
           '"PingFang SC"',
           'system-ui',

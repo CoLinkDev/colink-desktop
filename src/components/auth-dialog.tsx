@@ -1,6 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -11,6 +10,7 @@ import { hasProtocolCode, isNetworkError } from '../lib/command-error'
 import { getSavedLogin, saveSavedLogin } from '../lib/api'
 import { DEFAULT_SERVER_URL, normalizeServerUrl } from '../lib/server-url'
 import { Button } from './ui/button'
+import { Dialog } from './ui/dialog'
 import { Input } from './ui/input'
 
 interface AuthDialogProps {
@@ -116,10 +116,6 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     setServerUrl(value)
   }
 
-  if (!open) {
-    return null
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting || credentialsLoading) return
@@ -188,17 +184,16 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     }
   }
 
-  return createPortal(
+  return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
-      <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
+      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={open}>
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</div>
+            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
             <p className="mt-1 text-[12px] text-[hsl(var(--muted))]">{t('auth.subtitle')}</p>
           </div>
           <button
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
             disabled={submitting}
             onClick={onClose}
             title={t('common.close')}
@@ -363,7 +358,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
               </label>
           </fieldset>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="mt-5 flex items-center justify-end gap-2 pt-2">
             <Button disabled={submitting} onClick={onClose} type="button" variant="secondary">
               {t('common.cancel')}
             </Button>
@@ -378,24 +373,23 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
             </Button>
           </div>
         </form>
-      </div>
-    </div>
-    {deviceLimitOpen && (
-      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in">
-        <div className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in">
-          <div className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">
-            {t('auth.deviceLimitReached')}
-          </div>
-          <div className="mt-6 flex justify-end">
-            <Button onClick={() => setDeviceLimitOpen(false)} variant="primary">
-              {t('common.confirm')}
-            </Button>
-          </div>
+      </Dialog>
+      <Dialog
+        backdropClassName="z-[60]"
+        className="w-[384px] px-5 pb-4 pt-5"
+        dismissible={false}
+        open={open && deviceLimitOpen}
+      >
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+          {t('auth.deviceLimitReached')}
+        </h3>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button onClick={() => setDeviceLimitOpen(false)} variant="primary">
+            {t('common.confirm')}
+          </Button>
         </div>
-      </div>
-    )}
-    </>,
-    document.body,
+      </Dialog>
+    </>
   )
 }
 
