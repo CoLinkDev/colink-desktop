@@ -63,6 +63,7 @@ const resources = {
         addDevice: '添加设备',
         loginHint: '登录后可连接其他网络中的设备',
         networkUnavailable: '网络不可用',
+        pairingCandidates: '{{count}} 台设备可配对',
       },
       tabs: {
         transfers: '收发',
@@ -175,6 +176,8 @@ const resources = {
       },
       terminal: {
         connect: '连接',
+        notConnectedTitle: '终端未连接',
+        connectDescription: '连接后将在 {{name}} 上打开一个终端会话。',
         connecting: '正在连接…',
         connected: '已连接',
         disconnected: '未连接',
@@ -511,8 +514,9 @@ const resources = {
         title: '音乐源',
         description: '配置桌面端读取正在播放信息时使用的音乐源顺序。',
         ncmHelpTitle: '网易云音乐配置',
-        ncmHelpMessage: 'CoLink 通过网易云音乐的远程调试接口读取播放信息。启动网易云音乐时，必须添加 <code>--remote-debugging-port=9223</code> 参数。\n\n适用于 Windows 的简单配置步骤：\n1. 完全退出网易云音乐，并确认系统托盘中没有仍在运行的网易云音乐进程。\n2. 创建现有网易云音乐快捷方式的副本。若快捷方式位于开始菜单，请搜索“网易云音乐”，右键选择“打开文件所在的位置”，然后将快捷方式复制到桌面；若快捷方式位于桌面，复制该快捷方式并在桌面上直接粘贴。\n3. 右键该快捷方式副本，选择“属性”，在“目标”字段末尾添加一个空格及 <code>--remote-debugging-port=9223</code>，然后保存更改。\n4. 将快捷方式副本重命名为“网易云音乐（Debug）”（或任何名字）。后续请通过该快捷方式启动网易云音乐。\n5. 如需固定该入口，请固定新创建的快捷方式。Windows 11 用户可右键选择“显示更多选项”，然后选择“固定到开始屏幕”或“固定到任务栏”。请勿固定原始快捷方式，否则启动参数不会生效。',
-        ncmHelpMessageMac: 'CoLink 通过网易云音乐的远程调试接口读取播放信息。启动网易云音乐时，必须添加 <code>--remote-debugging-port=9223</code> 参数。\n\n适用于 macOS 的配置步骤：\n1. 完全退出网易云音乐（在网易云音乐位于前台时按 ⌘Q）。\n2. 打开“终端”，运行 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>。\n3. 以后每次都请用这条命令启动网易云音乐。从程序坞或访达启动时，启动参数不会生效。',
+        ncmHelpLink: '配置说明',
+        ncmHelpMessage: 'CoLink 通过网易云音乐的远程调试接口读取播放信息，需要用 <code>--remote-debugging-port=9223</code> 参数启动网易云音乐。\n\n1. 完全退出网易云音乐，包括系统托盘中的进程。\n2. 复制一份网易云音乐的快捷方式，右键选择“属性”，在“目标”末尾加一个空格和 <code>--remote-debugging-port=9223</code>，然后保存。\n3. 以后通过这个快捷方式启动。如需固定到开始屏幕或任务栏，请固定这个新快捷方式。',
+        ncmHelpMessageMac: 'CoLink 通过网易云音乐的远程调试接口读取播放信息，需要用 <code>--remote-debugging-port=9223</code> 参数启动网易云音乐。\n\n1. 按 ⌘Q 完全退出网易云音乐。\n2. 在“终端”中运行 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>。\n3. 以后都用这条命令启动。从程序坞或访达启动时，参数不会生效。',
         unsupportedSystem: '不支持当前系统',
         empty: '暂无可用音乐源',
         providers: {
@@ -889,6 +893,7 @@ const resources = {
         addDevice: 'Add Device',
         loginHint: 'Sign in to connect devices on other networks.',
         networkUnavailable: 'Network unavailable',
+        pairingCandidates: '{{count}} device(s) available to pair',
       },
       tabs: {
         transfers: 'Transfers',
@@ -1001,6 +1006,8 @@ const resources = {
       },
       terminal: {
         connect: 'Connect',
+        notConnectedTitle: 'Terminal not connected',
+        connectDescription: 'Connecting will open a terminal session on {{name}}.',
         connecting: 'Connecting…',
         connected: 'Connected',
         disconnected: 'Disconnected',
@@ -1340,8 +1347,9 @@ const resources = {
         title: 'Music Providers',
         description: 'Configure the provider order used to read desktop now-playing information.',
         ncmHelpTitle: 'NetEase Cloud Music setup',
-        ncmHelpMessage: 'CoLink reads playback information through the NetEase Cloud Music remote debugging interface. NetEase Cloud Music must be started with the <code>--remote-debugging-port=9223</code> argument.\n\nSimple setup steps for Windows:\n1. Fully exit NetEase Cloud Music and confirm that no NetEase Cloud Music process remains in the system tray.\n2. Create a copy of an existing NetEase Cloud Music shortcut. If the shortcut is in the Start menu, search for “NetEase Cloud Music”, right-click it, select “Open file location”, and copy the shortcut to the desktop. If it is already on the desktop, copy and paste it there.\n3. Right-click the shortcut copy and select “Properties”. In the “Target” field, append a space followed by <code>--remote-debugging-port=9223</code>, then save the changes.\n4. Rename the shortcut copy to “NetEase Cloud Music (Debug)” (or any name you prefer). Use this shortcut to start NetEase Cloud Music from now on.\n5. To keep this entry readily available, pin the newly created shortcut. On Windows 11, right-click it, select “Show more options”, then choose “Pin to Start” or “Pin to taskbar”. Do not pin the original shortcut, because the startup argument will not be applied.',
-        ncmHelpMessageMac: 'CoLink reads playback information through the NetEase Cloud Music remote debugging interface. NetEase Cloud Music must be started with the <code>--remote-debugging-port=9223</code> argument.\n\nSetup steps for macOS:\n1. Fully quit NetEase Cloud Music (press ⌘Q while it is in front).\n2. Open Terminal and run <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>.\n3. Start NetEase Cloud Music with this command every time. Starting it from the Dock or Finder does not apply the argument.',
+        ncmHelpLink: 'Setup guide',
+        ncmHelpMessage: 'CoLink reads playback info through NetEase Cloud Music’s remote debugging interface, which requires starting it with <code>--remote-debugging-port=9223</code>.\n\n1. Fully exit NetEase Cloud Music, including from the system tray.\n2. Copy the NetEase Cloud Music shortcut, right-click it, choose “Properties”, append a space and <code>--remote-debugging-port=9223</code> to “Target”, and save.\n3. Launch it using this shortcut from now on. If you pin it to Start or the taskbar, pin the new shortcut.',
+        ncmHelpMessageMac: 'CoLink reads playback info through NetEase Cloud Music’s remote debugging interface, which requires starting it with <code>--remote-debugging-port=9223</code>.\n\n1. Press ⌘Q to fully quit NetEase Cloud Music.\n2. Run <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> in Terminal.\n3. Launch it with this command from now on. The argument will not apply when launched from the Dock or Finder.',
         unsupportedSystem: 'Unsupported on this system',
         empty: 'No music providers available',
         providers: {
@@ -1718,6 +1726,7 @@ const resources = {
         addDevice: '新增裝置',
         loginHint: '登入後可連線至其他網路中的裝置',
         networkUnavailable: '網路無法使用',
+        pairingCandidates: '{{count}} 台裝置可配對',
       },
       tabs: {
         transfers: '收發',
@@ -1830,6 +1839,8 @@ const resources = {
       },
       terminal: {
         connect: '連線',
+        notConnectedTitle: '終端機未連線',
+        connectDescription: '連線後將在 {{name}} 上開啟終端機工作階段。',
         connecting: '正在連線…',
         connected: '已連線',
         disconnected: '未連線',
@@ -2166,8 +2177,9 @@ const resources = {
         title: '音樂源',
         description: '設定桌面端讀取正在播放資訊時使用的音樂源順序。',
         ncmHelpTitle: '網易雲音樂設定',
-        ncmHelpMessage: 'CoLink 透過網易雲音樂的遠端偵錯介面讀取播放資訊。啟動網易雲音樂時，必須加入 <code>--remote-debugging-port=9223</code> 參數。\n\n適用於 Windows 的簡易設定步驟：\n1. 完全結束網易雲音樂，並確認系統匣中沒有仍在執行的網易雲音樂程序。\n2. 建立現有網易雲音樂捷徑的副本。若捷徑位於開始功能表，請搜尋「網易雲音樂」，按一下滑鼠右鍵並選擇「開啟檔案位置」，再將捷徑複製到桌面；若捷徑已位於桌面，請直接複製並貼到桌面。\n3. 在捷徑副本上按一下滑鼠右鍵並選擇「內容」，於「目標」欄位末尾加入一個空格及 <code>--remote-debugging-port=9223</code>，然後儲存變更。\n4. 將捷徑副本重新命名為「網易雲音樂（Debug）」（或任何名稱）。後續請透過此捷徑啟動網易雲音樂。\n5. 如需固定此入口，請固定新建立的捷徑。Windows 11 使用者可按一下滑鼠右鍵，選擇「顯示其他選項」，再選擇「釘選到開始畫面」或「釘選到工作列」。請勿固定原始捷徑，否則啟動參數不會生效。',
-        ncmHelpMessageMac: 'CoLink 透過網易雲音樂的遠端偵錯介面讀取播放資訊。啟動網易雲音樂時，必須加入 <code>--remote-debugging-port=9223</code> 參數。\n\n適用於 macOS 的設定步驟：\n1. 完全結束網易雲音樂（在網易雲音樂位於前景時按下 ⌘Q）。\n2. 打開「終端機」，執行 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>。\n3. 之後每次都請使用這條指令啟動網易雲音樂。從 Dock 或 Finder 啟動時，啟動參數不會生效。',
+        ncmHelpLink: '設定說明',
+        ncmHelpMessage: 'CoLink 透過網易雲音樂的遠端偵錯介面讀取播放資訊，需要以 <code>--remote-debugging-port=9223</code> 參數啟動網易雲音樂。\n\n1. 完全結束網易雲音樂，包括系統匣中的程序。\n2. 複製一份網易雲音樂的捷徑，按右鍵選擇「內容」，在「目標」末尾加上一個空格和 <code>--remote-debugging-port=9223</code>，然後儲存。\n3. 之後請透過這個捷徑啟動。如需釘選到開始畫面或工作列，請釘選這個新捷徑。',
+        ncmHelpMessageMac: 'CoLink 透過網易雲音樂的遠端偵錯介面讀取播放資訊，需要以 <code>--remote-debugging-port=9223</code> 參數啟動網易雲音樂。\n\n1. 按 ⌘Q 完全結束網易雲音樂。\n2. 在「終端機」中執行 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>。\n3. 之後都請使用這條指令啟動。從 Dock 或 Finder 啟動時，參數不會生效。',
         unsupportedSystem: '不支援目前系統',
         empty: '暫無可用音樂源',
         providers: {
@@ -2544,6 +2556,7 @@ const resources = {
         addDevice: 'デバイスを追加',
         loginHint: 'サインインすると他のネットワーク上のデバイスにも接続できます。',
         networkUnavailable: 'ネットワークを利用できません',
+        pairingCandidates: '{{count}} 台のデバイスがペアリング可能',
       },
       tabs: {
         transfers: '送受信',
@@ -2656,6 +2669,8 @@ const resources = {
       },
       terminal: {
         connect: '接続',
+        notConnectedTitle: 'ターミナル未接続',
+        connectDescription: '接続すると {{name}} 上でターミナルセッションが開きます。',
         connecting: '接続中…',
         connected: '接続済み',
         disconnected: '未接続',
@@ -2992,8 +3007,9 @@ const resources = {
         title: '音楽プロバイダー',
         description: 'デスクトップの再生中情報を読み取る音楽ソースの順序を設定します。',
         ncmHelpTitle: 'NetEase Cloud Music の設定',
-        ncmHelpMessage: 'CoLink は NetEase Cloud Music のリモートデバッグインターフェースを通じて再生情報を取得します。NetEase Cloud Music を起動する際は、<code>--remote-debugging-port=9223</code> 引数を追加する必要があります。\n\nWindows での簡単な設定手順：\n1. NetEase Cloud Music を完全に終了し、システムトレイにもプロセスが残っていないことを確認します。\n2. 既存の NetEase Cloud Music ショートカットを複製します。スタートメニューにある場合は「NetEase Cloud Music」を検索し、右クリックして「ファイルの場所を開く」を選択してから、ショートカットをデスクトップへコピーします。デスクトップにある場合は、その場でコピーして貼り付けます。\n3. 複製したショートカットを右クリックして「プロパティ」を開き、「リンク先」欄の末尾に半角スペースと <code>--remote-debugging-port=9223</code> を追加して保存します。\n4. ショートカットを「NetEase Cloud Music（Debug）」（または任意の名前）に変更します。以後はこのショートカットから NetEase Cloud Music を起動してください。\n5. 常用する場合は、新しく作成したショートカットをピン留めしてください。Windows 11 では右クリックして「その他のオプションを表示」を選び、「スタートにピン留めする」または「タスク バーにピン留めする」を選択します。起動引数が適用されないため、元のショートカットはピン留めしないでください。',
-        ncmHelpMessageMac: 'CoLink は NetEase Cloud Music のリモートデバッグインターフェースを通じて再生情報を取得します。NetEase Cloud Music を起動する際は、<code>--remote-debugging-port=9223</code> 引数を追加する必要があります。\n\nmacOS での設定手順：\n1. NetEase Cloud Music を完全に終了します（前面にある状態で ⌘Q を押します）。\n2. 「ターミナル」を開き、<code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> を実行します。\n3. 以後は毎回このコマンドで NetEase Cloud Music を起動してください。Dock や Finder から起動した場合、起動引数は適用されません。',
+        ncmHelpLink: '設定手順',
+        ncmHelpMessage: 'CoLink は NetEase Cloud Music のリモートデバッグインターフェースから再生情報を取得します。起動時に <code>--remote-debugging-port=9223</code> を指定する必要があります。\n\n1. システムトレイのプロセスを含め、NetEase Cloud Music を完全に終了します。\n2. ショートカットを複製し、右クリックして「プロパティ」を開き、「リンク先」の末尾に半角スペースと <code>--remote-debugging-port=9223</code> を追加して保存します。\n3. 以降は作成したショートカットから起動してください。スタートメニューやタスクバーにピン留めする場合も新しいショートカットを使用してください。',
+        ncmHelpMessageMac: 'CoLink は NetEase Cloud Music のリモートデバッグインターフェースから再生情報を取得します。起動時に <code>--remote-debugging-port=9223</code> を指定する必要があります。\n\n1. ⌘Q を押して NetEase Cloud Music を完全に終了します。\n2. 「ターミナル」で <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> を実行します。\n3. 以降は毎回このコマンドで起動してください。Dock や Finder から起動すると引数は適用されません。',
         unsupportedSystem: 'このシステムでは非対応',
         empty: '利用可能な音楽プロバイダーがありません',
         providers: {
@@ -3370,6 +3386,7 @@ const resources = {
         addDevice: '기기 추가',
         loginHint: '로그인하면 다른 네트워크의 기기에도 연결할 수 있습니다.',
         networkUnavailable: '네트워크를 사용할 수 없음',
+        pairingCandidates: '페어링 가능한 기기 {{count}}대',
       },
       tabs: {
         transfers: '전송',
@@ -3482,6 +3499,8 @@ const resources = {
       },
       terminal: {
         connect: '연결',
+        notConnectedTitle: '터미널이 연결되지 않음',
+        connectDescription: '연결하면 {{name}}에서 터미널 세션이 열립니다.',
         connecting: '연결 중…',
         connected: '연결됨',
         disconnected: '연결 끊김',
@@ -3818,8 +3837,9 @@ const resources = {
         title: '음악 제공자',
         description: '데스크톱 재생 정보를 읽을 때 사용할 음악 소스 순서를 설정합니다.',
         ncmHelpTitle: 'NetEase Cloud Music 설정',
-        ncmHelpMessage: 'CoLink는 NetEase Cloud Music의 원격 디버깅 인터페이스를 통해 재생 정보를 읽습니다. NetEase Cloud Music을 시작할 때 <code>--remote-debugging-port=9223</code> 인수를 추가해야 합니다.\n\nWindows 간단 설정 절차:\n1. NetEase Cloud Music을 완전히 종료하고 시스템 트레이에도 실행 중인 프로세스가 남아 있지 않은지 확인합니다.\n2. 기존 NetEase Cloud Music 바로 가기의 복사본을 만듭니다. 시작 메뉴에 있는 경우 “NetEase Cloud Music”을 검색하고 마우스 오른쪽 버튼으로 클릭한 다음 “파일 위치 열기”를 선택하여 바로 가기를 바탕 화면에 복사합니다. 이미 바탕 화면에 있다면 해당 바로 가기를 복사하여 바탕 화면에 붙여넣습니다.\n3. 복사한 바로 가기를 마우스 오른쪽 버튼으로 클릭하고 “속성”을 선택합니다. “대상” 필드 끝에 공백 하나와 <code>--remote-debugging-port=9223</code>을 추가한 후 변경 사항을 저장합니다.\n4. 바로 가기 복사본의 이름을 “NetEase Cloud Music (Debug)” 또는 원하는 이름으로 변경합니다. 이후에는 이 바로 가기를 통해 NetEase Cloud Music을 시작하십시오.\n5. 이 실행 항목을 고정하려면 새로 만든 바로 가기를 고정하십시오. Windows 11에서는 마우스 오른쪽 버튼으로 클릭하고 “더 많은 옵션 표시”를 선택한 다음 “시작 화면에 고정” 또는 “작업 표시줄에 고정”을 선택합니다. 시작 인수가 적용되지 않으므로 원래 바로 가기는 고정하지 마십시오.',
-        ncmHelpMessageMac: 'CoLink는 NetEase Cloud Music의 원격 디버깅 인터페이스를 통해 재생 정보를 읽습니다. NetEase Cloud Music을 시작할 때 <code>--remote-debugging-port=9223</code> 인수를 추가해야 합니다.\n\nmacOS 설정 절차:\n1. NetEase Cloud Music을 완전히 종료합니다(앱이 앞에 있을 때 ⌘Q를 누릅니다).\n2. “터미널”을 열고 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>을 실행합니다.\n3. 이후에는 매번 이 명령으로 NetEase Cloud Music을 시작하십시오. Dock이나 Finder에서 시작하면 시작 인수가 적용되지 않습니다.',
+        ncmHelpLink: '설정 안내',
+        ncmHelpMessage: 'CoLink는 NetEase Cloud Music의 원격 디버깅 인터페이스를 통해 재생 정보를 읽으며, <code>--remote-debugging-port=9223</code> 인수로 실행해야 합니다.\n\n1. 시스템 트레이의 프로세스를 포함해 NetEase Cloud Music을 완전히 종료합니다.\n2. 바로 가기를 복사해 마우스 오른쪽 버튼으로 클릭한 뒤 “속성”에서 “대상” 끝에 공백 하나와 <code>--remote-debugging-port=9223</code>을 추가하고 저장합니다.\n3. 이후에는 이 새 바로 가기로 실행하십시오. 시작 화면이나 작업 표시줄에 고정할 때도 새 바로 가기를 고정하십시오.',
+        ncmHelpMessageMac: 'CoLink는 NetEase Cloud Music의 원격 디버깅 인터페이스를 통해 재생 정보를 읽으며, <code>--remote-debugging-port=9223</code> 인수로 실행해야 합니다.\n\n1. ⌘Q를 눌러 NetEase Cloud Music을 완전히 종료합니다.\n2. “터미널”에서 <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>을 실행합니다.\n3. 이후에는 항상 이 명령으로 실행하십시오. Dock이나 Finder에서 실행하면 인수가 적용되지 않습니다.',
         unsupportedSystem: '현재 시스템에서 지원되지 않음',
         empty: '사용 가능한 음악 제공자가 없습니다',
         providers: {
@@ -4196,6 +4216,7 @@ const resources = {
         addDevice: 'Añadir dispositivo',
         loginHint: 'Inicie sesión para conectar dispositivos de otras redes.',
         networkUnavailable: 'Red no disponible',
+        pairingCandidates: '{{count}} dispositivo(s) disponibles para emparejar',
       },
       tabs: {
         transfers: 'Transferencias',
@@ -4308,6 +4329,8 @@ const resources = {
       },
       terminal: {
         connect: 'Conectar',
+        notConnectedTitle: 'Terminal no conectada',
+        connectDescription: 'Al conectarse se abrirá una sesión de terminal en {{name}}.',
         connecting: 'Conectando…',
         connected: 'Conectado',
         disconnected: 'Desconectado',
@@ -4647,8 +4670,9 @@ const resources = {
         title: 'Proveedores de música',
         description: 'Configura el orden de fuentes usado para leer la reproducción actual del escritorio.',
         ncmHelpTitle: 'Configuración de NetEase Cloud Music',
-        ncmHelpMessage: 'CoLink obtiene la información de reproducción mediante la interfaz de depuración remota de NetEase Cloud Music. Al iniciar NetEase Cloud Music, es necesario añadir el argumento <code>--remote-debugging-port=9223</code>.\n\nConfiguración sencilla para Windows:\n1. Cierra NetEase Cloud Music por completo y comprueba que no quede ningún proceso en la bandeja del sistema.\n2. Crea una copia de un acceso directo existente de NetEase Cloud Music. Si está en el menú Inicio, busca “NetEase Cloud Music”, haz clic con el botón derecho, selecciona “Abrir ubicación del archivo” y copia el acceso directo al escritorio. Si ya está en el escritorio, cópialo y pégalo allí.\n3. Haz clic con el botón derecho en la copia y selecciona “Propiedades”. En el campo “Destino”, añade al final un espacio seguido de <code>--remote-debugging-port=9223</code> y guarda los cambios.\n4. Cambia el nombre de la copia a “NetEase Cloud Music (Debug)” o al nombre que prefieras. A partir de entonces, inicia NetEase Cloud Music mediante este acceso directo.\n5. Para mantener esta entrada accesible, fija el acceso directo nuevo. En Windows 11, haz clic con el botón derecho, selecciona “Mostrar más opciones” y, a continuación, “Anclar a Inicio” o “Anclar a la barra de tareas”. No fijes el acceso directo original, ya que el argumento de inicio no se aplicará.',
-        ncmHelpMessageMac: 'CoLink obtiene la información de reproducción mediante la interfaz de depuración remota de NetEase Cloud Music. Al iniciar NetEase Cloud Music, es necesario añadir el argumento <code>--remote-debugging-port=9223</code>.\n\nConfiguración para macOS:\n1. Cierra NetEase Cloud Music por completo (pulsa ⌘Q con la app en primer plano).\n2. Abre Terminal y ejecuta <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>.\n3. Inicia NetEase Cloud Music siempre con este comando. Si lo abres desde el Dock o el Finder, el argumento de inicio no se aplicará.',
+        ncmHelpLink: 'Guía de configuración',
+        ncmHelpMessage: 'CoLink lee la información de reproducción mediante la interfaz de depuración remota de NetEase Cloud Music, por lo que debe iniciarse con <code>--remote-debugging-port=9223</code>.\n\n1. Cierre NetEase Cloud Music por completo, incluido el proceso en la bandeja del sistema.\n2. Copie el acceso directo de NetEase Cloud Music, haga clic derecho, abra “Propiedades”, añada un espacio y <code>--remote-debugging-port=9223</code> al final de “Destino” y guarde.\n3. A partir de ahora inícielo desde este nuevo acceso directo. Si lo ancla a Inicio o a la barra de tareas, ancle el nuevo acceso directo.',
+        ncmHelpMessageMac: 'CoLink lee la información de reproducción mediante la interfaz de depuración remota de NetEase Cloud Music, por lo que debe iniciarse con <code>--remote-debugging-port=9223</code>.\n\n1. Pulse ⌘Q para cerrar NetEase Cloud Music por completo.\n2. Ejecute <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> en Terminal.\n3. A partir de ahora inícielo siempre con este comando. Si lo abre desde el Dock o Finder, el argumento no se aplicará.',
         unsupportedSystem: 'No compatible con este sistema',
         empty: 'No hay proveedores de música disponibles',
         providers: {
@@ -5025,6 +5049,7 @@ const resources = {
         addDevice: 'Gerät hinzufügen',
         loginHint: 'Melden Sie sich an, um Geräte in anderen Netzwerken zu verbinden.',
         networkUnavailable: 'Netzwerk nicht verfügbar',
+        pairingCandidates: '{{count}} Gerät(e) zum Koppeln verfügbar',
       },
       tabs: {
         transfers: 'Übertragung',
@@ -5137,6 +5162,8 @@ const resources = {
       },
       terminal: {
         connect: 'Verbinden',
+        notConnectedTitle: 'Terminal nicht verbunden',
+        connectDescription: 'Beim Verbinden wird eine Terminalsitzung auf {{name}} geöffnet.',
         connecting: 'Verbindung wird hergestellt…',
         connected: 'Verbunden',
         disconnected: 'Nicht verbunden',
@@ -5476,8 +5503,9 @@ const resources = {
         title: 'Musikanbieter',
         description: 'Konfigurieren Sie die Reihenfolge der Quellen für Desktop-Wiedergabeinformationen.',
         ncmHelpTitle: 'NetEase Cloud Music einrichten',
-        ncmHelpMessage: 'CoLink liest Wiedergabeinformationen über die Remote-Debugging-Schnittstelle von NetEase Cloud Music. NetEase Cloud Music muss mit dem Argument <code>--remote-debugging-port=9223</code> gestartet werden.\n\nEinfache Einrichtung unter Windows:\n1. Beenden Sie NetEase Cloud Music vollständig und stellen Sie sicher, dass auch im Infobereich kein Prozess mehr ausgeführt wird.\n2. Erstellen Sie eine Kopie einer vorhandenen NetEase-Cloud-Music-Verknüpfung. Befindet sie sich im Startmenü, suchen Sie nach „NetEase Cloud Music“, klicken Sie mit der rechten Maustaste darauf, wählen Sie „Dateispeicherort öffnen“ und kopieren Sie die Verknüpfung auf den Desktop. Befindet sie sich bereits auf dem Desktop, kopieren Sie sie dort und fügen Sie sie wieder ein.\n3. Klicken Sie mit der rechten Maustaste auf die Kopie und wählen Sie „Eigenschaften“. Ergänzen Sie im Feld „Ziel“ am Ende ein Leerzeichen und <code>--remote-debugging-port=9223</code> und speichern Sie die Änderung.\n4. Benennen Sie die Kopie in „NetEase Cloud Music (Debug)“ oder einen beliebigen Namen um. Starten Sie NetEase Cloud Music künftig über diese Verknüpfung.\n5. Um diesen Eintrag dauerhaft verfügbar zu halten, heften Sie die neu erstellte Verknüpfung an. Unter Windows 11 wählen Sie nach einem Rechtsklick „Weitere Optionen anzeigen“ und anschließend „An Start anheften“ oder „An Taskleiste anheften“. Heften Sie nicht die ursprüngliche Verknüpfung an, da das Startargument sonst nicht angewendet wird.',
-        ncmHelpMessageMac: 'CoLink liest Wiedergabeinformationen über die Remote-Debugging-Schnittstelle von NetEase Cloud Music. NetEase Cloud Music muss mit dem Argument <code>--remote-debugging-port=9223</code> gestartet werden.\n\nEinrichtung unter macOS:\n1. Beenden Sie NetEase Cloud Music vollständig (drücken Sie ⌘Q, während die App im Vordergrund ist).\n2. Öffnen Sie das Terminal und führen Sie <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> aus.\n3. Starten Sie NetEase Cloud Music künftig immer mit diesem Befehl. Beim Start über das Dock oder den Finder wird das Startargument nicht angewendet.',
+        ncmHelpLink: 'Einrichtungshinweise',
+        ncmHelpMessage: 'CoLink liest Wiedergabeinformationen über die Remote-Debugging-Schnittstelle von NetEase Cloud Music und erfordert den Start mit <code>--remote-debugging-port=9223</code>.\n\n1. Beenden Sie NetEase Cloud Music vollständig, einschließlich des Prozesses im Infobereich.\n2. Kopieren Sie die Verknüpfung von NetEase Cloud Music, öffnen Sie per Rechtsklick „Eigenschaften“, hängen Sie am Ende von „Ziel“ ein Leerzeichen und <code>--remote-debugging-port=9223</code> an und speichern Sie.\n3. Starten Sie es künftig über diese neue Verknüpfung. Wenn Sie sie an Start oder Taskleiste anheften, heften Sie die neue Verknüpfung an.',
+        ncmHelpMessageMac: 'CoLink liest Wiedergabeinformationen über die Remote-Debugging-Schnittstelle von NetEase Cloud Music und erfordert den Start mit <code>--remote-debugging-port=9223</code>.\n\n1. Drücken Sie ⌘Q, um NetEase Cloud Music vollständig zu beenden.\n2. Führen Sie im Terminal <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> aus.\n3. Starten Sie es künftig immer mit diesem Befehl. Beim Start über das Dock oder den Finder wird das Argument nicht übernommen.',
         unsupportedSystem: 'Auf diesem System nicht unterstützt',
         empty: 'Keine Musikanbieter verfügbar',
         providers: {
@@ -5854,6 +5882,7 @@ const resources = {
         addDevice: 'Добавить устройство',
         loginHint: 'Войдите, чтобы подключаться к устройствам в других сетях.',
         networkUnavailable: 'Сеть недоступна',
+        pairingCandidates: 'Доступно устройств для сопряжения: {{count}}',
       },
       tabs: {
         transfers: 'Передача',
@@ -5966,6 +5995,8 @@ const resources = {
       },
       terminal: {
         connect: 'Подключиться',
+        notConnectedTitle: 'Терминал не подключён',
+        connectDescription: 'После подключения откроется сеанс терминала на {{name}}.',
         connecting: 'Подключение…',
         connected: 'Подключено',
         disconnected: 'Не подключено',
@@ -6311,8 +6342,9 @@ const resources = {
         title: 'Музыкальные провайдеры',
         description: 'Настройте порядок источников для чтения информации о текущем воспроизведении.',
         ncmHelpTitle: 'Настройка NetEase Cloud Music',
-        ncmHelpMessage: 'CoLink получает сведения о воспроизведении через интерфейс удалённой отладки NetEase Cloud Music. При запуске NetEase Cloud Music необходимо добавить аргумент <code>--remote-debugging-port=9223</code>.\n\nПростая настройка для Windows:\n1. Полностью закройте NetEase Cloud Music и убедитесь, что в области уведомлений не осталось запущенного процесса приложения.\n2. Создайте копию существующего ярлыка NetEase Cloud Music. Если ярлык находится в меню «Пуск», найдите NetEase Cloud Music, щёлкните правой кнопкой мыши, выберите «Перейти к расположению файла» и скопируйте ярлык на рабочий стол. Если ярлык уже находится на рабочем столе, скопируйте и вставьте его там же.\n3. Щёлкните правой кнопкой мыши копию ярлыка и выберите «Свойства». В конце поля «Объект» добавьте пробел и <code>--remote-debugging-port=9223</code>, затем сохраните изменения.\n4. Переименуйте копию ярлыка в «NetEase Cloud Music (Debug)» или выберите любое другое имя. В дальнейшем запускайте NetEase Cloud Music с помощью этого ярлыка.\n5. Чтобы закрепить этот способ запуска, закрепите новый ярлык. В Windows 11 щёлкните его правой кнопкой мыши, выберите «Показать дополнительные параметры», затем «Закрепить на начальном экране» или «Закрепить на панели задач». Не закрепляйте исходный ярлык, иначе аргумент запуска применяться не будет.',
-        ncmHelpMessageMac: 'CoLink получает сведения о воспроизведении через интерфейс удалённой отладки NetEase Cloud Music. При запуске NetEase Cloud Music необходимо добавить аргумент <code>--remote-debugging-port=9223</code>.\n\nНастройка для macOS:\n1. Полностью закройте NetEase Cloud Music (нажмите ⌘Q, когда приложение активно).\n2. Откройте «Терминал» и выполните <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code>.\n3. В дальнейшем всегда запускайте NetEase Cloud Music этой командой. При запуске из Dock или Finder аргумент запуска не применяется.',
+        ncmHelpLink: 'Инструкция по настройке',
+        ncmHelpMessage: 'CoLink читает сведения о воспроизведении через интерфейс удалённой отладки NetEase Cloud Music, поэтому приложение нужно запускать с параметром <code>--remote-debugging-port=9223</code>.\n\n1. Полностью закройте NetEase Cloud Music, включая процесс в области уведомлений.\n2. Скопируйте ярлык NetEase Cloud Music, откройте «Свойства», добавьте пробел и <code>--remote-debugging-port=9223</code> в конец поля «Объект» и сохраните.\n3. В дальнейшем запускайте приложение через новый ярлык. Если закрепляете его в меню «Пуск» или на панели задач, закрепляйте именно новый ярлык.',
+        ncmHelpMessageMac: 'CoLink читает сведения о воспроизведении через интерфейс удалённой отладки NetEase Cloud Music, поэтому приложение нужно запускать с параметром <code>--remote-debugging-port=9223</code>.\n\n1. Нажмите ⌘Q, чтобы полностью закрыть NetEase Cloud Music.\n2. Выполните <code>open -a NeteaseMusic --args --remote-debugging-port=9223</code> в «Терминале».\n3. В дальнейшем всегда запускайте приложение этой командой. При запуске из Dock или Finder параметр не применяется.',
         unsupportedSystem: 'Не поддерживается в текущей системе',
         empty: 'Нет доступных музыкальных провайдеров',
         providers: {

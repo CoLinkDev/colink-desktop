@@ -298,6 +298,23 @@
   animation: devmenu-out 100ms var(--ease-in) forwards;
 }
 
+@keyframes badge-in {
+  from { opacity: 0; transform: scale(0.75); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes badge-out {
+  to { opacity: 0; transform: scale(0.75); }
+}
+
+.animate-badge-in {
+  animation: badge-in 150ms var(--ease-out);
+}
+
+.animate-badge-out {
+  animation: badge-out 150ms var(--ease-in) forwards;
+}
+
 .colink-select-scroll {
   scrollbar-width: thin;
   scrollbar-color: hsl(var(--border-strong)) transparent;

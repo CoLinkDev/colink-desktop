@@ -827,7 +827,7 @@ function ProviderRow({
             onClick={onShowNcmHelp}
             type="button"
           >
-            {t('nowPlaying.ncmHelpTitle')}
+            {t('nowPlaying.ncmHelpLink')}
           </button>
         )}
       </div>

@@ -26,6 +26,7 @@ import { Toaster, toast } from 'sonner'
 
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
 import { useCastBoardStatus } from '../hooks/use-castboard-status'
+import { useLanPairingCandidates } from '../hooks/use-lan-pairing-candidates'
 import {
   devicePlatformIcon,
   getCloudLabel,
@@ -77,6 +78,7 @@ export function AppLayout({ children }: PropsWithChildren) {
   } = useAppState()
   const { t } = useTranslation()
   const castBoardStatus = useCastBoardStatus()
+  const pairingCandidates = useLanPairingCandidates()
 
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [showAuthDialog, setShowAuthDialog] = useState(false)
@@ -500,6 +502,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                 icon={Plus}
                 label={t('sidebar.addDevice')}
                 to="/devices"
+                trailing={<PairingCountBadge count={pairingCandidates.length} />}
               />
             </div>
 
@@ -734,6 +737,66 @@ function BrandLogo() {
       />
       <circle cx="346.07" cy="342.07" fill="#26BC75" r="85" />
     </svg>
+  )
+}
+
+function PairingCountBadge({ count }: { count: number }) {
+  const { t } = useTranslation()
+  const visible = count > 0
+  const [rendered, setRendered] = useState(visible)
+  const [exiting, setExiting] = useState(false)
+  const [prevVisible, setPrevVisible] = useState(visible)
+  const [lastCount, setLastCount] = useState(count)
+
+  if (count > 0 && count !== lastCount) {
+    setLastCount(count)
+  }
+
+  if (visible !== prevVisible) {
+    setPrevVisible(visible)
+    if (visible) {
+      setRendered(true)
+      setExiting(false)
+    } else if (rendered) {
+      if (prefersReducedMotion()) {
+        setRendered(false)
+        setExiting(false)
+      } else {
+        setExiting(true)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!exiting) return
+    const timer = window.setTimeout(() => {
+      setRendered(false)
+      setExiting(false)
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [exiting])
+
+  if (!rendered) return null
+  const displayCount = visible ? count : lastCount
+  const label = t('sidebar.pairingCandidates', { count: displayCount })
+
+  return (
+    <span
+      aria-label={label}
+      className={cn(
+        'ml-auto inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-1 text-[11px] font-medium leading-none tabular-nums text-[hsl(var(--accent-foreground))]',
+        exiting ? 'animate-badge-out' : 'animate-badge-in',
+      )}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && exiting) {
+          setRendered(false)
+          setExiting(false)
+        }
+      }}
+      title={label}
+    >
+      {displayCount > 9 ? '9+' : displayCount}
+    </span>
   )
 }
 

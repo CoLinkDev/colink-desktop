@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { listen } from '@tauri-apps/api/event'
 import { LoaderCircle } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useTranslation } from 'react-i18next'
@@ -7,14 +6,14 @@ import { toast } from 'sonner'
 
 import { Button } from '../components/ui/button'
 import { readErrorMessage } from '../hooks/use-app-state'
-import { createPairString, listLanPairingCandidates, startLanPairing } from '../lib/api'
+import { refreshLanPairingCandidates, useLanPairingCandidates } from '../hooks/use-lan-pairing-candidates'
+import { createPairString, startLanPairing } from '../lib/api'
 import { devicePlatformIcon } from '../lib/device-display'
-import type { LanPairingCandidate } from '../lib/types'
 import { formatPlatformName } from '../lib/utils'
 
 export function DevicesPage() {
   const { t } = useTranslation()
-  const [candidates, setCandidates] = useState<LanPairingCandidate[]>([])
+  const candidates = useLanPairingCandidates()
   const [actingId, setActingId] = useState<string | null>(null)
 
   const [pairString, setPairString] = useState<string | null>(null)
@@ -63,29 +62,7 @@ export function DevicesPage() {
   }, [])
 
   useEffect(() => {
-    let disposed = false
-    let unlisten: (() => void) | null = null
-
-    void (async () => {
-      try {
-        const initial = await listLanPairingCandidates()
-        if (!disposed) {
-          setCandidates(initial)
-        }
-        unlisten = await listen<LanPairingCandidate[]>('lan-pairing-candidates-updated', (event) => {
-          if (!disposed) {
-            setCandidates(event.payload)
-          }
-        })
-      } catch {
-        // Desktop runtime only.
-      }
-    })()
-
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
+    void refreshLanPairingCandidates()
   }, [])
 
   async function handleSwitchPairQr() {

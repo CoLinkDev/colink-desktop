@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 import { LoaderCircle, Terminal as TerminalIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '../components/ui/button'
 import { useTargetDevices } from '../components/device-sidebar'
 import { useAppState } from '../hooks/use-app-state'
 import { closeTerminal, getRemoteTerminalSupport, openTerminal, resizeTerminal, writeTerminal } from '../lib/api'
@@ -40,14 +41,25 @@ export function TerminalPage() {
   const fitRef = useRef<FitAddon | null>(null)
   const activeSessionRef = useRef<ActiveSession | null>(null)
   const generationRef = useRef(0)
-  const autoConnectDeviceRef = useRef<string | null>(null)
   const [connectingDeviceId, setConnectingDeviceId] = useState<string | null>(null)
   const [connectedDeviceId, setConnectedDeviceId] = useState<string | null>(null)
+  const [connectedHistory, setConnectedHistory] = useState<ReadonlySet<string>>(() => new Set())
+  const [prevConnectedDeviceId, setPrevConnectedDeviceId] = useState<string | null>(null)
   const [terminalVersion, setTerminalVersion] = useState(0)
   const [supportState, setSupportState] = useState<{ deviceId: string; value: RemoteTerminalSupport } | null>(null)
 
+  if (connectedDeviceId !== prevConnectedDeviceId) {
+    setPrevConnectedDeviceId(connectedDeviceId)
+    if (connectedDeviceId && !connectedHistory.has(connectedDeviceId)) {
+      const next = new Set(connectedHistory)
+      next.add(connectedDeviceId)
+      setConnectedHistory(next)
+    }
+  }
+
   const connecting = connectingDeviceId === selectedDeviceId
   const connected = connectedDeviceId === selectedDeviceId
+  const hasConnected = Boolean(selectedDeviceId && connectedHistory.has(selectedDeviceId))
   const support = supportState?.deviceId === selectedDeviceId ? supportState.value : 'loading'
 
   const closeActiveTerminal = useCallback(() => {
@@ -180,11 +192,7 @@ export function TerminalPage() {
     }
   }, [closeActiveTerminal, connected, connecting, isAvailable, selectedDevice, selectedDeviceId, setTerminalSessionActive, support, t])
 
-  useEffect(() => {
-    if (!isAvailable || support === 'loading' || support === 'unsupported' || !selectedDeviceId || autoConnectDeviceRef.current === selectedDeviceId) return
-    autoConnectDeviceRef.current = selectedDeviceId
-    void connect()
-  }, [connect, isAvailable, selectedDeviceId, support])
+  const showNotConnectedOverlay = !connected && !connecting && !hasConnected && support !== 'loading' && support !== 'unsupported'
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -226,7 +234,7 @@ export function TerminalPage() {
                   onClick={() => void connect()}
                   type="button"
                 >
-                  {t('terminal.reconnect')}
+                  {t(hasConnected ? 'terminal.reconnect' : 'terminal.connect')}
                 </button>
               </>
             )}
@@ -239,8 +247,26 @@ export function TerminalPage() {
           ) : support === 'unsupported' ? (
             <TerminalSupportState support={support} />
           ) : (
-            <section className="min-h-0 flex-1 overflow-hidden bg-[#111827] px-6 py-3.5">
+            <section className="relative min-h-0 flex-1 overflow-hidden bg-[#111827] px-6 py-3.5">
               <div className="h-full w-full" ref={containerRef} />
+              {showNotConnectedOverlay && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#111827] px-6 pb-8 text-center select-none">
+                  <TerminalIcon className="mb-3 h-7 w-7 text-white/50" strokeWidth={1.4} />
+                  <b className="block text-[14px] font-semibold text-white/70">
+                    {t('terminal.notConnectedTitle')}
+                  </b>
+                  <p className="mt-1 text-[13px] text-white/50">
+                    {t('terminal.connectDescription', { name: selectedDevice.name })}
+                  </p>
+                  <Button
+                    className="mt-4 bg-white text-[#111827] hover:bg-white/90"
+                    onClick={() => void connect()}
+                    variant="primary"
+                  >
+                    {t('terminal.connect')}
+                  </Button>
+                </div>
+              )}
             </section>
           )}
         </div>
