@@ -62,8 +62,8 @@ export function PropertyRow({
       <div className="text-[12.5px] leading-5 text-[hsl(var(--muted))]">{label}</div>
       <div
         className={cn(
-          'min-w-0 break-all leading-5 text-[hsl(var(--text))] select-text',
-          mono ? 'font-mono text-[12px]' : 'text-[13px]',
+          'min-w-0 break-all text-[hsl(var(--text))] select-text',
+          mono ? 'font-mono text-[12px] leading-5' : 'text-[13px] leading-5',
           copyable && 'pr-7',
         )}
       >
