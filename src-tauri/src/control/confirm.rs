@@ -89,29 +89,30 @@ impl ConfirmBroker {
             }
             *pending = Some(PendingConfirm { id: id.clone(), sender });
         }
+        // Runs on accept, decline, timeout, and caller cancellation (future drop).
+        let mut guard = PendingGuard {
+            pending: &self.pending,
+            id: id.clone(),
+            on_close: Some(on_close),
+            accepted: false,
+        };
 
         on_request(ConfirmRequestEvent {
-            id: id.clone(),
+            id,
             action: action.to_string(),
             subject: subject.to_string(),
         });
 
         let result = match tokio::time::timeout(timeout, receiver).await {
-            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(true)) => {
+                guard.accepted = true;
+                Ok(())
+            }
             Ok(Ok(false)) | Ok(Err(_)) => Err(ControlError::new(ErrorCode::Declined, MSG_DECLINED)),
             Err(_) => Err(ControlError::new(ErrorCode::Declined, MSG_TIMEOUT)),
         };
 
-        // Ensure stale pending entries are cleared on timeout or dropped sender.
-        {
-            let mut pending = self.pending.lock_unpoisoned();
-            if pending.as_ref().is_some_and(|item| item.id == id) {
-                *pending = None;
-            }
-        }
-        if result.is_err() {
-            on_close(ConfirmClosedEvent { id });
-        }
+        drop(guard);
         result
     }
 
@@ -132,6 +133,29 @@ impl ConfirmBroker {
     #[cfg(test)]
     fn is_pending(&self) -> bool {
         self.pending.lock_unpoisoned().is_some()
+    }
+}
+
+struct PendingGuard<'a, F: FnOnce(ConfirmClosedEvent)> {
+    pending: &'a Mutex<Option<PendingConfirm>>,
+    id: String,
+    on_close: Option<F>,
+    accepted: bool,
+}
+
+impl<F: FnOnce(ConfirmClosedEvent)> Drop for PendingGuard<'_, F> {
+    fn drop(&mut self) {
+        {
+            let mut pending = self.pending.lock_unpoisoned();
+            if pending.as_ref().is_some_and(|item| item.id == self.id) {
+                *pending = None;
+            }
+        }
+        if !self.accepted {
+            if let Some(on_close) = self.on_close.take() {
+                on_close(ConfirmClosedEvent { id: self.id.clone() });
+            }
+        }
     }
 }
 
@@ -262,6 +286,58 @@ mod tests {
     fn respond_for_unknown_id_is_a_noop() {
         let broker = ConfirmBroker::new();
         broker.respond("missing", true);
+        assert!(!broker.is_pending());
+    }
+
+    #[tokio::test]
+    async fn dropped_request_cleans_up_emits_close_and_allows_next_request() {
+        let broker = Arc::new(ConfirmBroker::new());
+        let first_broker = broker.clone();
+        let (first_id_tx, first_id_rx) = oneshot::channel();
+        let (closed_tx, closed_rx) = oneshot::channel();
+        let first = tokio::spawn(async move {
+            first_broker
+                .request_with(
+                    "notes.delete",
+                    "Aborted",
+                    Duration::from_secs(10),
+                    |event| {
+                        let _ = first_id_tx.send(event.id);
+                    },
+                    |event| {
+                        let _ = closed_tx.send(event.id);
+                    },
+                )
+                .await
+        });
+
+        let first_id = first_id_rx.await.unwrap();
+        assert!(broker.is_pending());
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        assert!(!broker.is_pending());
+        assert_eq!(closed_rx.await.unwrap(), first_id);
+
+        let second_broker = broker.clone();
+        let (second_id_tx, second_id_rx) = oneshot::channel();
+        let second = tokio::spawn(async move {
+            second_broker
+                .request_with(
+                    "notes.delete",
+                    "Next",
+                    Duration::from_secs(2),
+                    |event| {
+                        let _ = second_id_tx.send(event.id);
+                    },
+                    |_| panic!("close event should not fire on accept"),
+                )
+                .await
+        });
+
+        let second_id = second_id_rx.await.unwrap();
+        assert!(broker.is_pending());
+        broker.respond(&second_id, true);
+        assert!(second.await.unwrap().is_ok());
         assert!(!broker.is_pending());
     }
 }
