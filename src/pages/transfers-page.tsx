@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 
 import { FileOfferBubble, TransferBubbleCard } from '../components/transfer-bubble'
 import { TransferDetailDialog } from '../components/transfer-detail-dialog'
-import { DeviceSidebar, useTargetDevices } from '../components/device-sidebar'
+import { useTargetDevices } from '../components/device-sidebar'
 import { Button } from '../components/ui/button'
 import { localizedErrorMessage } from '../lib/command-error'
 import { useAppState } from '../hooks/use-app-state'
@@ -41,13 +41,10 @@ export function TransfersPage() {
     cancelTransfer,
   } = useAppState()
   const {
-    devices: targetDevices,
     selectedDeviceId,
     selectedDevice,
-    selectDevice,
   } = useTargetDevices({
-    sort: 'online-first',
-    autoSelectFirst: true,
+    autoSelectFirst: false,
   })
   const [text, setText] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -234,16 +231,8 @@ export function TransfersPage() {
   }
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
-      <DeviceSidebar
-        devices={targetDevices}
-        emptyText={t('transfers.emptyDevices')}
-        onSelectDevice={selectDevice}
-        selectedDeviceId={selectedDeviceId}
-        title={t('transfers.sidebarTitle')}
-      />
-
-      <section className="flex min-h-0 flex-col gap-3 py-5 px-8">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <section className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-5">
         <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-[hsl(var(--panel))]">
           <div
             className={cn(

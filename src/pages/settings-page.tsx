@@ -1,25 +1,31 @@
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { z } from 'zod'
 import { toast } from 'sonner'
 import { Trans, useTranslation } from 'react-i18next'
-import { GripVertical, RefreshCw, X } from 'lucide-react'
+import { GripVertical, Info, Key, Laptop, LogIn, LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react'
 
+import { AuthDialog } from '../components/auth-dialog'
+import { DeviceDetailsDialog } from '../components/device-details-dialog'
 import { UpdateDialog } from '../components/update-dialog'
 import { Button } from '../components/ui/button'
+import { Dialog } from '../components/ui/dialog'
 import { Input } from '../components/ui/input'
+import { Segmented } from '../components/ui/segmented'
 import { Switch } from '../components/ui/switch'
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
 import { buildTime, fallbackVersion, formatBuildTime, isReleaseBuild, projectUrl, readAppVersion } from '../lib/app-meta'
 import { checkUpdate, getMusicProviders, listAvailableMusicProviders, updateMusicProviders } from '../lib/api'
-import type { AppSettings, AppUpdateRelease, MusicProviderConfig, MusicProviderMeta } from '../lib/types'
+import { getCloudLabel } from '../lib/device-display'
+import type { AppSettings, AppUpdateRelease, DeviceInfo, MusicProviderConfig, MusicProviderMeta } from '../lib/types'
 import { isBreakingVersionUpdate } from '../lib/update-policy'
 import { DEFAULT_SERVER_URL, isValidServerUrl, normalizeServerUrl } from '../lib/server-url'
-import { cn, isMacOS } from '../lib/utils'
+import { cn, formatPlatformName, isMacOS } from '../lib/utils'
 import { resolveLanguage } from '../i18n'
 
 export function SettingsPage() {
@@ -68,10 +74,54 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
   const [version, setVersion] = useState(fallbackVersion)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateRelease | null>(null)
+  const navigate = useNavigate()
   const developerTapRef = useRef({ count: 0, startedAt: 0 })
-  const { setSettingsDirty, session } = useAppState()
+  const {
+    setSettingsDirty,
+    session,
+    cloud,
+    logout,
+    theme,
+    setTheme,
+    device,
+    devices,
+    rotateDeviceKey,
+  } = useAppState()
+  const [showAuthDialog, setShowAuthDialog] = useState(false)
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+  const [showLocalDetails, setShowLocalDetails] = useState(false)
+  const [showRotateConfirm, setShowRotateConfirm] = useState(false)
+  const [rotatingKey, setRotatingKey] = useState(false)
+  const [rotateError, setRotateError] = useState<string | null>(null)
   const [pendingSettings, setPendingSettings] = useState<AppSettings | null>(null)
   const [saving, setSaving] = useState(false)
+
+  const localDeviceInfo = useMemo<DeviceInfo | null>(() => {
+    if (!device) return null
+    const existing = devices.find((item) => item.deviceId === device.deviceId)
+    if (existing) return existing
+    return {
+      deviceId: device.deviceId,
+      name: device.name,
+      type: device.deviceType,
+      online: true,
+      cloudAvailable: false,
+      lastSeen: null,
+      publicKey: '',
+      publicKeyUpdatedAt: null,
+      localIp: null,
+      localPort: null,
+      lanAvailable: true,
+      lanState: 'alive',
+      activeRoute: null,
+      deviceSources: ['local'],
+      trustedByLan: false,
+      trustedByCloud: false,
+      securityState: 'verified',
+    }
+  }, [device, devices])
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const formDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(settings), [form, settings])
   const providersDirty = useMemo(
@@ -246,6 +296,37 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     })
   }
 
+  async function handleConfirmLogout() {
+    setLoggingOut(true)
+    setLogoutError(null)
+    try {
+      await logout()
+      setShowLogoutConfirm(false)
+      navigate('/devices')
+    } catch (err) {
+      setLogoutError(readErrorMessage(err))
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
+  async function handleConfirmRotate() {
+    if (!device) return
+    setRotatingKey(true)
+    setRotateError(null)
+    try {
+      await rotateDeviceKey(device.deviceId)
+      setShowRotateConfirm(false)
+      toast.success(t('devices.rotateSuccess'))
+    } catch (requestError) {
+      const msg = readErrorMessage(requestError)
+      setRotateError(msg)
+      toast.error(msg)
+    } finally {
+      setRotatingKey(false)
+    }
+  }
+
   function handleProviderToggle(id: string, enabled: boolean) {
     setProviderItems((current) =>
       normalizeProviderPriorities(
@@ -267,8 +348,84 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
           }
         }}
       />
+
+      <Section title={t('settings.account')}>
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-medium text-[hsl(var(--text))]">
+              {session ? (session.username || session.userId) : t('cloud.notLoggedIn')}
+            </div>
+            {session && (
+              <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">
+                {getCloudLabel(cloud.state, cloud.attempt, t)}
+              </div>
+            )}
+          </div>
+          {session ? (
+            <Button
+              onClick={() => {
+                setLogoutError(null)
+                setShowLogoutConfirm(true)
+              }}
+              variant="secondary"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              {t('nav.logout')}
+            </Button>
+          ) : (
+            <Button onClick={() => setShowAuthDialog(true)} variant="primary">
+              <LogIn className="h-3.5 w-3.5" />
+              {t('auth.login')}
+            </Button>
+          )}
+        </div>
+      </Section>
+
+      {device && (
+        <Section title={t('settings.localDevice')}>
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-medium text-[hsl(var(--text))]">{device.name}</div>
+              <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">
+                {formatPlatformName(device.deviceType, t)}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button onClick={() => setShowLocalDetails(true)} variant="secondary">
+                <Info className="h-3.5 w-3.5" />
+                {t('devices.details')}
+              </Button>
+              <Button
+                disabled={rotatingKey}
+                onClick={() => {
+                  setRotateError(null)
+                  setShowRotateConfirm(true)
+                }}
+                variant="secondary"
+              >
+                <Key className="h-3.5 w-3.5" />
+                {rotatingKey ? t('devices.rotating') : t('devices.rotateKey')}
+              </Button>
+            </div>
+          </div>
+        </Section>
+      )}
+
       <form id="settings-form" className="space-y-6" onSubmit={handleSubmit}>
         <Section title={t('settings.general')}>
+          <Field label={t('theme.title')} tip={t('theme.subtitle')}>
+            <Segmented
+              ariaLabel={t('theme.title')}
+              onChange={(next) => setTheme(next)}
+              options={[
+                { value: 'light', label: t('theme.light'), icon: Sun },
+                { value: 'dark', label: t('theme.dark'), icon: Moon },
+                { value: 'auto', label: t('theme.auto'), icon: Laptop },
+              ]}
+              size="sm"
+              value={theme}
+            />
+          </Field>
           <Field label={t('settings.serverUrl')} tip={t('settings.serverTip')}>
             <Input disabled={saving} onChange={(event) => setForm((current) => ({ ...current, serverUrl: event.target.value }))} value={form.serverUrl} />
             <Button type="button" variant="secondary" disabled={saving} onClick={() => setForm((current) => ({ ...current, serverUrl: DEFAULT_SERVER_URL }))}>
@@ -368,6 +525,65 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
         </div>, document.body,
       )}
       {showNcmHelp && <NcmHelpDialog onClose={() => setShowNcmHelp(false)} />}
+
+      <AuthDialog open={showAuthDialog} onClose={() => setShowAuthDialog(false)} />
+
+      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showLogoutConfirm}>
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {t('auth.logoutConfirmDesc')}
+        </p>
+        {logoutError && (
+          <div className="mt-4 rounded-lg border border-[hsl(var(--danger)/0.15)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5 text-[12px] text-[hsl(var(--danger))]">
+            {logoutError}
+          </div>
+        )}
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button disabled={loggingOut} onClick={() => setShowLogoutConfirm(false)} variant="secondary">
+            {t('common.cancel')}
+          </Button>
+          <Button disabled={loggingOut} onClick={() => void handleConfirmLogout()} variant="danger">
+            {loggingOut ? t('nav.logout') : t('common.confirm')}
+          </Button>
+        </div>
+      </Dialog>
+
+      {showLocalDetails && localDeviceInfo && (
+        <DeviceDetailsDialog
+          device={localDeviceInfo}
+          isLocalDevice
+          onClose={() => setShowLocalDetails(false)}
+        />
+      )}
+
+      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showRotateConfirm}>
+        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+          {t('devices.rotateConfirmTitle')}
+        </h3>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {t('devices.rotateConfirmDesc', { name: device?.name ?? '' })}
+        </p>
+        {rotateError && (
+          <div className="mt-4 rounded-lg border border-[hsl(var(--danger)/0.15)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5 text-[12px] text-[hsl(var(--danger))]">
+            {rotateError}
+          </div>
+        )}
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <Button
+            disabled={rotatingKey}
+            onClick={() => {
+              setShowRotateConfirm(false)
+              setRotateError(null)
+            }}
+            variant="secondary"
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button disabled={rotatingKey} onClick={() => void handleConfirmRotate()} variant="primary">
+            {rotatingKey ? t('devices.rotating') : t('devices.rotateConfirmBtn')}
+          </Button>
+        </div>
+      </Dialog>
 
       <Section title={t('settings.about')}>
         <InfoRow label={t('settings.projectUrl')} value={projectUrl} />

@@ -1,10 +1,8 @@
-import { useCallback, useMemo, type ReactNode } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
 
 import { useAppState } from '../hooks/use-app-state'
 import type { DeviceInfo, DevicePlatform } from '../lib/types'
-import { cn, formatPlatformName } from '../lib/utils'
 
 export type DeviceSortPreset = 'none' | 'online-first' | 'name-asc' | 'name-desc'
 export type DeviceSortComparator = (a: DeviceInfo, b: DeviceInfo) => number
@@ -166,104 +164,4 @@ export function useTargetDevices(options: UseTargetDevicesOptions = {}): UseTarg
     selectedDevice,
     selectDevice,
   }
-}
-
-export interface DeviceSidebarProps extends Partial<UseTargetDevicesOptions> {
-  title?: ReactNode
-  emptyText?: ReactNode
-  devices?: DeviceInfo[]
-  selectedDeviceId?: string
-  onSelectDevice?: (deviceId: string, device: DeviceInfo) => void
-  className?: string
-  itemClassName?: string | ((device: DeviceInfo, isSelected: boolean) => string)
-  renderItem?: (device: DeviceInfo, isSelected: boolean, onSelect: () => void) => ReactNode
-  headerAction?: ReactNode
-}
-
-export function DeviceSidebar(props: DeviceSidebarProps) {
-  const {
-    title,
-    emptyText,
-    devices: controlledDevices,
-    selectedDeviceId: controlledSelectedDeviceId,
-    onSelectDevice: controlledOnSelectDevice,
-    className,
-    itemClassName,
-    renderItem,
-    headerAction,
-    ...hookOptions
-  } = props
-
-  const { t } = useTranslation()
-
-  // Use hook for auto-management when controlledDevices is not explicitly provided
-  const hookResult = useTargetDevices({
-    ...hookOptions,
-    selectedDeviceId: controlledSelectedDeviceId,
-    onSelectDevice: controlledOnSelectDevice,
-  })
-
-  const devices = controlledDevices ?? hookResult.devices
-  const selectedDeviceId = controlledSelectedDeviceId !== undefined ? controlledSelectedDeviceId : hookResult.selectedDeviceId
-  const handleSelect = controlledOnSelectDevice ?? hookResult.selectDevice
-
-  return (
-    <aside className={cn('h-full overflow-y-auto border-r py-6 pl-8 pr-4 scrollbar-thin', className)}>
-      <div className="flex items-center justify-between pb-2 px-1">
-        {title && (
-          <div className="text-[11px] font-medium uppercase tracking-widest text-[hsl(var(--muted))]">
-            {title}
-          </div>
-        )}
-        {headerAction}
-      </div>
-
-      {devices.length === 0 ? (
-        <div className="px-1 py-8 text-center text-[13px] text-[hsl(var(--muted))]">
-          {emptyText ?? t('common.empty')}
-        </div>
-      ) : (
-        <div className="space-y-1">
-          {devices.map((item) => {
-            const isSelected = item.deviceId === selectedDeviceId
-            const onSelect = () => handleSelect(item.deviceId, item)
-
-            if (renderItem) {
-              return renderItem(item, isSelected, onSelect)
-            }
-
-            const customClass = typeof itemClassName === 'function' ? itemClassName(item, isSelected) : itemClassName
-
-            return (
-              <button
-                className={cn(
-                  'w-full rounded-lg border px-3 py-2.5 text-left transition-all',
-                  isSelected
-                    ? 'border-[hsl(var(--text)/0.25)] bg-[hsl(var(--panel))] shadow-sm'
-                    : 'border-transparent hover:bg-[hsl(var(--panel-2)/0.5)]',
-                  customClass,
-                )}
-                key={item.deviceId}
-                onClick={onSelect}
-                type="button"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[13px] font-medium text-[hsl(var(--text))]">{item.name}</span>
-                  <span
-                    className={cn(
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      item.online ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--muted))]',
-                    )}
-                  />
-                </div>
-                <div className="mt-1 truncate text-[11px] text-[hsl(var(--muted))]">
-                  {formatPlatformName(item.type, t)}
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </aside>
-  )
 }

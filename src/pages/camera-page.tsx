@@ -4,7 +4,7 @@ import { Camera, Gauge, LoaderCircle, RefreshCw, Square, Video } from 'lucide-re
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { DeviceSidebar, useTargetDevices } from '../components/device-sidebar'
+import { useTargetDevices } from '../components/device-sidebar'
 import {
   closeRemoteCamera,
   configureRemoteCamera,
@@ -263,14 +263,12 @@ function annexBNalTypes(bytes: Uint8Array) {
 export function CameraPage() {
   const { t } = useTranslation()
   const {
-    devices: cameraDevices,
     selectedDeviceId,
     selectedDevice,
-    selectDevice,
   } = useTargetDevices({
-    onlineOnly: true,
     autoSelectFirst: false,
   })
+  const deviceOnline = Boolean(selectedDevice?.online)
 
   const [supportState, setSupportState] = useState<{ deviceId: string; value: RemoteCameraSupport } | null>(null)
   const [cameras, setCameras] = useState<CameraEntry[]>([])
@@ -612,7 +610,7 @@ export function CameraPage() {
 
   // Query remote camera support
   useEffect(() => {
-    if (!selectedDeviceId) return
+    if (!selectedDeviceId || !deviceOnline) return
     let cancelled = false
     let retryTimer: number | undefined
 
@@ -639,11 +637,11 @@ export function CameraPage() {
       cancelled = true
       if (retryTimer !== undefined) window.clearTimeout(retryTimer)
     }
-  }, [selectedDeviceId])
+  }, [deviceOnline, selectedDeviceId])
 
   // Automatically fetch cameras if supported and no active stream
   const fetchCameras = useCallback(async () => {
-    if (!selectedDeviceId || support !== 'supported') return
+    if (!selectedDeviceId || !deviceOnline || support !== 'supported') return
     setFetchingCameras(true)
     try {
       const list = await listRemoteCameras(selectedDeviceId)
@@ -654,13 +652,13 @@ export function CameraPage() {
     } finally {
       setFetchingCameras(false)
     }
-  }, [selectedDeviceId, support, t])
+  }, [deviceOnline, selectedDeviceId, support, t])
 
   useEffect(() => {
-    if (support === 'supported' && !sessionId) {
+    if (deviceOnline && support === 'supported' && !sessionId) {
       void fetchCameras()
     }
-  }, [fetchCameras, sessionId, support])
+  }, [deviceOnline, fetchCameras, sessionId, support])
 
   // Listen to camera events
   useEffect(() => {
@@ -1089,16 +1087,8 @@ export function CameraPage() {
   )
 
   return (
-    <div className="grid h-full grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
-      <DeviceSidebar
-        devices={cameraDevices}
-        emptyText={t('camera.emptyDevices')}
-        onSelectDevice={selectDevice}
-        selectedDeviceId={selectedDeviceId}
-        title={t('camera.sidebarTitle')}
-      />
-
-      <main className="min-w-0 h-full overflow-y-auto px-8 py-6 scrollbar-thin">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <main className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
         {!selectedDevice ? (
           <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
@@ -1106,6 +1096,14 @@ export function CameraPage() {
             </div>
             <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('camera.selectDevice')}</div>
             <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('camera.selectDeviceDescription')}</p>
+          </div>
+        ) : !deviceOnline ? (
+          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
+              <Camera className="h-6 w-6" />
+            </div>
+            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
+            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
           </div>
         ) : (
           <div className="mx-auto flex h-full max-w-6xl flex-col">

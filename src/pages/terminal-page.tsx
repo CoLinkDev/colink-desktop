@@ -6,9 +6,10 @@ import '@xterm/xterm/css/xterm.css'
 import { LoaderCircle, Terminal as TerminalIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { DeviceSidebar, useTargetDevices } from '../components/device-sidebar'
+import { useTargetDevices } from '../components/device-sidebar'
 import { useAppState } from '../hooks/use-app-state'
 import { closeTerminal, getRemoteTerminalSupport, openTerminal, resizeTerminal, writeTerminal } from '../lib/api'
+import { isDesktopPlatform } from '../lib/device-display'
 import type { RemoteTerminalSupport } from '../lib/types'
 import { formatPlatformName } from '../lib/utils'
 
@@ -28,15 +29,13 @@ export function TerminalPage() {
   const { t } = useTranslation()
   const { setTerminalSessionActive } = useAppState()
   const {
-    devices: terminalDevices,
     selectedDeviceId,
     selectedDevice,
-    selectDevice,
   } = useTargetDevices({
-    onlineOnly: true,
-    allowedTypes: ['windows', 'macos', 'linux'],
     autoSelectFirst: false,
   })
+  const isDesktop = selectedDevice ? isDesktopPlatform(selectedDevice.type) : false
+  const isAvailable = Boolean(selectedDevice?.online && isDesktop)
   const containerRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -130,7 +129,7 @@ export function TerminalPage() {
   }, [closeActiveTerminal, selectedDeviceId])
 
   useEffect(() => {
-    if (!selectedDeviceId) return
+    if (!selectedDeviceId || !isAvailable) return
     let cancelled = false
     let retryTimer: number | undefined
     const refreshSupport = () => {
@@ -153,13 +152,13 @@ export function TerminalPage() {
       cancelled = true
       if (retryTimer !== undefined) window.clearTimeout(retryTimer)
     }
-  }, [selectedDeviceId])
+  }, [isAvailable, selectedDeviceId])
 
   useEffect(() => () => closeActiveTerminal(), [closeActiveTerminal])
 
   const connect = useCallback(async () => {
     const terminal = terminalRef.current
-    if (!terminal || !selectedDevice || connecting || connected || support === 'unsupported') return
+    if (!terminal || !selectedDevice || !isAvailable || connecting || connected || support === 'unsupported') return
 
     const generation = generationRef.current
     setConnectingDeviceId(selectedDevice.deviceId)
@@ -180,30 +179,30 @@ export function TerminalPage() {
     } finally {
       if (generation === generationRef.current) setConnectingDeviceId(null)
     }
-  }, [closeActiveTerminal, connected, connecting, selectedDevice, selectedDeviceId, setTerminalSessionActive, support, t])
+  }, [closeActiveTerminal, connected, connecting, isAvailable, selectedDevice, selectedDeviceId, setTerminalSessionActive, support, t])
 
   useEffect(() => {
-    if (support === 'loading' || support === 'unsupported' || !selectedDeviceId || autoConnectDeviceRef.current === selectedDeviceId) return
+    if (!isAvailable || support === 'loading' || support === 'unsupported' || !selectedDeviceId || autoConnectDeviceRef.current === selectedDeviceId) return
     autoConnectDeviceRef.current = selectedDeviceId
     void connect()
-  }, [connect, selectedDeviceId, support])
+  }, [connect, isAvailable, selectedDeviceId, support])
 
   return (
-    <div className="grid h-full grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
-      <DeviceSidebar
-        devices={terminalDevices}
-        emptyText={t('terminal.emptyDevices')}
-        onSelectDevice={selectDevice}
-        selectedDeviceId={selectedDeviceId}
-        title={t('terminal.sidebarTitle')}
-      />
-
-      <main className="min-w-0 h-full overflow-y-auto px-8 py-6 scrollbar-thin">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <main className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
         {!selectedDevice ? (
           <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]"><TerminalIcon className="h-6 w-6" /></div>
             <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('terminal.selectDevice')}</div>
             <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('terminal.selectDeviceDescription')}</p>
+          </div>
+        ) : !isDesktop ? (
+          <TerminalSupportState support="unsupported" />
+        ) : !selectedDevice.online ? (
+          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]"><TerminalIcon className="h-6 w-6" /></div>
+            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
+            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
           </div>
         ) : (
           <div className="mx-auto flex h-full max-w-6xl flex-col">

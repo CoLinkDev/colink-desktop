@@ -3,8 +3,9 @@ import { Copy, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
+import { formatDeviceSecurityState, getDeviceStatusSummary } from '../lib/device-display'
 import type { DeviceInfo } from '../lib/types'
-import { formatPlatformName } from '../lib/utils'
+import { formatLastSeen, formatPlatformName } from '../lib/utils'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
 
@@ -32,10 +33,14 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
     }
   }, [device.publicKey])
 
+  const statusSummary = getDeviceStatusSummary(device, isLocalDevice, t)
+
   const rows: DetailRowData[] = [
     { label: t('devices.detailsFields.name'), value: device.name },
     { label: t('devices.deviceId'), value: device.deviceId, mono: true },
     { label: t('devices.detailsFields.platform'), value: formatPlatformName(device.type, t) },
+    { label: t('devices.columns.status'), value: statusSummary.label },
+    { label: t('devices.columns.security'), value: formatDeviceSecurityState(device.securityState, t) },
     { label: t('devices.detailsFields.fetchSource'), value: describeSources(device, isLocalDevice, t) },
     { label: t('devices.detailsFields.localReachable'), value: formatBoolean(isLocalDevice, t) },
     { label: t('devices.detailsFields.cloudAvailable'), value: formatBoolean(device.cloudAvailable, t) },
@@ -44,7 +49,7 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
     { label: t('devices.detailsFields.activeRoute'), value: formatRoute(device.activeRoute, t) },
     { label: t('devices.detailsFields.trustedByLan'), value: formatBoolean(device.trustedByLan, t) },
     { label: t('devices.detailsFields.trustedByCloud'), value: formatBoolean(device.trustedByCloud, t) },
-    { label: t('devices.detailsFields.lastAlive'), value: device.lastSeen || t('devices.neverConnected') },
+    { label: t('devices.detailsFields.lastAlive'), value: formatLastSeen(device.lastSeen, t('devices.neverConnected')) },
     {
       label: t('devices.detailsFields.publicKeyFingerprint'),
       value: device.publicKey ? fingerprint || t('common.calculating') : t('common.none'),

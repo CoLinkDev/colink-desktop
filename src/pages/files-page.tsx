@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 
 import { Button } from '../components/ui/button'
-import { DeviceSidebar, useTargetDevices } from '../components/device-sidebar'
+import { useTargetDevices } from '../components/device-sidebar'
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
 import {
   downloadRemoteFilesystemFile,
@@ -58,14 +58,12 @@ export function FilesPage() {
   const { t } = useTranslation()
   const { transfers, setHeaderActions, pickFiles, cancelTransfer } = useAppState()
   const {
-    devices: targetDevices,
     selectedDeviceId,
     selectedDevice,
-    selectDevice,
   } = useTargetDevices({
-    onlineOnly: true,
     autoSelectFirst: false,
   })
+  const deviceOnline = Boolean(selectedDevice?.online)
   const [roots, setRoots] = useState<RemoteFilesystemRoot[]>([])
   const [entries, setEntries] = useState<RemoteFilesystemEntry[]>([])
   const [currentPath, setCurrentPath] = useState<string | null>(null)
@@ -79,7 +77,7 @@ export function FilesPage() {
   const [uploads, setUploads] = useState<RemoteFilesystemUpload[]>([])
   const generationRef = useRef(0)
   const refreshedUploadSessionIds = useRef(new Set<string>())
-  const selectedDeviceKey = selectedDevice?.deviceId ?? null
+  const selectedDeviceKey = deviceOnline && selectedDevice ? selectedDevice.deviceId : null
 
   const loadRoots = useCallback(async () => {
     if (!selectedDeviceId) {
@@ -352,7 +350,7 @@ export function FilesPage() {
         <button
           aria-label={t('common.send')}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
-          disabled={!selectedDevice || !currentPath || loading || loadingMore || unsupported}
+          disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
           onClick={() => void requestUpload()}
           title={t('common.send')}
           type="button"
@@ -362,7 +360,7 @@ export function FilesPage() {
         <button
           aria-label={t('transfers.selectFolderBtn')}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
-          disabled={!selectedDevice || !currentPath || loading || loadingMore || unsupported}
+          disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
           onClick={() => void requestFolderUpload()}
           title={t('transfers.selectFolderBtn')}
           type="button"
@@ -372,7 +370,7 @@ export function FilesPage() {
         <button
           aria-label={t('common.refresh')}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
-          disabled={!selectedDevice || loading || loadingMore || unsupported}
+          disabled={!selectedDevice || !deviceOnline || loading || loadingMore || unsupported}
           onClick={refresh}
           title={t('common.refresh')}
           type="button"
@@ -382,7 +380,7 @@ export function FilesPage() {
       </div>,
     )
     return () => setHeaderActions(null)
-  }, [currentPath, loading, loadingMore, refresh, requestFolderUpload, requestUpload, selectedDevice, setHeaderActions, t, unsupported])
+  }, [currentPath, deviceOnline, loading, loadingMore, refresh, requestFolderUpload, requestUpload, selectedDevice, setHeaderActions, t, unsupported])
 
   function navigateUp() {
     const parent = currentPath ? remoteParent(currentPath) : null
@@ -394,18 +392,18 @@ export function FilesPage() {
   }
 
   return (
-    <div className="grid h-full grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
-      <DeviceSidebar
-        devices={targetDevices}
-        emptyText={t('files.emptyDevices')}
-        onSelectDevice={selectDevice}
-        selectedDeviceId={selectedDeviceId}
-        title={t('files.sidebarTitle')}
-      />
-
-      <div className="min-w-0 h-full overflow-y-auto px-8 py-6 scrollbar-thin">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
         {!selectedDevice ? (
           <EmptySelection />
+        ) : !deviceOnline ? (
+          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
+              <FolderOpen className="h-6 w-6" />
+            </div>
+            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
+            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
+          </div>
         ) : (
           <div className="mx-auto flex min-h-full max-w-6xl flex-col">
             <div className="mb-5 flex items-center gap-3">

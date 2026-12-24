@@ -205,6 +205,15 @@
   to { opacity: 0; transform: scale(0.98); }
 }
 
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes menu-out {
+  to { opacity: 0; transform: scale(0.98); }
+}
+
 @keyframes slide-up {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
@@ -233,6 +242,31 @@
 
 .animate-dialog-out {
   animation: dialog-out 0.16s var(--ease-in) forwards;
+}
+
+.animate-menu-in {
+  animation: menu-in 0.2s var(--ease-out);
+}
+
+.animate-menu-out {
+  animation: menu-out 0.12s var(--ease-in) forwards;
+}
+
+.colink-page-container {
+  container-type: inline-size;
+}
+
+.colink-add-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px 28px;
+  align-items: start;
+}
+
+@container (min-width: 860px) {
+  .colink-add-grid {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
 }
 
 .animate-slide-up {

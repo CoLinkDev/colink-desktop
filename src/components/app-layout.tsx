@@ -1,23 +1,59 @@
 import type { LucideIcon } from 'lucide-react'
-import { ArrowUpDown, Camera, Cast, CircleCheck, CircleX, Code2, Computer, FolderOpen, Info, Laptop, LogIn, LogOut, Moon, Save, Settings2, SquarePen, Sun, Terminal, TriangleAlert, X } from 'lucide-react'
-import type { TFunction } from 'i18next'
+import {
+  AlertCircle,
+  ArrowUpDown,
+  Camera,
+  Cast,
+  CircleCheck,
+  CircleX,
+  Code2,
+  FolderOpen,
+  Info,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings2,
+  SquarePen,
+  Terminal,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import type { PropsWithChildren } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { NavLink, useNavigate, useLocation, useBlocker } from 'react-router-dom'
+import { NavLink, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { Toaster, toast } from 'sonner'
 
-import { Toaster } from 'sonner'
-
-import { useAppState, readErrorMessage } from '../hooks/use-app-state'
+import { readErrorMessage, useAppState } from '../hooks/use-app-state'
+import {
+  devicePlatformIcon,
+  getCloudLabel,
+  getDeviceStatusSummary,
+  isDesktopPlatform,
+} from '../lib/device-display'
+import type { DeviceInfo } from '../lib/types'
 import { cn } from '../lib/utils'
 import { AuthDialog } from './auth-dialog'
 import { DestinationDeviceDialog } from './destination-device-dialog'
 import { DeveloperActivePopup } from './developer-active-popup'
+import { DeviceOverflowMenu } from './device-actions'
+import { sortDevices } from './device-sidebar'
 import { FileOfferDialog } from './file-offer-dialog'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
-import { Segmented } from './ui/segmented'
+
+const DEVICE_ROUTE_PATHS = new Set(['/transfers', '/files', '/terminal', '/camera'])
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+interface DeviceTabItem {
+  to: string
+  label: string
+  icon: LucideIcon
+}
 
 export function AppLayout({ children }: PropsWithChildren) {
   const navigate = useNavigate()
@@ -25,10 +61,10 @@ export function AppLayout({ children }: PropsWithChildren) {
   const {
     bootstrapError,
     cloud,
-    logout,
+    device,
+    devices,
     session,
     theme,
-    setTheme,
     settingsDirty,
     settings,
     notesDraftDirty,
@@ -37,10 +73,27 @@ export function AppLayout({ children }: PropsWithChildren) {
     terminalSessionActive,
     trafficStayOnPage,
     headerActions,
+    refreshDevices,
   } = useAppState()
   const { t } = useTranslation()
 
-  const [isOnline, setIsOnline] = useState(() => typeof navigator !== 'undefined' ? navigator.onLine : true)
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+  const [showAuthDialog, setShowAuthDialog] = useState(false)
+  const [discardingNavigation, setDiscardingNavigation] = useState(false)
+  const [refreshingDevices, setRefreshingDevices] = useState(false)
+
+  const sideRef = useRef<HTMLElement>(null)
+  const sideContentRef = useRef<HTMLDivElement>(null)
+  const devlistRef = useRef<HTMLDivElement>(null)
+  const hlRef = useRef<HTMLSpanElement>(null)
+  const hlPlacedRef = useRef(false)
+
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const indRef = useRef<HTMLSpanElement>(null)
+  const indPlacedRef = useRef(false)
+
+  const lastTabByDeviceRef = useRef(new Map<string, string>())
+  const trafficStayBlockedRef = useRef(false)
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
@@ -54,28 +107,72 @@ export function AppLayout({ children }: PropsWithChildren) {
   }, [])
 
   const lanHealthy = isOnline && !bootstrapError
-
-  const [showThemeModal, setShowThemeModal] = useState(false)
-  const [showAuthDialog, setShowAuthDialog] = useState(false)
-  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
-  const [loggingOut, setLoggingOut] = useState(false)
-  const [discardingNavigation, setDiscardingNavigation] = useState(false)
-  const [logoutError, setLogoutError] = useState<string | null>(null)
   const isSettingsRoute = location.pathname === '/settings'
+  const isDeviceRoute = DEVICE_ROUTE_PATHS.has(location.pathname)
+  const isNotesRoute = location.pathname === '/notes'
+  const isDeveloperRoute = location.pathname === '/developer' || location.pathname === '/developer/traffic'
+
+  const peerDevices = useMemo(
+    () =>
+      sortDevices(
+        devices.filter((item) => item.deviceId !== device?.deviceId),
+        ['online-first', 'name-asc'],
+      ),
+    [device?.deviceId, devices],
+  )
+
+  const urlDeviceId = useMemo(
+    () => new URLSearchParams(location.search).get('deviceId') ?? '',
+    [location.search],
+  )
+
+  const activeDevice = useMemo<DeviceInfo | null>(
+    () => (isDeviceRoute ? peerDevices.find((item) => item.deviceId === urlDeviceId) ?? null : null),
+    [isDeviceRoute, peerDevices, urlDeviceId],
+  )
+
+  // Redirect invalid or missing deviceId to the first peer device.
+  useEffect(() => {
+    if (!isDeviceRoute || peerDevices.length === 0 || activeDevice) return
+    const nextParams = new URLSearchParams(location.search)
+    nextParams.set('deviceId', peerDevices[0].deviceId)
+    navigate({ pathname: location.pathname, search: `?${nextParams.toString()}` }, { replace: true })
+  }, [activeDevice, isDeviceRoute, location.pathname, location.search, navigate, peerDevices])
+
+  // Redirect non-desktop devices away from /terminal to /transfers.
+  useEffect(() => {
+    if (location.pathname !== '/terminal' || !activeDevice || isDesktopPlatform(activeDevice.type)) return
+    const nextParams = new URLSearchParams(location.search)
+    nextParams.set('deviceId', activeDevice.deviceId)
+    navigate({ pathname: '/transfers', search: `?${nextParams.toString()}` }, { replace: true })
+  }, [activeDevice, location.pathname, location.search, navigate])
+
+  // Remember the last active tab per device in memory.
+  useEffect(() => {
+    if (!isDeviceRoute || !activeDevice) return
+    if (location.pathname === '/terminal' && !isDesktopPlatform(activeDevice.type)) return
+    lastTabByDeviceRef.current.set(activeDevice.deviceId, location.pathname)
+  }, [activeDevice, isDeviceRoute, location.pathname])
 
   const terminalRouteActive = terminalSessionActive && location.pathname === '/terminal'
-  const notesRouteBlocked = (notesDraftDirty || notesDraftBusy) && location.pathname === '/notes'
+  const notesRouteBlocked = (notesDraftDirty || notesDraftBusy) && isNotesRoute
   const trafficStayBlocked = trafficStayOnPage && location.pathname === '/developer/traffic'
-  const trafficStayBlockedRef = useRef(trafficStayBlocked)
+
   useEffect(() => {
     trafficStayBlockedRef.current = trafficStayBlocked
   }, [trafficStayBlocked])
 
-  const blocker = useBlocker(({ nextLocation }) =>
-    nextLocation.pathname !== location.pathname && (
-      trafficStayBlocked || (settingsDirty && isSettingsRoute) || terminalRouteActive || notesRouteBlocked
+  const blocker = useBlocker(({ nextLocation }) => {
+    const pathnameChanged = nextLocation.pathname !== location.pathname
+    const nextDeviceId = new URLSearchParams(nextLocation.search).get('deviceId') ?? ''
+    const deviceChanged = isDeviceRoute && Boolean(activeDevice) && nextDeviceId !== urlDeviceId
+    if (terminalRouteActive && (pathnameChanged || deviceChanged)) {
+      return true
+    }
+    return pathnameChanged && (
+      trafficStayBlocked || (settingsDirty && isSettingsRoute) || notesRouteBlocked
     )
-  )
+  })
 
   async function handleBlockedProceed() {
     if (!notesRouteBlocked) {
@@ -97,13 +194,13 @@ export function AppLayout({ children }: PropsWithChildren) {
     }
     if (
       blocker.state === 'blocked' &&
-      location.pathname === '/notes' &&
+      isNotesRoute &&
       !notesDraftDirty &&
       !notesDraftBusy
     ) {
       blocker.proceed()
     }
-  }, [blocker, location.pathname, notesDraftBusy, notesDraftDirty, trafficStayBlocked])
+  }, [blocker, isNotesRoute, notesDraftBusy, notesDraftDirty, trafficStayBlocked])
 
   useEffect(() => {
     let unlisten: (() => void) | null = null
@@ -124,320 +221,434 @@ export function AppLayout({ children }: PropsWithChildren) {
     }
   }, [navigate])
 
-  async function handleConfirmLogout() {
-    setLoggingOut(true)
-    setLogoutError(null)
+  const handleRefreshDevices = useCallback(async () => {
+    setRefreshingDevices(true)
     try {
-      await logout()
-      setShowLogoutConfirm(false)
-      navigate('/devices')
-    } catch (err) {
-      setLogoutError(readErrorMessage(err))
+      await refreshDevices()
+    } catch (requestError) {
+      toast.error(readErrorMessage(requestError))
     } finally {
-      setLoggingOut(false)
+      setRefreshingDevices(false)
     }
-  }
+  }, [refreshDevices])
 
-  const getHeaderInfo = () => {
-    switch (location.pathname) {
-      case '/devices':
-        return {
-          title: t('nav.devices'),
-          description: t('navDesc.devices'),
-          icon: Computer,
-        }
-      case '/transfers':
-        return {
-          title: t('nav.transfers'),
-          description: t('navDesc.transfers'),
-          icon: ArrowUpDown,
-        }
-      case '/files':
-        return {
-          title: t('nav.files'),
-          description: t('navDesc.files'),
-          icon: FolderOpen,
-        }
-      case '/settings':
-        return {
-          title: t('nav.settings'),
-          description: t('navDesc.settings'),
-          icon: Settings2,
-        }
-      case '/developer':
-      case '/developer/traffic':
-        return {
-          title: t('developer.title'),
-          description: t('developer.description'),
-          icon: Code2,
-        }
-      case '/castboard':
-        return {
-          title: t('nav.castboard'),
-          description: t('navDesc.castboard'),
-          icon: Cast,
-        }
-      case '/terminal':
-        return {
-          title: t('nav.terminal'),
-          description: t('navDesc.terminal'),
-          icon: Terminal,
-        }
-      case '/camera':
-        return {
-          title: t('camera.title', { defaultValue: 'Remote camera' }),
-          description: t('navDesc.camera'),
-          icon: Camera,
-        }
-      case '/notes':
-        return {
-          title: t('nav.notes'),
-          description: t('navDesc.notes'),
-          icon: SquarePen,
-        }
-      default:
-        return {
-          title: 'CoLink Desktop',
-          description: t('navDesc.default'),
-          icon: Computer,
-        }
+  const handleSelectDevice = useCallback(
+    (target: DeviceInfo) => {
+      const remembered = lastTabByDeviceRef.current.get(target.deviceId) ?? '/transfers'
+      const targetPath = remembered === '/terminal' && !isDesktopPlatform(target.type) ? '/transfers' : remembered
+      navigate(`${targetPath}?deviceId=${encodeURIComponent(target.deviceId)}`)
+    },
+    [navigate],
+  )
+
+  const deviceTabs = useMemo<DeviceTabItem[]>(() => {
+    if (!activeDevice) return []
+    const items: DeviceTabItem[] = [
+      { to: '/transfers', label: t('tabs.transfers'), icon: ArrowUpDown },
+      { to: '/files', label: t('tabs.files'), icon: FolderOpen },
+    ]
+    if (isDesktopPlatform(activeDevice.type)) {
+      items.push({ to: '/terminal', label: t('tabs.terminal'), icon: Terminal })
     }
-  }
+    items.push({ to: '/camera', label: t('tabs.camera'), icon: Camera })
+    return items
+  }, [activeDevice, t])
 
-  const headerInfo = getHeaderInfo()
-  const HeaderIcon = headerInfo.icon
+  // Sidebar sliding highlight placement (clipped inside device list scroll area).
+  const placeHighlight = useCallback((animate: boolean) => {
+    const hl = hlRef.current
+    const side = sideRef.current
+    const content = sideContentRef.current
+    if (!hl || !side || !content) return
+    const active = content.querySelector<HTMLElement>('[data-nav-active="true"]')
+    if (!active) {
+      hl.style.opacity = '0'
+      return
+    }
+    const sideRect = side.getBoundingClientRect()
+    const itemRect = active.getBoundingClientRect()
+    let top = itemRect.top
+    let bottom = itemRect.bottom
+    const scroller = active.closest('[data-devlist="true"]')
+    if (scroller) {
+      const scRect = scroller.getBoundingClientRect()
+      top = Math.max(top, scRect.top)
+      bottom = Math.min(bottom, scRect.bottom)
+    }
+    const shouldAnimate = animate && hlPlacedRef.current && !prefersReducedMotion()
+    if (!shouldAnimate) {
+      hl.style.transition = 'none'
+    }
+    hl.style.transform = `translateY(${top - sideRect.top}px)`
+    hl.style.height = `${Math.max(0, bottom - top)}px`
+    hl.style.opacity = bottom > top ? '1' : '0'
+    if (!shouldAnimate) {
+      void hl.offsetWidth
+      hl.style.transition = ''
+    }
+    hlPlacedRef.current = true
+  }, [])
+
+  useLayoutEffect(() => {
+    placeHighlight(true)
+  }, [activeDevice?.deviceId, isDeviceRoute, location.pathname, peerDevices.length, placeHighlight, session, settings.developerEnabled])
+
+  useEffect(() => {
+    const side = sideRef.current
+    const scroller = devlistRef.current
+    if (!side) return
+    const remeasure = () => placeHighlight(false)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null
+    observer?.observe(side)
+    if (scroller) observer?.observe(scroller)
+    scroller?.addEventListener('scroll', remeasure, { passive: true })
+    window.addEventListener('resize', remeasure)
+    return () => {
+      observer?.disconnect()
+      scroller?.removeEventListener('scroll', remeasure)
+      window.removeEventListener('resize', remeasure)
+    }
+  }, [placeHighlight])
+
+  // Device tab bar sliding indicator placement.
+  const placeIndicator = useCallback((animate: boolean) => {
+    const ind = indRef.current
+    const bar = tabsRef.current
+    if (!ind || !bar) {
+      indPlacedRef.current = false
+      return
+    }
+    const activeInner = bar.querySelector<HTMLElement>('[data-tab-active="true"] [data-tab-inner="true"]')
+    if (!activeInner) {
+      ind.style.opacity = '0'
+      return
+    }
+    const barRect = bar.getBoundingClientRect()
+    const innerRect = activeInner.getBoundingClientRect()
+    const shouldAnimate = animate && indPlacedRef.current && !prefersReducedMotion()
+    if (!shouldAnimate) {
+      ind.style.transition = 'none'
+    }
+    ind.style.opacity = '1'
+    ind.style.transform = `translateX(${innerRect.left - barRect.left}px)`
+    ind.style.width = `${innerRect.width}px`
+    if (!shouldAnimate) {
+      void ind.offsetWidth
+      ind.style.transition = ''
+    }
+    indPlacedRef.current = true
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!isDeviceRoute || !activeDevice) {
+      indPlacedRef.current = false
+      return
+    }
+    placeIndicator(true)
+  }, [activeDevice, deviceTabs, isDeviceRoute, location.pathname, placeIndicator])
+
+  useEffect(() => {
+    if (!isDeviceRoute || !activeDevice) return
+    const bar = tabsRef.current
+    if (!bar) return
+    const remeasure = () => placeIndicator(false)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null
+    observer?.observe(bar)
+    window.addEventListener('resize', remeasure)
+    let disposed = false
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!disposed) remeasure()
+      })
+    }
+    return () => {
+      disposed = true
+      observer?.disconnect()
+      window.removeEventListener('resize', remeasure)
+    }
+  }, [activeDevice, isDeviceRoute, placeIndicator])
+
+  const pageTitle = (() => {
+    if (isDeviceRoute) return activeDevice?.name ?? t('nav.devices')
+    if (isNotesRoute) return t('nav.notes')
+    if (location.pathname === '/castboard') return t('nav.castboard')
+    if (location.pathname === '/devices') return t('sidebar.addDevice')
+    if (isDeveloperRoute) return t('developer.title')
+    if (isSettingsRoute) return t('nav.settings')
+    return 'CoLink Desktop'
+  })()
+
+  const activeDeviceStatus = activeDevice ? getDeviceStatusSummary(activeDevice, false, t) : null
 
   return (
     <>
-      <div className="grid h-screen w-screen grid-cols-[220px_minmax(0,1fr)] overflow-hidden">
+      <div className="grid h-screen w-screen grid-cols-[240px_minmax(0,1fr)] overflow-hidden bg-[hsl(var(--sidebar))]">
         {/* Sidebar */}
-      <aside className="flex h-full flex-col border-r bg-[hsl(var(--sidebar))] select-none">
-        {/* Logo/Brand Area */}
-        <div className="flex flex-col px-4 pt-7 pb-5 select-none">
-          <div className="px-1 font-google-sans text-[18px] font-bold tracking-tight text-[hsl(var(--text))]">
-            CoLink Desktop
-          </div>
-        </div>
-
-        {/* Navigation Items */}
-        <nav className="flex flex-1 flex-col gap-1 px-3">
-          <SidebarLink icon={Computer} label={t('nav.devices')} to="/devices" />
-          <SidebarLink icon={ArrowUpDown} label={t('nav.transfers')} to="/transfers" />
-          <SidebarLink icon={FolderOpen} label={t('nav.files')} to="/files" />
-          <SidebarLink icon={SquarePen} label={t('nav.notes')} to="/notes" />
-          <SidebarLink icon={Cast} label={t('nav.castboard')} to="/castboard" />
-          <SidebarLink icon={Terminal} label={t('nav.terminal')} to="/terminal" />
-          <SidebarLink icon={Camera} label={t('nav.camera')} to="/camera" />
-          <SidebarLink icon={Settings2} label={t('nav.settings')} to="/settings" />
-          {settings.developerEnabled && (
-            <SidebarLink icon={Code2} label={t('nav.developer')} to="/developer" />
-          )}
-        </nav>
-
-        {/* Bottom area */}
-        <div className="mt-auto border-t p-3 space-y-2">
-          {/* Connection Status Widget */}
-          <div className="rounded-lg bg-[hsl(var(--panel-2))] border px-3 py-2 select-none space-y-1.5">
-            {/* 上一栏：局域网 */}
-            <div
-              className="flex items-center justify-between gap-2"
-              title={lanHealthy ? t('devices.online') : t('devices.offline')}
-            >
-              <span className="min-w-0 truncate text-[12px] font-medium text-[hsl(var(--muted))]">
-                {t('devices.lan')}
+        <aside className="relative flex min-h-0 flex-col select-none" ref={sideRef}>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-[10px] right-[10px] top-0 h-0 rounded-[6px] bg-[hsl(var(--selected))] opacity-0 transition-[transform,height,opacity] duration-[360ms] ease-[var(--ease-out)]"
+            ref={hlRef}
+          />
+          <div className="relative z-[1] flex min-h-0 flex-1 flex-col px-[10px] pb-[10px]" ref={sideContentRef}>
+            {/* Brand */}
+            <div className="flex h-[46px] shrink-0 items-center gap-[9px] pl-[10px]">
+              <BrandLogo />
+              <span className="text-[13.5px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
+                CoLink Desktop
               </span>
-              <span
+            </div>
+
+            {/* Primary items */}
+            <nav className="flex flex-col gap-0.5">
+              <SidebarNavItem icon={SquarePen} label={t('nav.notes')} to="/notes" />
+              <SidebarNavItem icon={Cast} label={t('nav.castboard')} to="/castboard" />
+            </nav>
+
+            {/* Devices group header */}
+            <div className="group/devhead mb-1 mt-4 flex items-center justify-between px-[10px]">
+              <span className="text-[12px] text-[hsl(var(--muted))]">{t('nav.devices')}</span>
+              <button
+                aria-label={t('common.refresh')}
                 className={cn(
-                  "inline-flex h-2 w-2 shrink-0 rounded-full transition-colors duration-300",
-                  lanHealthy ? "bg-[hsl(var(--success))]" : "bg-[hsl(var(--danger))]"
+                  'grid h-[22px] w-[22px] place-items-center rounded-[5px] text-[hsl(var(--muted))] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] focus-visible:opacity-100 group-hover/devhead:opacity-100 disabled:opacity-45',
+                  refreshingDevices && 'opacity-100',
                 )}
-              />
-            </div>
-
-            {/* 下一栏：云端 */}
-            <div
-              className="flex items-center justify-between gap-2"
-              title={
-                !session
-                  ? t('cloud.notLoggedIn')
-                  : `${session.username || session.userId} (${getCloudLabel(cloud.state, cloud.attempt, t)})`
-              }
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 text-[12px] font-medium text-[hsl(var(--muted))]">
-                  {t('devices.cloud')}
-                </span>
-                {session && (
-                  <span
-                    className="min-w-0 truncate text-[11px] text-[hsl(var(--muted))]"
-                    title={session.username || session.userId}
-                  >
-                    ({session.username || session.userId})
-                  </span>
-                )}
-              </div>
-              <span
-                className={cn(
-                  "inline-flex h-2 w-2 shrink-0 rounded-full transition-colors duration-300",
-                  getCloudDotClass(session, cloud)
-                )}
-              />
-            </div>
-          </div>
-
-          {/* Action Buttons Stack */}
-          <div className="flex flex-col gap-1">
-            <button
-              onClick={() => setShowThemeModal(true)}
-              className="group flex h-[38px] w-full items-center gap-2.5 rounded-lg px-3 text-[13px] font-medium text-[hsl(var(--muted))] transition-all duration-200 hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
-              type="button"
-            >
-              <div className="flex h-5 w-5 shrink-0 items-center justify-center">
-                {theme === 'dark' && <Moon className="h-4 w-4 text-[hsl(var(--muted))] group-hover:text-[hsl(var(--text))] transition-colors duration-200" />}
-                {theme === 'light' && <Sun className="h-4 w-4 text-[hsl(var(--muted))] group-hover:text-[hsl(var(--text))] transition-colors duration-200" />}
-                {theme === 'auto' && <Laptop className="h-4 w-4 text-[hsl(var(--muted))] group-hover:text-[hsl(var(--text))] transition-colors duration-200" />}
-              </div>
-              <span className="flex h-5 items-center translate-x-0 transition-transform duration-200 group-hover:translate-x-[2px] leading-none">
-                {t('nav.theme')}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                if (session) {
-                  setLogoutError(null)
-                  setShowLogoutConfirm(true)
-                } else {
-                  setShowAuthDialog(true)
-                }
-              }}
-              className={cn(
-                "group flex h-[38px] w-full items-center gap-2.5 rounded-lg px-3 text-[13px] font-medium text-[hsl(var(--muted))] transition-all duration-200 hover:bg-[hsl(var(--panel-2))]",
-                session ? "hover:text-[hsl(var(--danger))]" : "hover:text-[hsl(var(--text))]"
-              )}
-              type="button"
-            >
-              <div className="flex h-5 w-5 shrink-0 items-center justify-center">
-                {session ? (
-                  <LogOut className="h-4 w-4 text-[hsl(var(--muted))] group-hover:text-[hsl(var(--danger))]" />
-                ) : (
-                  <LogIn className="h-4 w-4 text-[hsl(var(--muted))] group-hover:text-[hsl(var(--text))]" />
-                )}
-              </div>
-              <span className="flex h-5 items-center translate-x-0 transition-transform duration-200 group-hover:translate-x-[2px] leading-none">
-                {session ? t('nav.logout') : t('auth.login')}
-              </span>
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main content */}
-      <div className="flex h-full flex-col overflow-hidden bg-[hsl(var(--background))]">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b px-8">
-          <div className="flex items-center gap-3 select-none">
-            <HeaderIcon className="h-5 w-5 shrink-0 text-[hsl(var(--accent))]" />
-            <div className="flex flex-col justify-center min-w-0">
-              <h1 className="text-[15px] font-semibold tracking-tight text-[hsl(var(--text))] leading-tight select-none">
-                {headerInfo.title}
-              </h1>
-              <p className="mt-0.5 text-[12px] text-[hsl(var(--muted))] leading-tight truncate select-none">
-                {headerInfo.description}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {headerActions}
-            {isSettingsRoute && (
-              <Button
-                disabled={!settingsDirty}
-                form="settings-form"
-                type="submit"
-                size="sm"
-                className="gap-1.5"
+                disabled={refreshingDevices}
+                onClick={() => void handleRefreshDevices()}
+                title={t('common.refresh')}
+                type="button"
               >
-                <Save className="h-3.5 w-3.5" />
-                {t('common.save')}
-              </Button>
+                <RefreshCw className={cn('h-3.5 w-3.5', refreshingDevices && 'animate-spin')} strokeWidth={1.7} />
+              </button>
+            </div>
+
+            {/* Paired devices list (excludes local device) */}
+            <div className="min-h-0 flex-shrink overflow-y-auto" data-devlist="true" ref={devlistRef}>
+              {peerDevices.length === 0 ? (
+                <div className="px-[10px] py-2 text-[12px] text-[hsl(var(--muted))]">
+                  {t('common.empty')}
+                </div>
+              ) : (
+                peerDevices.map((item) => {
+                  const Icon = devicePlatformIcon(item.type)
+                  const status = getDeviceStatusSummary(item, false, t)
+                  const selected = isDeviceRoute && activeDevice?.deviceId === item.deviceId
+                  return (
+                    <button
+                      className={cn(
+                        'flex h-[46px] w-full items-center gap-[10px] rounded-[6px] px-[10px] text-left transition-colors duration-150',
+                        !selected && 'hover:bg-[hsl(var(--hover))]',
+                      )}
+                      data-nav-active={selected ? 'true' : undefined}
+                      key={item.deviceId}
+                      onClick={() => handleSelectDevice(item)}
+                      type="button"
+                    >
+                      <Icon
+                        className={cn(
+                          'h-4 w-4 shrink-0 transition-colors duration-150',
+                          selected ? 'text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
+                        )}
+                        strokeWidth={1.6}
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span
+                          className={cn(
+                            'truncate text-[13.5px] font-medium leading-[1.3] transition-colors duration-200',
+                            !status.online ? 'text-[hsl(var(--muted))]' : 'text-[hsl(var(--text))]',
+                          )}
+                        >
+                          {item.name}
+                        </span>
+                        <span
+                          className={cn(
+                            'truncate text-[12px] leading-[1.3]',
+                            status.tone === 'warning' ? 'text-[hsl(var(--warning))]' : 'text-[hsl(var(--muted))]',
+                          )}
+                        >
+                          {status.label}
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          'h-[7px] w-[7px] shrink-0 rounded-full transition-colors duration-300',
+                          status.tone === 'success'
+                            ? 'bg-[hsl(var(--success))]'
+                            : status.tone === 'warning'
+                              ? 'bg-[hsl(var(--warning))]'
+                              : 'bg-[hsl(var(--gray-dot))]',
+                        )}
+                      />
+                    </button>
+                  )
+                })
+              )}
+              <SidebarNavItem
+                className="text-[hsl(var(--muted))]"
+                icon={Plus}
+                label={t('sidebar.addDevice')}
+                to="/devices"
+              />
+            </div>
+
+            {/* Bottom area */}
+            <div className="mt-auto pt-2">
+              {!session ? (
+                <div className="mb-1.5 rounded-[8px] bg-[hsl(var(--hover))] px-3 pb-3 pt-2.5">
+                  <div className="text-[13px] font-medium text-[hsl(var(--text))]">{t('cloud.notLoggedIn')}</div>
+                  <p className="mb-2.5 mt-0.5 text-[12px] leading-[1.5] text-[hsl(var(--muted))]">
+                    {t('sidebar.loginHint')}
+                  </p>
+                  <Button onClick={() => setShowAuthDialog(true)} size="sm" variant="primary">
+                    {t('auth.login')}
+                  </Button>
+                </div>
+              ) : (
+                cloud.state !== 'connected' && (
+                  <div className="mb-1 px-[10px] py-1 text-[12px] text-[hsl(var(--muted))]">
+                    {getCloudLabel(cloud.state, cloud.attempt, t)}
+                  </div>
+                )
+              )}
+
+              {!lanHealthy && (
+                <div className="mb-1 flex items-center gap-1.5 px-[10px] py-1 text-[12px] text-[hsl(var(--warning))]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                  <span className="truncate">{t('sidebar.networkUnavailable')}</span>
+                </div>
+              )}
+
+              <nav className="flex flex-col gap-0.5">
+                {settings.developerEnabled && (
+                  <SidebarNavItem icon={Code2} label={t('nav.developer')} to="/developer" />
+                )}
+                <SidebarNavItem icon={Settings2} label={t('nav.settings')} to="/settings" />
+              </nav>
+            </div>
+          </div>
+        </aside>
+
+        {/* Right column */}
+        <div className="flex min-h-0 min-w-0 flex-col">
+          {/* Title row */}
+          <header className="flex h-[46px] shrink-0 items-center gap-3 pl-6 pr-4">
+            <div className="flex min-w-0 flex-1 items-center gap-[10px] select-none">
+              <h1 className="truncate text-[15px] font-semibold text-[hsl(var(--text))]">{pageTitle}</h1>
+              {isDeviceRoute && activeDeviceStatus && (
+                <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] text-[hsl(var(--muted))]">
+                  <span
+                    className={cn(
+                      'inline-block h-[7px] w-[7px] shrink-0 rounded-full',
+                      activeDeviceStatus.tone === 'success'
+                        ? 'bg-[hsl(var(--success))]'
+                        : activeDeviceStatus.tone === 'warning'
+                          ? 'bg-[hsl(var(--warning))]'
+                          : 'bg-[hsl(var(--gray-dot))]',
+                    )}
+                  />
+                  {activeDeviceStatus.longLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {headerActions}
+              {isSettingsRoute && (
+                <Button
+                  disabled={!settingsDirty}
+                  form="settings-form"
+                  size="sm"
+                  type="submit"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {t('common.save')}
+                </Button>
+              )}
+            </div>
+          </header>
+
+          {/* Main surface layer */}
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-tl-[8px] border-l border-t border-[hsl(var(--border))] bg-[hsl(var(--panel))]">
+            {isDeviceRoute ? (
+              peerDevices.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center px-6 pb-10 text-center">
+                  <div className="text-[14px] font-semibold text-[hsl(var(--text))]">{t('common.empty')}</div>
+                  <p className="mt-1 text-[13px] text-[hsl(var(--muted))]">{t('devices.empty')}</p>
+                  <Button className="mt-4" onClick={() => navigate('/devices')} variant="secondary">
+                    <Plus className="h-4 w-4" />
+                    {t('sidebar.addDevice')}
+                  </Button>
+                </div>
+              ) : activeDevice ? (
+                <>
+                  <div
+                    className="relative flex h-[44px] shrink-0 items-stretch border-b border-[hsl(var(--border))] pl-3 pr-[10px]"
+                    ref={tabsRef}
+                  >
+                    <div className="flex items-stretch" role="tablist">
+                      {deviceTabs.map((tab) => {
+                        const isActive = location.pathname === tab.to
+                        const Icon = tab.icon
+                        return (
+                          <button
+                            aria-selected={isActive}
+                            className={cn(
+                              'flex items-center px-3 text-[13.5px] font-medium transition-colors duration-150',
+                              isActive
+                                ? 'text-[hsl(var(--text))]'
+                                : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text))]',
+                            )}
+                            data-tab-active={isActive ? 'true' : undefined}
+                            key={tab.to}
+                            onClick={() => navigate(`${tab.to}?deviceId=${encodeURIComponent(activeDevice.deviceId)}`)}
+                            role="tab"
+                            type="button"
+                          >
+                            <span className="flex h-full items-center gap-[7px]" data-tab-inner="true">
+                              <Icon
+                                className={cn(
+                                  'h-4 w-4 shrink-0 transition-colors duration-150',
+                                  isActive ? 'text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
+                                )}
+                                strokeWidth={1.6}
+                              />
+                              <span>{tab.label}</span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -bottom-[1px] left-0 h-[2px] w-0 rounded-[2px] bg-[hsl(var(--text))] opacity-0 transition-[transform,width] duration-[340ms] ease-[var(--ease-out)]"
+                      ref={indRef}
+                    />
+                    <div className="ml-auto flex items-center">
+                      <DeviceOverflowMenu device={activeDevice} />
+                    </div>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden animate-page-enter" key={location.pathname}>
+                    {children}
+                  </div>
+                </>
+              ) : null
+            ) : (
+              <main
+                className={cn(
+                  'min-h-0 flex-1 animate-page-enter',
+                  isNotesRoute ? 'overflow-hidden' : 'overflow-y-auto px-6 py-5',
+                )}
+                key={location.pathname}
+              >
+                {children}
+              </main>
             )}
           </div>
-        </header>
-
-        <main key={location.pathname} className={cn(
-          "flex-1 min-h-0 animate-page-enter",
-          (location.pathname === '/messages' || location.pathname === '/transfers' || location.pathname === '/files' || location.pathname === '/terminal' || location.pathname === '/camera' || location.pathname === '/notes')
-            ? "overflow-hidden"
-            : "overflow-y-auto px-8 py-6"
-        )}>
-          {children}
-        </main>
+        </div>
       </div>
-    </div>
 
       <DeveloperActivePopup />
-
-      {/* Theme Modal */}
-      <Dialog className="w-[340px] px-5 pb-4 pt-5" dismissible={false} open={showThemeModal}>
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.theme')}</h3>
-        <p className="mt-1.5 text-[12.5px] text-[hsl(var(--text-secondary))]">
-          {t('theme.subtitle')}
-        </p>
-        <div className="mt-4">
-          <Segmented
-            ariaLabel={t('nav.theme')}
-            className="w-full"
-            onChange={(next) => setTheme(next)}
-            options={[
-              { value: 'light', label: t('theme.light'), icon: Sun },
-              { value: 'dark', label: t('theme.dark'), icon: Moon },
-              { value: 'auto', label: t('theme.auto'), icon: Laptop },
-            ]}
-            size="sm"
-            value={theme}
-          />
-        </div>
-
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <Button
-            onClick={() => setShowThemeModal(false)}
-            size="sm"
-            variant="secondary"
-          >
-            {t('theme.done')}
-          </Button>
-        </div>
-      </Dialog>
-
-      <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showLogoutConfirm}>
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</h3>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-          {t('auth.logoutConfirmDesc')}
-        </p>
-
-        {logoutError && (
-          <div className="mt-4 rounded-lg border border-[hsl(var(--danger)/0.15)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5 text-[12px] text-[hsl(var(--danger))]">
-            {logoutError}
-          </div>
-        )}
-
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <Button
-            disabled={loggingOut}
-            onClick={() => setShowLogoutConfirm(false)}
-            variant="secondary"
-          >
-            {t('common.cancel')}
-          </Button>
-          <Button
-            disabled={loggingOut}
-            onClick={handleConfirmLogout}
-            variant="danger"
-          >
-            {loggingOut ? t('nav.logout') : t('common.confirm')}
-          </Button>
-        </div>
-      </Dialog>
 
       <Dialog
         className="w-[384px] px-5 pb-4 pt-5"
@@ -509,73 +720,59 @@ export function AppLayout({ children }: PropsWithChildren) {
   )
 }
 
-
-function getCloudDotClass(session: unknown, cloud: { connected: boolean; state: string }): string {
-  if (!session) {
-    return 'bg-[hsl(var(--muted))]'
-  }
-  if (cloud.connected) {
-    return 'bg-[hsl(var(--success))]'
-  }
-  if (cloud.state === 'connecting' || cloud.state === 'reconnecting') {
-    return 'bg-[hsl(var(--warning))]'
-  }
-  return 'bg-[hsl(var(--danger))]'
+function BrandLogo() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-[19px] w-[19px] shrink-0 text-[hsl(var(--text))]"
+      fill="none"
+      viewBox="48 44 393 393"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M420.523 214.076 A182 182 0 1 0 218.076 416.523 A32 32 0 0 0 220.1721 352.5574 A118 118 0 1 1 356.5574 216.1721 A32 32 0 0 0 420.523 214.076 Z"
+        fill="currentColor"
+      />
+      <circle cx="346.07" cy="342.07" fill="#26BC75" r="85" />
+    </svg>
+  )
 }
 
-function getCloudLabel(state: string, attempt: number, t: TFunction) {
-  if (state === 'connected') {
-    return t('cloud.connected')
-  }
-
-  if (state === 'connecting') {
-    return t('cloud.connecting')
-  }
-
-  if (state === 'reconnecting') {
-    return t('cloud.reconnecting', { attempt })
-  }
-
-  return t('cloud.disconnected')
-}
-
-interface SidebarLinkProps {
+interface SidebarNavItemProps {
   icon: LucideIcon
   label: string
   to: string
+  className?: string
 }
 
-function SidebarLink({ icon: Icon, label, to }: SidebarLinkProps) {
+function SidebarNavItem({ icon: Icon, label, to, className }: SidebarNavItemProps) {
   return (
     <NavLink
       className={({ isActive }) =>
         cn(
-          'group relative flex h-[38px] items-center gap-2.5 rounded-lg px-3 text-[13px] font-medium transition-all duration-200',
+          'flex h-[34px] w-full items-center gap-[10px] rounded-[6px] px-[10px] text-[13.5px] transition-colors duration-150',
           isActive
-            ? 'bg-[hsl(var(--panel-2))] text-[hsl(var(--text))]'
-            : 'text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))/0.4] hover:text-[hsl(var(--text))]',
+            ? 'font-medium text-[hsl(var(--text))]'
+            : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))]',
+          !isActive && className,
         )
       }
       to={to}
     >
       {({ isActive }) => (
-        <>
-          {/* Active side indicator - pushed further to the left (from left-1.5 to left-1) */}
-          {isActive && (
-            <div className="absolute left-1 h-3.5 w-1 rounded-full bg-[hsl(var(--accent))]" />
-          )}
-          {/* Fixed-width icon wrapper for grid-perfect alignment */}
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center">
-            <Icon className={cn(
-              "h-4 w-4 transition-colors duration-200",
-              isActive ? "text-[hsl(var(--accent))]" : "text-[hsl(var(--muted))] group-hover:text-[hsl(var(--text))]"
-            )} />
-          </div>
-          {/* h-5 and items-center guarantees mathematical baseline vertical alignment with the icon wrapper */}
-          <span className="flex h-5 items-center translate-x-0 transition-transform duration-200 group-hover:translate-x-[2px] leading-none">
-            {label}
-          </span>
-        </>
+        <span
+          className="flex h-full w-full items-center gap-[10px]"
+          data-nav-active={isActive ? 'true' : undefined}
+        >
+          <Icon
+            className={cn(
+              'h-4 w-4 shrink-0 transition-colors duration-150',
+              isActive ? 'text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
+            )}
+            strokeWidth={1.6}
+          />
+          <span className="truncate">{label}</span>
+        </span>
       )}
     </NavLink>
   )
