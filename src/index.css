@@ -202,16 +202,16 @@
 }
 
 .colink-sidebar-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
+  background-color: transparent;
 }
 
-.colink-sidebar-scroll:hover::-webkit-scrollbar-thumb,
+.colink-sidebar-scroll[data-hover]::-webkit-scrollbar-thumb,
 .colink-sidebar-scroll[data-scrolling]::-webkit-scrollbar-thumb {
-  background: hsl(var(--border-strong));
+  background-color: hsl(var(--border-strong));
 }
 
 .colink-sidebar-scroll::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted) / 0.6);
+  background-color: hsl(var(--muted) / 0.6);
 }
 
 /* Sonner toast alignment */

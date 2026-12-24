@@ -332,16 +332,29 @@ export function AppLayout({ children }: PropsWithChildren) {
         delete scroller.dataset.scrolling
       }, 800)
     }
+    const handlePointerEnter = () => {
+      if (scroller) scroller.dataset.hover = 'true'
+    }
+    const handlePointerLeave = () => {
+      if (scroller) delete scroller.dataset.hover
+    }
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null
     observer?.observe(side)
     if (scroller) observer?.observe(scroller)
     scroller?.addEventListener('scroll', handleScroll, { passive: true })
+    scroller?.addEventListener('pointerenter', handlePointerEnter)
+    scroller?.addEventListener('pointerleave', handlePointerLeave)
     window.addEventListener('resize', remeasure)
     return () => {
       window.clearTimeout(scrollTimer)
-      if (scroller) delete scroller.dataset.scrolling
+      if (scroller) {
+        delete scroller.dataset.scrolling
+        delete scroller.dataset.hover
+      }
       observer?.disconnect()
       scroller?.removeEventListener('scroll', handleScroll)
+      scroller?.removeEventListener('pointerenter', handlePointerEnter)
+      scroller?.removeEventListener('pointerleave', handlePointerLeave)
       window.removeEventListener('resize', remeasure)
     }
   }, [placeHighlight, updateDevlistEdges])
@@ -452,7 +465,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             </nav>
 
             {/* Devices group header */}
-            <div className="group/devhead mb-1 mt-4 flex items-center justify-between px-[10px]">
+            <div className="group/devhead mb-1 mt-4 flex items-center justify-between pl-[10px] pr-[2px]">
               <span className="text-[12px] text-[hsl(var(--muted))]">{t('nav.devices')}</span>
               <div className="flex items-center gap-0.5">
                 <button
