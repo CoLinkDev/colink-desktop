@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use colink_control::{
-    ErrorCode, IdParams, Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams,
+    methods, ErrorCode, IdParams, Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams,
     NotesUpdateParams,
 };
+use serde_json::{json, Value};
+use tauri::AppHandle;
 
-use super::{methods::failed, server::ControlError};
+use super::{confirm::ConfirmBroker, methods::failed, server::ControlError};
 use crate::{
     notes::service::{self, NoteUpsertPayload},
     state::AppState,
@@ -51,6 +53,23 @@ pub(super) fn update(state: &AppState, params: NotesUpdateParams) -> Result<Note
     let payload = build_update_payload(&existing, params, &tags)?;
     let record = service::upsert_note(state, payload).map_err(failed)?;
     Ok(note_from_record(record, &tag_names_by_id(&tags)))
+}
+
+pub(super) async fn delete(
+    app: &AppHandle,
+    state: &AppState,
+    confirm: &ConfirmBroker,
+    params: IdParams,
+) -> Result<Value, ControlError> {
+    let existing = load_live_note(state, &params.id)?;
+    let subject = if existing.title.is_empty() {
+        existing.id.as_str()
+    } else {
+        existing.title.as_str()
+    };
+    confirm.request(app, methods::NOTES_DELETE, subject).await?;
+    service::delete_note_locally(state, &params.id).map_err(failed)?;
+    Ok(json!({ "id": params.id, "deleted": true }))
 }
 
 pub(super) fn list_tags(state: &AppState) -> Result<Vec<NoteTag>, ControlError> {

@@ -264,6 +264,7 @@ fn main() {
             notes_sync,
             notes_resolve_conflict,
             notes_storage,
+            control::control_confirm_respond,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build CoLink desktop")

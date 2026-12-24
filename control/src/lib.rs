@@ -68,6 +68,8 @@ pub mod methods {
     pub const NOTES_CREATE: &str = "notes.create";
     /// Params: [`crate::NotesUpdateParams`]. Result: [`crate::Note`].
     pub const NOTES_UPDATE: &str = "notes.update";
+    /// Params: [`crate::IdParams`]. Result: `{id, deleted}`. Requires confirmation in the desktop app.
+    pub const NOTES_DELETE: &str = "notes.delete";
     /// Params: none. Result: `Vec<`[`crate::NoteTag`]`>`.
     pub const NOTES_TAGS_LIST: &str = "notes.tags.list";
 }
@@ -128,6 +130,8 @@ pub enum ErrorCode {
     Unauthorized,
     /// The request came from a browser page or used a host name other than loopback.
     Forbidden,
+    /// The action required confirmation in CoLink Desktop and was declined or timed out.
+    Declined,
     UnknownMethod,
     /// The request is malformed or its parameters are invalid, including an ambiguous
     /// device name.
@@ -142,7 +146,7 @@ impl ErrorCode {
     pub fn http_status(self) -> u16 {
         match self {
             Self::Unauthorized => 401,
-            Self::Forbidden => 403,
+            Self::Forbidden | Self::Declined => 403,
             Self::UnknownMethod | Self::NotFound => 404,
             Self::BadRequest => 400,
             Self::Failed => 500,
@@ -547,6 +551,8 @@ mod tests {
         );
         assert_eq!(ErrorCode::Unauthorized.http_status(), 401);
         assert_eq!(ErrorCode::Forbidden.http_status(), 403);
+        assert_eq!(ErrorCode::Declined.http_status(), 403);
+        assert_eq!(serde_json::to_value(ErrorCode::Declined).unwrap(), "declined");
         assert_eq!(ErrorCode::UnknownMethod.http_status(), 404);
         assert_eq!(ErrorCode::NotFound.http_status(), 404);
         assert_eq!(serde_json::to_value(ErrorCode::NotFound).unwrap(), "not_found");

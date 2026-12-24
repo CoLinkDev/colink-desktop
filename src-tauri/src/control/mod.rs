@@ -7,6 +7,7 @@
 //! control is off. The file is removed when the app exits. The wire contract lives in the
 //! `colink-control` crate.
 
+mod confirm;
 mod filesystem;
 mod messaging;
 mod methods;
@@ -26,7 +27,17 @@ use rand::RngCore;
 use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{error::AppResult, models::AppSettings, sync::MutexExt};
+use crate::{error::AppResult, models::AppSettings, state::AppState, sync::MutexExt};
+
+#[tauri::command]
+pub fn control_confirm_respond(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    accept: bool,
+) -> Result<(), String> {
+    state.control.confirm_respond(&id, accept);
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlConfig {
@@ -53,6 +64,7 @@ struct Running {
 pub struct ControlService {
     discovery_path: PathBuf,
     running: Mutex<Option<Running>>,
+    confirm: Arc<confirm::ConfirmBroker>,
 }
 
 impl ControlService {
@@ -60,7 +72,12 @@ impl ControlService {
         Self {
             discovery_path: app_dir.join(DISCOVERY_FILE_NAME),
             running: Mutex::new(None),
+            confirm: Arc::new(confirm::ConfirmBroker::new()),
         }
+    }
+
+    pub fn confirm_respond(&self, id: &str, accept: bool) {
+        self.confirm.respond(id, accept);
     }
 
     /// Starts, restarts, or stops the service to match `config` and rewrites the discovery
@@ -94,7 +111,7 @@ impl ControlService {
             port,
             allow_browser: config.allow_browser,
             allow_remote: config.allow_remote,
-            dispatcher: Arc::new(methods::AppDispatcher::new(app.clone())),
+            dispatcher: Arc::new(methods::AppDispatcher::new(app.clone(), self.confirm.clone())),
         });
         server::spawn(listener, context, cancel.clone());
         if let Err(error) = write_discovery(&self.discovery_path, &Discovery::enabled(pid, port, token)) {
