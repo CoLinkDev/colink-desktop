@@ -1,0 +1,22 @@
+[package]
+name = "colink-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+description = "Command-line control for CoLink Desktop"
+publish = false
+
+[[bin]]
+name = "colink"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5.51", features = ["derive", "env"] }
+colink-control = { path = "../control" }
+dirs = "5.0.1"
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = "1.0.132"
+unicode-width = "0.2"
+
+[dev-dependencies]
+tempfile = "3.23.0"
