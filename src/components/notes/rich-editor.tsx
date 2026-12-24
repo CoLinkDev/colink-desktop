@@ -69,6 +69,7 @@ interface RichEditorProps {
   onAddAttachment: () => void
   onOpenAttachment: (attachmentId: string) => void
   toolbarRight?: ReactNode
+  afterContent?: ReactNode
 }
 
 function getToolbarState(editor: Editor) {
@@ -166,8 +167,8 @@ function ToolbarButton({
       onMouseDown={keepSelection}
       onClick={onClick}
       className={cn(
-        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35',
-        active && 'bg-[hsl(var(--panel-2))] text-[hsl(var(--text))]',
+        'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35',
+        active && 'bg-[hsl(var(--selected))] text-[hsl(var(--text))]',
       )}
     >
       {children}
@@ -183,6 +184,7 @@ export const RichEditor = forwardRef<RichEditorHandle, RichEditorProps>(function
   onAddAttachment,
   onOpenAttachment,
   toolbarRight,
+  afterContent,
 }, ref) {
   const { t } = useTranslation()
   const extensions = useMemo(() => [
@@ -275,12 +277,12 @@ export const RichEditor = forwardRef<RichEditorHandle, RichEditorProps>(function
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="rich-editor-toolbar" role="toolbar" aria-label={t('notes.formattingToolbar')}>
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-[1px] overflow-x-auto">
           <ToolbarButton label={t('notes.undo')} disabled={actionDisabled || !toolbarState.canUndo} onClick={() => editor.chain().focus().undo().run()}>
-            <Undo2 className="h-4 w-4" />
+            <Undo2 className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.redo')} disabled={actionDisabled || !toolbarState.canRedo} onClick={() => editor.chain().focus().redo().run()}>
-            <Redo2 className="h-4 w-4" />
+            <Redo2 className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <span className="rich-editor-separator" />
           {([1, 2, 3] as const).map((level) => {
@@ -293,45 +295,45 @@ export const RichEditor = forwardRef<RichEditorHandle, RichEditorProps>(function
                 disabled={actionDisabled}
                 onClick={() => editor.chain().focus().toggleHeading({ level }).run()}
               >
-                <HeadingIcon className="h-4 w-4" />
+                <HeadingIcon className="h-[15px] w-[15px]" strokeWidth={1.65} />
               </ToolbarButton>
             )
           })}
           <span className="rich-editor-separator" />
           <ToolbarButton label={t('notes.bold')} active={toolbarState.bold} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleBold().run()}>
-            <Bold className="h-4 w-4" />
+            <Bold className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.italic')} active={toolbarState.italic} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleItalic().run()}>
-            <Italic className="h-4 w-4" />
+            <Italic className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.strike')} active={toolbarState.strike} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleStrike().run()}>
-            <Strikethrough className="h-4 w-4" />
+            <Strikethrough className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.inlineCode')} active={toolbarState.inlineCode} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleCode().run()}>
-            <Code className="h-4 w-4" />
+            <Code className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <span className="rich-editor-separator" />
           <ToolbarButton label={t('notes.bulletList')} active={toolbarState.bulletList} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleBulletList().run()}>
-            <List className="h-4 w-4" />
+            <List className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.orderedList')} active={toolbarState.orderedList} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
-            <ListOrdered className="h-4 w-4" />
+            <ListOrdered className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.todoList')} active={toolbarState.taskList} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleTaskList().run()}>
-            <ListChecks className="h-4 w-4" />
+            <ListChecks className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.quote')} active={toolbarState.blockquote} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
-            <Quote className="h-4 w-4" />
+            <Quote className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.codeBlock')} active={toolbarState.codeBlock} disabled={actionDisabled} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
-            <FileCode2 className="h-4 w-4" />
+            <FileCode2 className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <span className="rich-editor-separator" />
           <ToolbarButton label={t('notes.addImage')} disabled={actionDisabled} onClick={onAddImage}>
-            <ImageIcon className="h-4 w-4" />
+            <ImageIcon className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
           <ToolbarButton label={t('notes.addAttachment')} disabled={actionDisabled} onClick={onAddAttachment}>
-            <Paperclip className="h-4 w-4" />
+            <Paperclip className="h-[15px] w-[15px]" strokeWidth={1.65} />
           </ToolbarButton>
         </div>
         {toolbarRight && (
@@ -341,7 +343,10 @@ export const RichEditor = forwardRef<RichEditorHandle, RichEditorProps>(function
           </div>
         )}
       </div>
-      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-8 pt-[18px]">
+        <EditorContent editor={editor} />
+        {afterContent}
+      </div>
     </div>
   )
 })

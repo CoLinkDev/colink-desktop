@@ -183,6 +183,9 @@ const resources = {
         conflictDetectedToast: '有 {{count}} 条笔记存在冲突，需要处理',
         syncedToast: '同步完成',
         offlineHint: '当前已离线。修改将在连接恢复后同步。',
+        resolveConflict: '处理冲突',
+        unsaved: '未保存',
+        removeTag: '移除标签',
       },
       terminal: {
         connect: '连接',
@@ -1027,6 +1030,9 @@ const resources = {
         conflictDetectedToast: '{{count}} note(s) have conflicts to resolve',
         syncedToast: 'Sync complete',
         offlineHint: 'You are currently offline. Changes will sync when the connection is restored.',
+        resolveConflict: 'Resolve conflict',
+        unsaved: 'Unsaved',
+        removeTag: 'Remove tag',
       },
       terminal: {
         connect: 'Connect',
@@ -1874,6 +1880,9 @@ const resources = {
         conflictDetectedToast: '有 {{count}} 則筆記存在衝突，需要處理',
         syncedToast: '同步完成',
         offlineHint: '目前已離線。修改將在連線恢復後同步。',
+        resolveConflict: '處理衝突',
+        unsaved: '未儲存',
+        removeTag: '移除標籤',
       },
       terminal: {
         connect: '連線',
@@ -2718,6 +2727,9 @@ const resources = {
         conflictDetectedToast: '{{count}} 件のノートに競合があります',
         syncedToast: '同期が完了しました',
         offlineHint: '現在オフラインです。変更は接続の復旧後に同期されます。',
+        resolveConflict: '競合を解決',
+        unsaved: '未保存',
+        removeTag: 'タグを削除',
       },
       terminal: {
         connect: '接続',
@@ -3562,6 +3574,9 @@ const resources = {
         conflictDetectedToast: '{{count}}개의 노트에 충돌이 있습니다',
         syncedToast: '동기화 완료',
         offlineHint: '현재 오프라인입니다. 변경 사항은 연결이 복구된 후 동기화됩니다.',
+        resolveConflict: '충돌 해결',
+        unsaved: '저장되지 않음',
+        removeTag: '태그 제거',
       },
       terminal: {
         connect: '연결',
@@ -4406,6 +4421,9 @@ const resources = {
         conflictDetectedToast: '{{count}} nota(s) tienen conflictos por resolver',
         syncedToast: 'Sincronización completa',
         offlineHint: 'Actualmente no hay conexión. Los cambios se sincronizarán cuando se restablezca.',
+        resolveConflict: 'Resolver conflicto',
+        unsaved: 'Sin guardar',
+        removeTag: 'Quitar etiqueta',
       },
       terminal: {
         connect: 'Conectar',
@@ -5253,6 +5271,9 @@ const resources = {
         conflictDetectedToast: '{{count}} Notiz(en) haben Konflikte',
         syncedToast: 'Synchronisierung abgeschlossen',
         offlineHint: 'Derzeit offline. Änderungen werden synchronisiert, sobald die Verbindung wiederhergestellt ist.',
+        resolveConflict: 'Konflikt lösen',
+        unsaved: 'Nicht gespeichert',
+        removeTag: 'Tag entfernen',
       },
       terminal: {
         connect: 'Verbinden',
@@ -6100,6 +6121,9 @@ const resources = {
         conflictDetectedToast: 'Конфликтов: {{count}}',
         syncedToast: 'Синхронизация завершена',
         offlineHint: 'Сейчас нет подключения. Изменения синхронизируются после восстановления соединения.',
+        resolveConflict: 'Разрешить конфликт',
+        unsaved: 'Не сохранено',
+        removeTag: 'Удалить тег',
       },
       terminal: {
         connect: 'Подключиться',

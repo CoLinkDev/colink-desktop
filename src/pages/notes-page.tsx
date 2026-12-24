@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
+  Cloud,
   FileText,
   Image,
   Paperclip,
@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '../components/ui/button'
+import { Dialog } from '../components/ui/dialog'
 import { Input } from '../components/ui/input'
 import { RichEditor, type RichEditorHandle } from '../components/notes/rich-editor'
 import { useAppState } from '../hooks/use-app-state'
@@ -59,6 +60,7 @@ function sameDraft(left: DraftState | null, right: DraftState | null): boolean {
 }
 
 function NotesDialog({
+  open,
   title,
   description,
   children,
@@ -69,6 +71,7 @@ function NotesDialog({
   onConfirm,
   onClose,
 }: {
+  open: boolean
   title: string
   description?: string
   children?: ReactNode
@@ -80,43 +83,39 @@ function NotesDialog({
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm animate-fade-in">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className={cn(
-          'w-full rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in',
-          width === 'sm' ? 'max-w-sm' : width === 'md' ? 'max-w-md' : 'max-w-lg',
+  return (
+    <Dialog
+      open={open}
+      dismissible={false}
+      className={cn(
+        'w-full',
+        width === 'sm' ? 'max-w-[384px]' : width === 'md' ? 'max-w-[448px]' : 'max-w-[520px]',
+      )}
+    >
+      <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
+      {description && (
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          {description}
+        </p>
+      )}
+      {children && <div className="mt-4">{children}</div>}
+      <div className="mt-5 flex shrink-0 justify-end gap-2">
+        {onConfirm ? (
+          <>
+            <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
+            <Button
+              variant={danger ? 'danger' : 'primary'}
+              disabled={confirmDisabled}
+              onClick={onConfirm}
+            >
+              {confirmLabel ?? t('common.confirm')}
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" onClick={onClose}>{t('common.close')}</Button>
         )}
-      >
-        <div className="text-[16px] font-semibold text-[hsl(var(--text))]">{title}</div>
-        {description && (
-          <p className="mt-2 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
-            {description}
-          </p>
-        )}
-        {children && <div className="mt-5">{children}</div>}
-        <div className="mt-6 flex shrink-0 justify-end gap-2">
-          {onConfirm ? (
-            <>
-              <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
-              <Button
-                variant={danger ? 'danger' : 'primary'}
-                disabled={confirmDisabled}
-                onClick={onConfirm}
-              >
-                {confirmLabel ?? t('common.confirm')}
-              </Button>
-            </>
-          ) : (
-            <Button onClick={onClose}>{t('common.close')}</Button>
-          )}
-        </div>
       </div>
-    </div>,
-    document.body,
+    </Dialog>
   )
 }
 
@@ -172,7 +171,6 @@ export function NotesPage() {
     setNotesDraftDirty,
     setNotesDraftBusy,
     registerNotesDiscardHandler,
-    setHeaderActions,
   } = useAppState()
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -677,22 +675,6 @@ export function NotesPage() {
     }
   }, [syncNotes, t])
 
-  useEffect(() => {
-    setHeaderActions(
-      <>
-        <Button variant="secondary" size="sm" onClick={() => void runSync()} disabled={notesSyncing}>
-          <RefreshCw className={cn('h-3.5 w-3.5', notesSyncing && 'animate-spin')} />
-          {notesSyncing ? t('notes.syncing') : t('notes.syncNow')}
-        </Button>
-        <Button size="sm" onClick={startNewNote} disabled={editorBusy}>
-          <Plus className="h-3.5 w-3.5" />
-          {t('notes.newNote')}
-        </Button>
-      </>,
-    )
-    return () => setHeaderActions(null)
-  }, [editorBusy, notesSyncing, runSync, setHeaderActions, startNewNote, t])
-
   const resolveConflict = useCallback(
     async (resolution: 'local' | 'cloud' | 'confirm_delete' | 'cancel_delete') => {
       if (!conflictNote) {
@@ -752,17 +734,17 @@ export function NotesPage() {
     (note: NoteRecord) => {
       if (note.syncState === 'synced') return null
       const map: Record<string, { label: string; className: string }> = {
-        pending: { label: t('notes.pending'), className: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
-        pendingDelete: { label: t('notes.pendingDelete'), className: 'bg-red-500/15 text-red-600 dark:text-red-400' },
-        conflict: { label: t('notes.conflict'), className: 'bg-red-500/15 text-red-600 dark:text-red-400' },
-        conflictDelete: { label: t('notes.conflict'), className: 'bg-red-500/15 text-red-600 dark:text-red-400' },
+        pending: { label: t('notes.pending'), className: 'border border-[hsl(var(--border))] bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]' },
+        pendingDelete: { label: t('notes.pendingDelete'), className: 'bg-[hsl(var(--danger)/0.12)] text-[hsl(var(--danger))]' },
+        conflict: { label: t('notes.conflict'), className: 'bg-[hsl(var(--danger)/0.12)] text-[hsl(var(--danger))]' },
+        conflictDelete: { label: t('notes.conflict'), className: 'bg-[hsl(var(--danger)/0.12)] text-[hsl(var(--danger))]' },
       }
       const badge = map[note.syncState]
       if (!badge) {
         return null
       }
       return (
-        <span className={cn('shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium', badge.className)}>
+        <span className={cn('shrink-0 whitespace-nowrap rounded-[5px] px-1.5 py-[1px] text-[11px] font-medium leading-[1.45]', badge.className)}>
           {badge.label}
         </span>
       )
@@ -779,37 +761,73 @@ export function NotesPage() {
       .filter((record): record is NoteAttachmentRecord => Boolean(record))
   }, [draft, attachments])
 
+  const pendingNotesCount = useMemo(
+    () => notes.filter((note) => note.syncState === 'pending' || note.syncState === 'pendingDelete').length,
+    [notes],
+  )
+
+  const selectedIsConflicted = Boolean(
+    selected && (selected.syncState === 'conflict' || selected.syncState === 'conflictDelete'),
+  )
+
+  const editorStatusLabel = saving
+    ? t('notes.saving')
+    : draftDirty
+      ? t('notes.unsaved')
+      : selected
+        ? selected.syncState === 'conflict' || selected.syncState === 'conflictDelete'
+          ? t('notes.conflict')
+          : selected.syncState === 'pending'
+            ? t('notes.pending')
+            : selected.syncState === 'pendingDelete'
+              ? t('notes.pendingDelete')
+              : t('notes.synced')
+        : ''
+
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-[hsl(var(--bg))]">
+    <div className="flex h-full min-h-0 overflow-hidden bg-[hsl(var(--panel))]">
       {/* List pane */}
       <aside className={cn(
-        'w-full min-w-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--panel))] md:flex md:w-80 md:min-w-72 lg:w-[22rem]',
+        'w-full min-w-0 flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--panel))] md:flex md:w-[280px] md:shrink-0',
         draft ? 'hidden md:flex' : 'flex',
       )}>
-        <div className="space-y-3 border-b border-[hsl(var(--border))] p-4">
-          <div className="relative min-w-0">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--muted))]" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={t('notes.searchPlaceholder')}
-              className="h-9 w-full rounded-full bg-[hsl(var(--panel-2))] pl-8 shadow-none"
-            />
+        <div className="shrink-0">
+          {/* Search + New Note */}
+          <div className="flex items-center gap-1.5 px-3 pb-2 pt-3">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-[9px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted))]" strokeWidth={1.7} />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={t('notes.searchPlaceholder')}
+                className="h-[30px] w-full pl-[30px] text-[13px]"
+              />
+            </div>
+            <button
+              type="button"
+              title={t('notes.newNote')}
+              aria-label={t('notes.newNote')}
+              disabled={editorBusy}
+              onClick={startNewNote}
+              className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--text-secondary))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.7} />
+            </button>
           </div>
 
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* Tag filter strip + tag management */}
+          <div className="flex items-center gap-1 px-3 pb-2">
+            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setTagFilter(null)}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                  'inline-flex h-[24px] shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-[12px] transition-colors duration-150',
                   tagFilter === null
-                    ? 'border-transparent bg-[hsl(var(--text))] text-[hsl(var(--panel))]'
-                    : 'border-[hsl(var(--border))] text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))]',
+                    ? 'border-transparent bg-[hsl(var(--text))] font-medium text-[hsl(var(--panel))]'
+                    : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
                 )}
               >
-                <TagIcon className="h-3 w-3" />
                 {t('notes.allTags')}
               </button>
               {notesTags.map((tag) => (
@@ -818,71 +836,78 @@ export function NotesPage() {
                   type="button"
                   onClick={() => setTagFilter(tagFilter === tag.id ? null : tag.id)}
                   className={cn(
-                    'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                    'inline-flex h-[24px] shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-[12px] transition-colors duration-150',
                     tagFilter === tag.id
-                      ? 'border-transparent bg-[hsl(var(--text))] text-[hsl(var(--panel))]'
-                      : 'border-[hsl(var(--border))] text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))]',
+                      ? 'border-transparent bg-[hsl(var(--text))] font-medium text-[hsl(var(--panel))]'
+                      : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
                   )}
                 >
-                  <TagIcon className="h-3 w-3" />
                   {tag.name}
                 </button>
               ))}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 title={t('notes.newTag')}
                 aria-label={t('notes.newTag')}
                 disabled={tagMutating}
                 onClick={() => setAddingTag(true)}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
+                className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full border border-dashed border-[hsl(var(--border-strong))] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
               >
-                {tagMutating ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-              </button>
-              <button
-                type="button"
-                title={t('notes.renameTag')}
-                aria-label={t('notes.renameTag')}
-                disabled={!selectedTag || tagMutating}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
-                onClick={() => selectedTag && setRenameTag({
-                  id: selectedTag.id,
-                  name: selectedTag.name,
-                  originalName: selectedTag.name,
-                })}
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                title={t('notes.deleteTag')}
-                aria-label={t('notes.deleteTag')}
-                disabled={!selectedTag || tagMutating}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--border))] text-[hsl(var(--muted))] transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-500 disabled:pointer-events-none disabled:opacity-35"
-                onClick={() => selectedTag && setDeleteTag({ id: selectedTag.id, name: selectedTag.name })}
-              >
-                <Trash2 className="h-3 w-3" />
+                {tagMutating ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" strokeWidth={1.8} />}
               </button>
             </div>
+            {selectedTag && (
+              <div className="flex shrink-0 items-center gap-0.5 pl-0.5">
+                <button
+                  type="button"
+                  title={t('notes.renameTag')}
+                  aria-label={t('notes.renameTag')}
+                  disabled={!selectedTag || tagMutating}
+                  className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
+                  onClick={() => selectedTag && setRenameTag({
+                    id: selectedTag.id,
+                    name: selectedTag.name,
+                    originalName: selectedTag.name,
+                  })}
+                >
+                  <Pencil className="h-3 w-3" strokeWidth={1.7} />
+                </button>
+                <button
+                  type="button"
+                  title={t('notes.deleteTag')}
+                  aria-label={t('notes.deleteTag')}
+                  disabled={!selectedTag || tagMutating}
+                  className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--danger)/0.1)] hover:text-[hsl(var(--danger))] disabled:pointer-events-none disabled:opacity-35"
+                  onClick={() => selectedTag && setDeleteTag({ id: selectedTag.id, name: selectedTag.name })}
+                >
+                  <Trash2 className="h-3 w-3" strokeWidth={1.7} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Notes list */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {filteredNotes.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 px-6 py-12 text-center text-[hsl(var(--muted))]">
-              <FileText className="h-8 w-8" />
-              <p className="text-sm">{search || tagFilter ? t('notes.noResults') : t('notes.empty')}</p>
-              <p className="text-xs">{search || tagFilter ? t('notes.noResultsHint') : t('notes.emptyHint')}</p>
+            <div className="flex flex-col items-center gap-1.5 px-4 py-12 text-center text-[hsl(var(--muted))]">
+              <FileText className="h-7 w-7 opacity-60" strokeWidth={1.5} />
+              <b className="mt-1 text-[13px] font-semibold text-[hsl(var(--text))]">
+                {search || tagFilter ? t('notes.noResults') : t('notes.empty')}
+              </b>
+              <p className="text-[12px] leading-relaxed text-[hsl(var(--muted))]">
+                {search || tagFilter ? t('notes.noResultsHint') : t('notes.emptyHint')}
+              </p>
             </div>
           ) : (
-            <ul className="space-y-1.5 p-2">
+            <ul className="space-y-0.5">
               {filteredNotes.map((note) => {
                 const preview = note.markdown
                   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
                   .replace(/[#>*`_~\-]/g, ' ')
                   .replace(/\s+/g, ' ')
                   .trim()
+                const isSelected = selectedId === note.id
 
                 return (
                   <li key={note.id}>
@@ -890,33 +915,39 @@ export function NotesPage() {
                       type="button"
                       onClick={() => selectNote(note)}
                       className={cn(
-                        'w-full rounded-lg border border-transparent px-3 py-3 text-left transition-colors hover:bg-[hsl(var(--panel-2)/0.6)]',
-                        selectedId === note.id && 'border-[hsl(var(--accent)/0.35)] bg-[hsl(var(--accent)/0.08)]',
+                        'block w-full rounded-[6px] px-[10px] py-2 text-left transition-colors duration-150',
+                        isSelected
+                          ? 'bg-[hsl(var(--selected))]'
+                          : 'hover:bg-[hsl(var(--hover-2))]',
                       )}
                     >
-                      <div className="flex min-w-0 items-center justify-between gap-2">
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[hsl(var(--text))]">
+                      <div className="flex min-w-0 items-baseline gap-2">
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
                           {note.title || t('notes.untitled')}
+                        </span>
+                        <time className="shrink-0 whitespace-nowrap text-[11.5px] text-[hsl(var(--muted))]">
+                          {formatTimestamp(note.updatedAt)}
+                        </time>
+                      </div>
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-[hsl(var(--muted))]">
+                        <span className="min-w-0 flex-1 truncate">
+                          {preview || '\u00A0'}
                         </span>
                         {stateBadge(note)}
                       </div>
-                      {preview ? (
-                        <p className="mt-1 truncate text-xs text-[hsl(var(--muted))]">
-                          {preview}
-                        </p>
-                      ) : null}
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[hsl(var(--muted))]">
-                        <span>{formatTimestamp(note.updatedAt)}</span>
-                        {note.tagIds.map((id) => (
-                          <span
-                            key={id}
-                            className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 rounded-full bg-[hsl(var(--panel-2))] px-1.5 py-0.5 text-[10px]"
-                          >
-                            <TagIcon className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate">{tagName(id)}</span>
-                          </span>
-                        ))}
-                      </div>
+                      {note.tagIds.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                          {note.tagIds.map((id) => (
+                            <span
+                              key={id}
+                              className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 rounded-[4px] bg-[hsl(var(--panel-2))] px-1.5 py-[1px] text-[10.5px] text-[hsl(var(--text-secondary))]"
+                            >
+                              <TagIcon className="h-2.5 w-2.5 shrink-0" strokeWidth={1.6} />
+                              <span className="truncate">{tagName(id)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </button>
                   </li>
                 )
@@ -925,16 +956,48 @@ export function NotesPage() {
           )}
         </div>
 
+        {/* Sync footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[hsl(var(--border))] px-3 py-2">
+          <span
+            className={cn(
+              'flex min-w-0 items-center gap-1.5 truncate text-[12px]',
+              conflictedNotes.length > 0 && !notesSyncing
+                ? 'text-[hsl(var(--danger))]'
+                : 'text-[hsl(var(--muted))]',
+            )}
+          >
+            <Cloud className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+            <span className="truncate">
+              {notesSyncing
+                ? t('notes.syncing')
+                : conflictedNotes.length > 0
+                  ? `${t('notes.conflict')} (${conflictedNotes.length})`
+                  : pendingNotesCount > 0
+                    ? `${t('notes.pending')} (${pendingNotesCount})`
+                    : t('notes.synced')}
+            </span>
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void runSync()}
+            disabled={notesSyncing}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', notesSyncing && 'animate-spin')} strokeWidth={1.7} />
+            {notesSyncing ? t('notes.syncing') : t('notes.syncNow')}
+          </Button>
+        </div>
       </aside>
 
       {/* Editor pane */}
       <section className={cn(
-        'min-w-0 flex-1 flex-col overflow-y-auto bg-[hsl(var(--bg))] md:flex',
+        'min-w-0 flex-1 flex-col overflow-hidden bg-[hsl(var(--panel))] md:flex',
         draft ? 'flex' : 'hidden',
       )}>
         {draft ? (
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="sticky top-0 z-10 flex h-20 shrink-0 items-center gap-2 overflow-hidden border-b border-[hsl(var(--border))] bg-[hsl(var(--panel))] px-3 sm:px-5">
+          <div className="flex h-full min-h-0 flex-col animate-note-in" key={draft.id}>
+            {/* Editor title row */}
+            <div className="flex shrink-0 items-center gap-1.5 px-4 pb-0 pt-3.5 md:pl-7 md:pr-4">
               <Button
                 variant="ghost"
                 size="sm"
@@ -945,28 +1008,150 @@ export function NotesPage() {
               >
                 <ArrowLeft className="h-4 w-4" />
               </Button>
-              <div className="min-w-0 flex-1">
-                <Input
-                  key={draft.id}
-                  autoFocus={selectedId === null}
-                  value={draft.title}
-                  disabled={editorBusy}
-                  onChange={(event) => {
-                    setDraft({ ...draft, title: event.target.value })
-                  }}
-                  placeholder={t('notes.titlePlaceholder')}
-                  className="w-full border-none bg-transparent text-lg font-semibold shadow-none focus-visible:ring-0 sm:text-xl"
-                />
-                {selected && (
-                  <div className="flex h-5 min-w-0 items-center gap-2 overflow-hidden px-3 text-xs text-[hsl(var(--muted))]">
-                    <span className="min-w-0 truncate whitespace-nowrap">
-                      {t('notes.lastUpdated', { time: formatTimestamp(selected.updatedAt) })}
-                    </span>
-                    {stateBadge(selected)}
-                  </div>
+              <input
+                autoFocus={selectedId === null}
+                value={draft.title}
+                disabled={editorBusy}
+                onChange={(event) => {
+                  setDraft({ ...draft, title: event.target.value })
+                }}
+                placeholder={t('notes.titlePlaceholder')}
+                className="min-w-0 flex-1 border-0 bg-transparent py-1 text-[19px] font-semibold text-[hsl(var(--text))] placeholder:text-[hsl(var(--muted))] focus:outline-none disabled:opacity-50"
+              />
+              {editorStatusLabel && (
+                <span
+                  className={cn(
+                    'mr-1 shrink-0 whitespace-nowrap text-[12px] transition-colors duration-150',
+                    draftDirty && !saving
+                      ? 'text-[hsl(var(--text-secondary))]'
+                      : selectedIsConflicted && !saving
+                        ? 'text-[hsl(var(--danger))]'
+                        : 'text-[hsl(var(--muted))]',
+                  )}
+                >
+                  {editorStatusLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                title={`${saving ? t('notes.saving') : t('common.save')} (${isMacOS ? '⌘S' : 'Ctrl+S'})`}
+                aria-label={saving ? t('notes.saving') : t('common.save')}
+                disabled={!draftDirty || editorBusy}
+                onClick={() => {
+                  void saveDraft(draft)
+                }}
+                className={cn(
+                  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] transition-colors duration-150 active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35',
+                  draftDirty
+                    ? 'bg-[hsl(var(--text))] text-[hsl(var(--panel))] hover:opacity-85'
+                    : 'text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
                 )}
-              </div>
+              >
+                {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" strokeWidth={1.65} />}
+              </button>
+              <button
+                type="button"
+                title={t('notes.attachments')}
+                aria-label={t('notes.attachments')}
+                disabled={editorBusy}
+                onClick={() => {
+                  setTagManagerOpen(false)
+                  setAttachmentManagerOpen(true)
+                }}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Paperclip className="h-4 w-4" strokeWidth={1.65} />
+              </button>
+              <button
+                type="button"
+                title={t('notes.deleteNote')}
+                aria-label={t('notes.deleteNote')}
+                disabled={!selected || editorBusy}
+                onClick={() => selected && setDeleteNote(selected)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--danger)/0.1)] hover:text-[hsl(var(--danger))] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.65} />
+              </button>
             </div>
+
+            {/* Editor meta row: updated time + inline tags */}
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2.5 pt-1 text-[12px] text-[hsl(var(--muted))] md:px-7">
+              {selected && (
+                <span className="mr-1.5 whitespace-nowrap">
+                  {t('notes.lastUpdated', { time: formatTimestamp(selected.updatedAt) })}
+                </span>
+              )}
+              {selected && stateBadge(selected)}
+              {draft.tagIds.map((id) => (
+                <span
+                  key={id}
+                  className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--panel-2))] pl-2 pr-1 text-[11.5px] text-[hsl(var(--text-secondary))]"
+                >
+                  <span className="max-w-[140px] truncate">{tagName(id)}</span>
+                  <button
+                    type="button"
+                    disabled={editorBusy}
+                    aria-label={t('notes.removeTag')}
+                    title={t('notes.removeTag')}
+                    onClick={() => setDraft((current) => current
+                      ? { ...current, tagIds: current.tagIds.filter((item) => item !== id) }
+                      : current)}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--hover-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <X className="h-2.5 w-2.5" strokeWidth={2} />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                title={t('notes.tags')}
+                aria-label={t('notes.tags')}
+                disabled={editorBusy}
+                onClick={() => {
+                  setAttachmentManagerOpen(false)
+                  setTagManagerOpen(true)
+                }}
+                className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-dashed border-[hsl(var(--border-strong))] px-2 text-[11.5px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <TagIcon className="h-3 w-3" strokeWidth={1.6} />
+                <span>{t('notes.addTag')}</span>
+              </button>
+            </div>
+
+            {/* Conflict banner */}
+            {selected && selectedIsConflicted && (
+              <div className="shrink-0 px-4 pb-2.5 md:px-7">
+                <div className="flex flex-wrap items-center gap-3 rounded-[8px] border border-[hsl(var(--danger)/0.3)] bg-[hsl(var(--danger)/0.08)] px-3.5 py-2.5">
+                  <TriangleAlert className="h-4 w-4 shrink-0 text-[hsl(var(--danger))]" strokeWidth={1.7} />
+                  <div className="min-w-0 flex-1">
+                    <b className="block text-[13px] font-medium text-[hsl(var(--text))]">
+                      {selected.conflictKind === 'cloudDeleted'
+                        ? t('notes.cloudDeletedTitle')
+                        : selected.conflictKind === 'delete'
+                          ? t('notes.deleteConflictTitle')
+                          : t('notes.conflictTitle')}
+                    </b>
+                    <span className="block text-[12px] text-[hsl(var(--text-secondary))]">
+                      {selected.conflictKind === 'cloudDeleted'
+                        ? t('notes.cloudDeletedDescription', { title: selected.title || t('notes.untitled') })
+                        : selected.conflictKind === 'delete'
+                          ? t('notes.deleteConflictDescription')
+                          : t('notes.conflictDescription')}
+                    </span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setConflictNote(selected)
+                      setConflictDraft(conflictDraftFromNote(selected))
+                    }}
+                  >
+                    {t('notes.resolveConflict')}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <RichEditor
               key={draft.id}
@@ -986,232 +1171,234 @@ export function NotesPage() {
                     }
                   })
               }}
-              toolbarRight={
-                <>
-                  <button
-                    type="button"
-                    title={t('notes.tags')}
-                    aria-label={t('notes.tags')}
-                    disabled={editorBusy}
-                    onClick={() => {
-                      setAttachmentManagerOpen(false)
-                      setTagManagerOpen(true)
-                    }}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    <TagIcon className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title={t('notes.attachments')}
-                    aria-label={t('notes.attachments')}
-                    disabled={editorBusy}
-                    onClick={() => {
-                      setTagManagerOpen(false)
-                      setAttachmentManagerOpen(true)
-                    }}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    <Paperclip className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title={t('notes.deleteNote')}
-                    aria-label={t('notes.deleteNote')}
-                    disabled={!selected || editorBusy}
-                    onClick={() => selected && setDeleteNote(selected)}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title={`${saving ? t('notes.saving') : t('common.save')} (${isMacOS ? '⌘S' : 'Ctrl+S'})`}
-                    aria-label={saving ? t('notes.saving') : t('common.save')}
-                    disabled={!draftDirty || editorBusy}
-                    onClick={() => {
-                      void saveDraft(draft)
-                    }}
-                    className={cn(
-                      'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-35',
-                      draftDirty
-                        ? 'bg-[hsl(var(--text))] text-[hsl(var(--panel))] hover:opacity-85'
-                        : 'text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]',
-                    )}
-                  >
-                    {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  </button>
-                </>
-              }
+              afterContent={draftAttachments.length > 0 ? (
+                <div className="mt-6 max-w-[46em]">
+                  <h3 className="mb-2 text-[12.5px] font-medium text-[hsl(var(--muted))]">
+                    {t('notes.attachments')}
+                  </h3>
+                  <div className="divide-y divide-[hsl(var(--border))] rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel))]">
+                    {draftAttachments.map((record) => {
+                      const isImage = record.kind === 'image' || record.mediaType?.startsWith('image/')
+                      return (
+                        <div
+                          key={record.id}
+                          className="flex min-h-[48px] min-w-0 items-center gap-3 px-3.5 py-2"
+                        >
+                          {isImage ? (
+                            <Image className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.6} />
+                          ) : (
+                            <FileText className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.6} />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium text-[hsl(var(--text))]">
+                              {record.fileName}
+                            </div>
+                            <div className="text-[11.5px] text-[hsl(var(--muted))]">
+                              {formatSize(record.size)}
+                            </div>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={editorBusy}
+                            onClick={() => richEditorRef.current?.insertAttachment(record, isImage ? 'image' : 'file')}
+                          >
+                            {t('notes.insertIntoNote')}
+                          </Button>
+                          <button
+                            type="button"
+                            disabled={editorBusy}
+                            title={t('notes.removeAttachment')}
+                            aria-label={t('notes.removeAttachment')}
+                            onClick={() => void removeAttachment(record.id)}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--danger)/0.1)] hover:text-[hsl(var(--danger))] disabled:pointer-events-none disabled:opacity-35"
+                          >
+                            <X className="h-3.5 w-3.5" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
             />
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-[hsl(var(--muted))]">
-            <FileText className="h-10 w-10" />
-            <p className="text-sm">{t('notes.noNoteSelected')}</p>
-            <Button variant="secondary" size="sm" onClick={startNewNote}>
-              <Plus className="h-3.5 w-3.5" /> {t('notes.newNote')}
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[hsl(var(--muted))]">
+            <FileText className="h-9 w-9 opacity-60" strokeWidth={1.4} />
+            <b className="mt-1 text-[14px] font-semibold text-[hsl(var(--text))]">
+              {t('notes.noNoteSelected')}
+            </b>
+            <Button className="mt-2" variant="primary" size="sm" onClick={startNewNote} disabled={editorBusy}>
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
+              {t('notes.newNote')}
             </Button>
           </div>
         )}
       </section>
 
-      {tagManagerOpen && draft && (
-        <NotesDialog
-          title={t('notes.tags')}
-          width="md"
-          onClose={() => setTagManagerOpen(false)}
-        >
-          <div className="flex max-h-64 flex-wrap gap-2 overflow-y-auto">
-            {notesTags.map((tag) => {
-              const selected = draft.tagIds.includes(tag.id)
-              return (
-                <button
-                  key={tag.id}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={editorBusy}
-                  onClick={() => setDraft({
-                    ...draft,
-                    tagIds: selected ? draft.tagIds.filter((id) => id !== tag.id) : [...draft.tagIds, tag.id],
-                  })}
-                  className={cn(
-                    'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-40',
-                    selected
-                      ? 'border-[hsl(var(--accent)/0.4)] bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--text))]'
-                      : 'border-[hsl(var(--border))] text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))]',
-                  )}
-                >
-                  <TagIcon className="h-3 w-3" />
-                  {tag.name}
-                  {selected && <X className="h-3 w-3" />}
-                </button>
-              )
-            })}
-          </div>
-          <div className="mt-4">
-            <Input
-              disabled={editorBusy}
-              placeholder={t('notes.addTag')}
-              onKeyDown={(event) => {
-                const input = event.currentTarget
-                if (event.key === 'Enter' && input.value.trim()) {
-                  void addTagToDraft(input.value)
-                  input.value = ''
-                }
-              }}
-            />
-          </div>
-        </NotesDialog>
-      )}
-
-      {attachmentManagerOpen && draft && (
-        <NotesDialog
-          title={t('notes.attachments')}
-          width="lg"
-          onClose={() => setAttachmentManagerOpen(false)}
-        >
-          {draftAttachments.length > 0 ? (
-            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-              {draftAttachments.map((record) => {
-                const isImage = record.kind === 'image' || record.mediaType?.startsWith('image/')
+      <NotesDialog
+        open={Boolean(tagManagerOpen && draft)}
+        title={t('notes.tags')}
+        width="md"
+        onClose={() => setTagManagerOpen(false)}
+      >
+        {draft && (
+          <>
+            <div className="flex max-h-64 flex-wrap gap-2 overflow-y-auto">
+              {notesTags.map((tag) => {
+                const isTagSelected = draft.tagIds.includes(tag.id)
                 return (
-                  <div
-                    key={record.id}
-                    className="flex min-w-0 items-center gap-3 rounded-lg border border-[hsl(var(--border))] px-3 py-2.5"
-                  >
-                    {isImage ? (
-                      <Image className="h-4 w-4 shrink-0 text-[hsl(var(--accent))]" />
-                    ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-[hsl(var(--accent))]" />
+                  <button
+                    key={tag.id}
+                    type="button"
+                    aria-pressed={isTagSelected}
+                    disabled={editorBusy}
+                    onClick={() => setDraft({
+                      ...draft,
+                      tagIds: isTagSelected ? draft.tagIds.filter((id) => id !== tag.id) : [...draft.tagIds, tag.id],
+                    })}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition-colors disabled:opacity-40',
+                      isTagSelected
+                        ? 'border-transparent bg-[hsl(var(--text))] font-medium text-[hsl(var(--panel))]'
+                        : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))]',
                     )}
-                    <span className="min-w-0 flex-1 truncate text-sm text-[hsl(var(--text))]">{record.fileName}</span>
-                    <span className="shrink-0 text-[11px] text-[hsl(var(--muted))]">{formatSize(record.size)}</span>
-                    <button
-                      type="button"
-                      disabled={editorBusy}
-                      title={t('notes.insertIntoNote')}
-                      aria-label={t('notes.insertIntoNote')}
-                      onClick={() => {
-                        setAttachmentManagerOpen(false)
-                        richEditorRef.current?.insertAttachment(record, isImage ? 'image' : 'file')
-                      }}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={editorBusy}
-                      title={t('notes.removeAttachment')}
-                      aria-label={t('notes.removeAttachment')}
-                      onClick={() => void removeAttachment(record.id)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[hsl(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:opacity-40"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  >
+                    <TagIcon className="h-3 w-3" />
+                    {tag.name}
+                    {isTagSelected && <X className="h-3 w-3" />}
+                  </button>
                 )
               })}
             </div>
-          ) : (
-            <div className="flex h-28 flex-col items-center justify-center gap-2 text-[hsl(var(--muted))]">
-              <Paperclip className="h-5 w-5" />
-              <span className="text-sm">{t('notes.noAttachments')}</span>
+            <div className="mt-4">
+              <Input
+                disabled={editorBusy}
+                placeholder={t('notes.addTag')}
+                onKeyDown={(event) => {
+                  const input = event.currentTarget
+                  if (event.key === 'Enter' && input.value.trim()) {
+                    void addTagToDraft(input.value)
+                    input.value = ''
+                  }
+                }}
+              />
             </div>
-          )}
-          <div className="mt-4 flex justify-end">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={editorBusy}
-              onClick={() => void stageAttachment('file', false)}
-            >
-              {stagingAttachment ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
-              {t('notes.addAttachment')}
-            </Button>
-          </div>
-        </NotesDialog>
-      )}
+          </>
+        )}
+      </NotesDialog>
 
-      {addingTag && (
-        <NotesDialog
-          title={t('notes.newTag')}
-          confirmLabel={t('notes.newTag')}
-          confirmDisabled={!newTagName.trim() || tagMutating}
-          onClose={() => {
-            if (tagMutating) return
-            setNewTagName('')
-            setAddingTag(false)
+      <NotesDialog
+        open={Boolean(attachmentManagerOpen && draft)}
+        title={t('notes.attachments')}
+        width="lg"
+        onClose={() => setAttachmentManagerOpen(false)}
+      >
+        {draft && (
+          <>
+            {draftAttachments.length > 0 ? (
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {draftAttachments.map((record) => {
+                  const isImage = record.kind === 'image' || record.mediaType?.startsWith('image/')
+                  return (
+                    <div
+                      key={record.id}
+                      className="flex min-w-0 items-center gap-3 rounded-[8px] border border-[hsl(var(--border))] px-3 py-2.5"
+                    >
+                      {isImage ? (
+                        <Image className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" />
+                      ) : (
+                        <FileText className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-[hsl(var(--text))]">{record.fileName}</span>
+                      <span className="shrink-0 text-[11.5px] text-[hsl(var(--muted))]">{formatSize(record.size)}</span>
+                      <button
+                        type="button"
+                        disabled={editorBusy}
+                        title={t('notes.insertIntoNote')}
+                        aria-label={t('notes.insertIntoNote')}
+                        onClick={() => {
+                          setAttachmentManagerOpen(false)
+                          richEditorRef.current?.insertAttachment(record, isImage ? 'image' : 'file')
+                        }}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:opacity-40"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={editorBusy}
+                        title={t('notes.removeAttachment')}
+                        aria-label={t('notes.removeAttachment')}
+                        onClick={() => void removeAttachment(record.id)}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--danger)/0.1)] hover:text-[hsl(var(--danger))] disabled:opacity-40"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="flex h-28 flex-col items-center justify-center gap-2 text-[hsl(var(--muted))]">
+                <Paperclip className="h-5 w-5" />
+                <span className="text-[13px]">{t('notes.noAttachments')}</span>
+              </div>
+            )}
+            <div className="mt-4 flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={editorBusy}
+                onClick={() => void stageAttachment('file', false)}
+              >
+                {stagingAttachment ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
+                {t('notes.addAttachment')}
+              </Button>
+            </div>
+          </>
+        )}
+      </NotesDialog>
+
+      <NotesDialog
+        open={addingTag}
+        title={t('notes.newTag')}
+        confirmLabel={t('notes.newTag')}
+        confirmDisabled={!newTagName.trim() || tagMutating}
+        onClose={() => {
+          if (tagMutating) return
+          setNewTagName('')
+          setAddingTag(false)
+        }}
+        onConfirm={() => { void createSidebarTag() }}
+      >
+        <Input
+          autoFocus
+          value={newTagName}
+          disabled={tagMutating}
+          onChange={(event) => setNewTagName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && newTagName.trim() && !tagMutating) {
+              void createSidebarTag()
+            } else if (event.key === 'Escape' && !tagMutating) {
+              setNewTagName('')
+              setAddingTag(false)
+            }
           }}
-          onConfirm={() => { void createSidebarTag() }}
-        >
-          <Input
-            autoFocus
-            value={newTagName}
-            disabled={tagMutating}
-            onChange={(event) => setNewTagName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && newTagName.trim() && !tagMutating) {
-                void createSidebarTag()
-              } else if (event.key === 'Escape' && !tagMutating) {
-                setNewTagName('')
-                setAddingTag(false)
-              }
-            }}
-            placeholder={t('notes.newTag')}
-          />
-        </NotesDialog>
-      )}
+          placeholder={t('notes.newTag')}
+        />
+      </NotesDialog>
 
-      {renameTag && (
-        <NotesDialog
-          title={t('notes.renameTag')}
-          confirmLabel={t('common.save')}
-          confirmDisabled={tagMutating || !renameTag.name.trim() || renameTag.name.trim() === renameTag.originalName}
-          onClose={() => { if (!tagMutating) setRenameTag(null) }}
-          onConfirm={() => { void renameSidebarTag() }}
-        >
+      <NotesDialog
+        open={Boolean(renameTag)}
+        title={t('notes.renameTag')}
+        confirmLabel={t('common.save')}
+        confirmDisabled={tagMutating || !renameTag || !renameTag.name.trim() || renameTag.name.trim() === renameTag.originalName}
+        onClose={() => { if (!tagMutating) setRenameTag(null) }}
+        onConfirm={() => { void renameSidebarTag() }}
+      >
+        {renameTag && (
           <Input
             autoFocus
             value={renameTag.name}
@@ -1227,61 +1414,62 @@ export function NotesPage() {
             }}
             placeholder={t('notes.renameTagPrompt')}
           />
-        </NotesDialog>
-      )}
+        )}
+      </NotesDialog>
 
-      {deleteTag && (
-        <NotesDialog
-          title={t('notes.deleteTag')}
-          description={t('notes.deleteTagConfirm', { name: deleteTag.name })}
-          confirmLabel={t('notes.deleteTag')}
-          danger
-          confirmDisabled={tagMutating}
-          onClose={() => { if (!tagMutating) setDeleteTag(null) }}
-          onConfirm={() => { void deleteSidebarTag() }}
-        />
-      )}
+      <NotesDialog
+        open={Boolean(deleteTag)}
+        title={t('notes.deleteTag')}
+        description={deleteTag ? t('notes.deleteTagConfirm', { name: deleteTag.name }) : undefined}
+        confirmLabel={t('notes.deleteTag')}
+        danger
+        confirmDisabled={tagMutating}
+        onClose={() => { if (!tagMutating) setDeleteTag(null) }}
+        onConfirm={() => { void deleteSidebarTag() }}
+      />
 
-      {deleteNote && (
-        <NotesDialog
-          title={t('notes.deleteNote')}
-          description={t('notes.deleteConfirmDescription', { title: deleteNote.title || t('notes.untitled') })}
-          confirmLabel={t('notes.deleteNote')}
-          danger
-          onClose={() => setDeleteNote(null)}
-          onConfirm={() => { void confirmDelete(deleteNote) }}
-        />
-      )}
+      <NotesDialog
+        open={Boolean(deleteNote)}
+        title={t('notes.deleteNote')}
+        description={deleteNote ? t('notes.deleteConfirmDescription', { title: deleteNote.title || t('notes.untitled') }) : undefined}
+        confirmLabel={t('notes.deleteNote')}
+        danger
+        onClose={() => setDeleteNote(null)}
+        onConfirm={() => { if (deleteNote) void confirmDelete(deleteNote) }}
+      />
 
-      {discardOpen && (
-        <NotesDialog
-          title={t('notes.discardChangesTitle')}
-          description={t('notes.discardChangesDescription')}
-          confirmLabel={t('notes.discardChanges')}
-          danger
-          onClose={() => {
-            pendingNavigation.current = null
-            setDiscardOpen(false)
-          }}
-          onConfirm={() => { void discardAndContinue() }}
-        />
-      )}
+      <NotesDialog
+        open={discardOpen}
+        title={t('notes.discardChangesTitle')}
+        description={t('notes.discardChangesDescription')}
+        confirmLabel={t('notes.discardChanges')}
+        danger
+        onClose={() => {
+          pendingNavigation.current = null
+          setDiscardOpen(false)
+        }}
+        onConfirm={() => { void discardAndContinue() }}
+      />
 
       {/* Conflict resolution dialog */}
-      {conflictNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--panel))] p-5 shadow-xl">
-            <div className="mb-3 flex items-center gap-2">
-              <TriangleAlert className="h-5 w-5 text-amber-500" />
-              <h2 className="text-base font-semibold text-[hsl(var(--text))]">
+      <Dialog
+        open={Boolean(conflictNote)}
+        dismissible={false}
+        className="w-[720px]"
+      >
+        {conflictNote && (
+          <>
+            <div className="mb-2 flex items-center gap-2">
+              <TriangleAlert className="h-[18px] w-[18px] shrink-0 text-[hsl(var(--warning))]" strokeWidth={1.7} />
+              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">
                 {conflictNote.conflictKind === 'cloudDeleted'
                   ? t('notes.cloudDeletedTitle')
                   : conflictNote.conflictKind === 'delete'
                     ? t('notes.deleteConflictTitle')
                     : t('notes.conflictTitle')}
-              </h2>
+              </h3>
             </div>
-            <p className="mb-4 text-sm text-[hsl(var(--muted))]">
+            <p className="mb-4 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
               {conflictNote.conflictKind === 'cloudDeleted'
                 ? t('notes.cloudDeletedDescription', { title: conflictNote.title || t('notes.untitled') })
                 : conflictNote.conflictKind === 'delete'
@@ -1291,15 +1479,15 @@ export function NotesPage() {
 
             {conflictNote.conflictKind === 'edit' && (
               <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-[hsl(var(--border))] p-3">
-                  <p className="mb-1 text-xs font-medium text-[hsl(var(--muted))]">{t('notes.localVersion')}</p>
-                  <p className="text-sm font-medium text-[hsl(var(--text))]">{conflictNote.title || t('notes.untitled')}</p>
-                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-xs text-[hsl(var(--muted))]">{conflictNote.markdown}</pre>
+                <div className="rounded-[8px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)] p-3">
+                  <p className="mb-1 text-[12px] font-medium text-[hsl(var(--muted))]">{t('notes.localVersion')}</p>
+                  <p className="text-[13.5px] font-medium text-[hsl(var(--text))]">{conflictNote.title || t('notes.untitled')}</p>
+                  <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-[hsl(var(--text-secondary))]">{conflictNote.markdown}</pre>
                 </div>
-                <div className="rounded-lg border border-[hsl(var(--border))] p-3">
-                  <p className="mb-1 text-xs font-medium text-[hsl(var(--muted))]">{t('notes.cloudVersion')}</p>
-                  <p className="text-sm font-medium text-[hsl(var(--text))]">{conflictNote.conflictTitle || t('notes.untitled')}</p>
-                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-xs text-[hsl(var(--muted))]">{conflictNote.conflictMarkdown}</pre>
+                <div className="rounded-[8px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)] p-3">
+                  <p className="mb-1 text-[12px] font-medium text-[hsl(var(--muted))]">{t('notes.cloudVersion')}</p>
+                  <p className="text-[13.5px] font-medium text-[hsl(var(--text))]">{conflictNote.conflictTitle || t('notes.untitled')}</p>
+                  <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-[hsl(var(--text-secondary))]">{conflictNote.conflictMarkdown}</pre>
                 </div>
               </div>
             )}
@@ -1314,7 +1502,7 @@ export function NotesPage() {
                 <textarea
                   value={conflictDraft.markdown}
                   onChange={(event) => setConflictDraft({ ...conflictDraft, markdown: event.target.value })}
-                  className="h-48 w-full resize-y rounded border border-[hsl(var(--border))] bg-[hsl(var(--bg))] p-3 font-mono text-xs text-[hsl(var(--text))] outline-none focus:ring-2 focus:ring-[hsl(var(--accent))]"
+                  className="h-48 w-full resize-y rounded-[6px] border border-[hsl(var(--border-strong))] bg-[hsl(var(--bg))] p-3 font-mono text-[12px] text-[hsl(var(--text))] outline-none focus:border-[hsl(var(--ring))] focus:ring-[3px] focus:ring-[hsl(var(--ring)/0.14)]"
                   placeholder={t('notes.markdownPlaceholder')}
                 />
               </div>
@@ -1329,7 +1517,7 @@ export function NotesPage() {
                   <Button variant="secondary" size="sm" onClick={() => void resolveMerged()}>
                     {t('notes.mergeManually')}
                   </Button>
-                  <Button size="sm" onClick={() => void resolveConflict('local')}>
+                  <Button variant="primary" size="sm" onClick={() => void resolveConflict('local')}>
                     {t('notes.keepLocal')}
                   </Button>
                 </>
@@ -1339,7 +1527,7 @@ export function NotesPage() {
                   <Button variant="danger" size="sm" onClick={() => void resolveConflict('cloud')}>
                     {t('notes.discardLocal')}
                   </Button>
-                  <Button size="sm" onClick={() => void resolveConflict('local')}>
+                  <Button variant="primary" size="sm" onClick={() => void resolveConflict('local')}>
                     {t('notes.saveAsNew')}
                   </Button>
                 </>
@@ -1355,9 +1543,9 @@ export function NotesPage() {
                 </>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Dialog>
     </div>
   )
 }
