@@ -166,6 +166,7 @@
 /* Sonner toast alignment */
 [data-sonner-toaster] {
   font-family: inherit;
+  transition: bottom 0.32s var(--ease-out);
 }
 
 [data-sonner-toast][data-expanded='false'][data-front='false'] > * {

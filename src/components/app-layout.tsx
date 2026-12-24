@@ -695,7 +695,7 @@ export function AppLayout({ children }: PropsWithChildren) {
           info: <Info className="h-4 w-4 text-[hsl(var(--muted))]" strokeWidth={1.6} />,
           close: <X className="h-[11px] w-[11px]" strokeWidth={2} />,
         }}
-        offset={16}
+        offset={{ bottom: 'var(--toast-offset-bottom, 16px)', right: 16 }}
         position="bottom-right"
         theme={theme === 'auto' ? 'system' : theme}
         toastOptions={{
