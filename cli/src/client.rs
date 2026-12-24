@@ -53,7 +53,7 @@ impl Client {
         let bytes = match std::fs::read(discovery_path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(CliError::NotRunning);
+                return Err(CliError::NoDiscovery);
             }
             Err(error) => {
                 return Err(CliError::Internal(format!(
@@ -228,7 +228,7 @@ mod tests {
     fn missing_file_means_not_running() {
         let directory = tempfile::tempdir().unwrap();
         let error = Client::connect(&directory.path().join(DISCOVERY_FILE_NAME)).err().unwrap();
-        assert!(matches!(error, CliError::NotRunning));
+        assert!(matches!(error, CliError::NoDiscovery));
     }
 
     #[test]
