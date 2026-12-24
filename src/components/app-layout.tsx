@@ -87,6 +87,7 @@ export function AppLayout({ children }: PropsWithChildren) {
 
   const sideRef = useRef<HTMLElement>(null)
   const sideContentRef = useRef<HTMLDivElement>(null)
+  const devlistWrapRef = useRef<HTMLDivElement>(null)
   const devlistRef = useRef<HTMLDivElement>(null)
   const hlRef = useRef<HTMLSpanElement>(null)
   const hlPlacedRef = useRef(false)
@@ -292,26 +293,58 @@ export function AppLayout({ children }: PropsWithChildren) {
     hlPlacedRef.current = true
   }, [])
 
+  const updateDevlistEdges = useCallback(() => {
+    const wrap = devlistWrapRef.current
+    const scroller = devlistRef.current
+    if (!wrap || !scroller) return
+    if (scroller.scrollTop > 0) {
+      wrap.dataset.edgeTop = 'true'
+    } else {
+      delete wrap.dataset.edgeTop
+    }
+    if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1) {
+      wrap.dataset.edgeBottom = 'true'
+    } else {
+      delete wrap.dataset.edgeBottom
+    }
+  }, [])
+
   useLayoutEffect(() => {
     placeHighlight(true)
-  }, [activeDevice?.deviceId, isDeviceRoute, location.pathname, peerDevices.length, placeHighlight, session, settings.developerEnabled])
+    updateDevlistEdges()
+  }, [activeDevice?.deviceId, isDeviceRoute, location.pathname, peerDevices.length, placeHighlight, session, settings.developerEnabled, updateDevlistEdges])
 
   useEffect(() => {
     const side = sideRef.current
     const scroller = devlistRef.current
     if (!side) return
-    const remeasure = () => placeHighlight(false)
+    let scrollTimer: number | undefined
+    const remeasure = () => {
+      placeHighlight(false)
+      updateDevlistEdges()
+    }
+    const handleScroll = () => {
+      remeasure()
+      if (!scroller) return
+      scroller.dataset.scrolling = 'true'
+      window.clearTimeout(scrollTimer)
+      scrollTimer = window.setTimeout(() => {
+        delete scroller.dataset.scrolling
+      }, 800)
+    }
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null
     observer?.observe(side)
     if (scroller) observer?.observe(scroller)
-    scroller?.addEventListener('scroll', remeasure, { passive: true })
+    scroller?.addEventListener('scroll', handleScroll, { passive: true })
     window.addEventListener('resize', remeasure)
     return () => {
+      window.clearTimeout(scrollTimer)
+      if (scroller) delete scroller.dataset.scrolling
       observer?.disconnect()
-      scroller?.removeEventListener('scroll', remeasure)
+      scroller?.removeEventListener('scroll', handleScroll)
       window.removeEventListener('resize', remeasure)
     }
-  }, [placeHighlight])
+  }, [placeHighlight, updateDevlistEdges])
 
   // Device tab bar sliding indicator placement.
   const placeIndicator = useCallback((animate: boolean) => {
@@ -421,88 +454,113 @@ export function AppLayout({ children }: PropsWithChildren) {
             {/* Devices group header */}
             <div className="group/devhead mb-1 mt-4 flex items-center justify-between px-[10px]">
               <span className="text-[12px] text-[hsl(var(--muted))]">{t('nav.devices')}</span>
-              <button
-                aria-label={t('common.refresh')}
-                className={cn(
-                  'grid h-[22px] w-[22px] place-items-center rounded-[5px] text-[hsl(var(--muted))] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] focus-visible:opacity-100 group-hover/devhead:opacity-100 disabled:opacity-45',
-                  refreshingDevices && 'opacity-100',
-                )}
-                disabled={refreshingDevices}
-                onClick={() => void handleRefreshDevices()}
-                title={t('common.refresh')}
-                type="button"
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', refreshingDevices && 'animate-spin')} strokeWidth={1.7} />
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  aria-label={t('common.refresh')}
+                  className={cn(
+                    'grid h-[22px] w-[22px] place-items-center rounded-[5px] text-[hsl(var(--muted))] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] focus-visible:opacity-100 group-hover/devhead:opacity-100 disabled:opacity-45',
+                    refreshingDevices && 'opacity-100',
+                  )}
+                  disabled={refreshingDevices}
+                  onClick={() => void handleRefreshDevices()}
+                  title={t('common.refresh')}
+                  type="button"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', refreshingDevices && 'animate-spin')} strokeWidth={1.7} />
+                </button>
+                <NavLink
+                  aria-label={t('sidebar.addDevice')}
+                  className={({ isActive }) =>
+                    cn(
+                      'inline-flex h-[22px] min-w-[22px] items-center justify-center gap-1 rounded-[5px] px-[4px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--success))]',
+                      isActive
+                        ? 'bg-[hsl(var(--selected))] text-[hsl(var(--text))]'
+                        : 'text-[hsl(var(--muted))] hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
+                    )
+                  }
+                  title={t('sidebar.addDevice')}
+                  to="/devices"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <PairingCountBadge count={pairingCandidates.length} />
+                </NavLink>
+              </div>
             </div>
 
             {/* Paired devices list (excludes local device) */}
-            <div className="min-h-0 flex-shrink overflow-y-auto" data-devlist="true" ref={devlistRef}>
-              {peerDevices.length === 0 ? (
-                <div className="px-[10px] py-2 text-[12px] text-[hsl(var(--muted))]">
-                  {t('common.empty')}
-                </div>
-              ) : (
-                peerDevices.map((item) => {
-                  const Icon = devicePlatformIcon(item.type)
-                  const status = getDeviceStatusSummary(item, false, t)
-                  const selected = isDeviceRoute && activeDevice?.deviceId === item.deviceId
-                  return (
-                    <button
-                      className={cn(
-                        'flex h-[46px] w-full items-center gap-[10px] rounded-[6px] px-[10px] text-left transition-colors duration-150',
-                        !selected && 'hover:bg-[hsl(var(--hover))]',
-                      )}
-                      data-nav-active={selected ? 'true' : undefined}
-                      key={item.deviceId}
-                      onClick={() => handleSelectDevice(item)}
-                      type="button"
-                    >
-                      <Icon
+            <div className="group/devlist relative flex min-h-0 flex-shrink flex-col" ref={devlistWrapRef}>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-px bg-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-top=true]/devlist:opacity-100"
+              />
+              <div
+                className="colink-sidebar-scroll -mr-[10px] min-h-0 overflow-y-auto"
+                data-devlist="true"
+                ref={devlistRef}
+              >
+                {peerDevices.length === 0 ? (
+                  <div className="px-[10px] py-2 text-[12px] text-[hsl(var(--muted))]">
+                    {t('common.empty')}
+                  </div>
+                ) : (
+                  peerDevices.map((item) => {
+                    const Icon = devicePlatformIcon(item.type)
+                    const status = getDeviceStatusSummary(item, false, t)
+                    const selected = isDeviceRoute && activeDevice?.deviceId === item.deviceId
+                    return (
+                      <button
                         className={cn(
-                          'h-4 w-4 shrink-0 transition-colors duration-150',
-                          selected ? 'text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
+                          'flex h-[46px] w-full items-center gap-[10px] rounded-[6px] px-[10px] text-left transition-colors duration-150',
+                          !selected && 'hover:bg-[hsl(var(--hover))]',
                         )}
-                        strokeWidth={1.6}
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span
+                        data-nav-active={selected ? 'true' : undefined}
+                        key={item.deviceId}
+                        onClick={() => handleSelectDevice(item)}
+                        type="button"
+                      >
+                        <Icon
                           className={cn(
-                            'truncate text-[13.5px] font-medium leading-[1.3] transition-colors duration-200',
-                            !status.online ? 'text-[hsl(var(--muted))]' : 'text-[hsl(var(--text))]',
+                            'h-4 w-4 shrink-0 transition-colors duration-150',
+                            selected ? 'text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
                           )}
-                        >
-                          {item.name}
+                          strokeWidth={1.6}
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span
+                            className={cn(
+                              'truncate text-[13.5px] font-medium leading-[1.3] transition-colors duration-200',
+                              !status.online ? 'text-[hsl(var(--muted))]' : 'text-[hsl(var(--text))]',
+                            )}
+                          >
+                            {item.name}
+                          </span>
+                          <span
+                            className={cn(
+                              'truncate text-[12px] leading-[1.3]',
+                              status.tone === 'warning' ? 'text-[hsl(var(--warning))]' : 'text-[hsl(var(--muted))]',
+                            )}
+                          >
+                            {status.label}
+                          </span>
                         </span>
                         <span
                           className={cn(
-                            'truncate text-[12px] leading-[1.3]',
-                            status.tone === 'warning' ? 'text-[hsl(var(--warning))]' : 'text-[hsl(var(--muted))]',
+                            'h-[7px] w-[7px] shrink-0 rounded-full transition-colors duration-300',
+                            status.tone === 'success'
+                              ? 'bg-[hsl(var(--success))]'
+                              : status.tone === 'warning'
+                                ? 'bg-[hsl(var(--warning))]'
+                                : 'bg-[hsl(var(--gray-dot))]',
                           )}
-                        >
-                          {status.label}
-                        </span>
-                      </span>
-                      <span
-                        className={cn(
-                          'h-[7px] w-[7px] shrink-0 rounded-full transition-colors duration-300',
-                          status.tone === 'success'
-                            ? 'bg-[hsl(var(--success))]'
-                            : status.tone === 'warning'
-                              ? 'bg-[hsl(var(--warning))]'
-                              : 'bg-[hsl(var(--gray-dot))]',
-                        )}
-                      />
-                    </button>
-                  )
-                })
-              )}
-              <SidebarNavItem
-                className="text-[hsl(var(--muted))]"
-                icon={Plus}
-                label={t('sidebar.addDevice')}
-                to="/devices"
-                trailing={<PairingCountBadge count={pairingCandidates.length} />}
+                        />
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-px bg-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-bottom=true]/devlist:opacity-100"
               />
             </div>
 

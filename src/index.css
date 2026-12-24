@@ -196,6 +196,24 @@
   background-clip: content-box;
 }
 
+/* Sidebar device list: reserved gutter & auto-hide thumb */
+.colink-sidebar-scroll {
+  scrollbar-gutter: stable;
+}
+
+.colink-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+.colink-sidebar-scroll:hover::-webkit-scrollbar-thumb,
+.colink-sidebar-scroll[data-scrolling]::-webkit-scrollbar-thumb {
+  background: hsl(var(--border-strong));
+}
+
+.colink-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted) / 0.6);
+}
+
 /* Sonner toast alignment */
 [data-sonner-toaster] {
   font-family: inherit;
