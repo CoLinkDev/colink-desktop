@@ -132,6 +132,10 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     [initialProviderItems, providerItems],
   )
   const isDirty = formDirty || providersDirty
+  // Once the save bar has faded out it collapses (zero height, clipped) so it leaves no blank
+  // space or extra scroll at the end of the page; it expands again as soon as there are changes.
+  const [saveBarCollapsed, setSaveBarCollapsed] = useState(!isDirty)
+  if (isDirty && saveBarCollapsed) setSaveBarCollapsed(false)
   const requiredUpdate =
     availableUpdate != null &&
     isReleaseBuild &&
@@ -610,8 +614,12 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       <div
         className={cn(
           'pointer-events-none sticky bottom-0 z-[6] pt-3 transition-[transform,opacity] duration-[360ms] ease-[var(--ease-out)]',
-          isDirty ? 'translate-y-0 opacity-100' : 'translate-y-[calc(100%+24px)] opacity-0',
+          isDirty ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0',
+          saveBarCollapsed && 'h-0 overflow-hidden pt-0',
         )}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && !isDirty) setSaveBarCollapsed(true)
+        }}
       >
         <div
           className={cn(
