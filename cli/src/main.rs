@@ -5,7 +5,7 @@ mod error;
 mod format;
 
 use std::{
-    io::{IsTerminal, Read, Write},
+    io::{BufRead, IsTerminal, Read, Write},
     path::PathBuf,
     process::ExitCode,
     thread,
@@ -14,11 +14,11 @@ use std::{
 
 use clap::{ArgGroup, Parser, Subcommand};
 use colink_control::{
-    is_terminal_transfer_status, methods, Device, DeviceParams, DevicesListParams,
-    FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot, FsUploadParams, IdParams,
-    Message, MessagesListParams, MessagesSendParams, Note, NoteSummary, NoteTag, NotesCreateParams,
-    NotesListParams, NotesUpdateParams, Offer, OffersRespondParams, StatusResult, Transfer,
-    TransfersListParams, TransfersSendParams,
+    is_terminal_transfer_status, methods, AccountLoginParams, AccountRegisterParams, Device,
+    DeviceParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot,
+    FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams, Note, NoteSummary,
+    NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer, OffersRespondParams,
+    StatusResult, Transfer, TransfersListParams, TransfersSendParams,
 };
 use serde::{de::IgnoredAny, Serialize};
 
@@ -68,6 +68,37 @@ struct Cli {
 enum Command {
     /// Show the app, the signed-in account, this device, and the cloud connection.
     Status,
+    /// Show the current account status.
+    Account,
+    /// Sign in to a CoLink account (only accepted from this computer).
+    Login {
+        /// Account email or username.
+        #[arg(long)]
+        user: String,
+        /// Server URL, instead of the one in CoLink Desktop settings.
+        #[arg(long)]
+        server: Option<String>,
+        /// Read password from standard input instead of prompting interactively.
+        #[arg(long = "password-stdin")]
+        password_stdin: bool,
+    },
+    /// Create a new CoLink account and sign in (only accepted from this computer).
+    Register {
+        /// Email address.
+        #[arg(long)]
+        email: String,
+        /// Username.
+        #[arg(long)]
+        username: String,
+        /// Server URL, instead of the one in CoLink Desktop settings.
+        #[arg(long)]
+        server: Option<String>,
+        /// Read password from standard input instead of prompting interactively.
+        #[arg(long = "password-stdin")]
+        password_stdin: bool,
+    },
+    /// Sign out of the current CoLink account.
+    Logout,
     /// List the account's other devices and how each one can be reached.
     Devices {
         /// Probe the local network and fetch the cloud list first, like the app's refresh button.
@@ -329,6 +360,41 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             let status: StatusResult = client.call(methods::STATUS, &serde_json::json!({}))?;
             render(json, &status, format::status(&status))
         }
+        Command::Account => {
+            let status: StatusResult = client.call(methods::STATUS, &serde_json::json!({}))?;
+            let text = match &status.account {
+                Some(account) => format!("Signed in as {} ({}).\n", account.username, account.user_id),
+                None => "Not signed in.\n".to_string(),
+            };
+            render(json, &status.account, text)
+        }
+        Command::Login { user, server, password_stdin } => {
+            let password = read_password_input(*password_stdin, false)?;
+            let params = AccountLoginParams {
+                identifier: user.clone(),
+                password,
+                server: server.clone(),
+            };
+            let status: StatusResult = client.call(methods::ACCOUNT_LOGIN, &params)?;
+            let name = status.account.as_ref().map_or(user.as_str(), |account| account.username.as_str());
+            render(json, &status, format!("Signed in as {name}.\n"))
+        }
+        Command::Register { email, username, server, password_stdin } => {
+            let password = read_password_input(*password_stdin, true)?;
+            let params = AccountRegisterParams {
+                email: email.clone(),
+                username: username.clone(),
+                password,
+                server: server.clone(),
+            };
+            let status: StatusResult = client.call(methods::ACCOUNT_REGISTER, &params)?;
+            let name = status.account.as_ref().map_or(username.as_str(), |account| account.username.as_str());
+            render(json, &status, format!("Signed in as {name}.\n"))
+        }
+        Command::Logout => {
+            let result: serde_json::Value = client.call(methods::ACCOUNT_LOGOUT, &serde_json::json!({}))?;
+            render(json, &result, "Signed out.\n".to_string())
+        }
         Command::Devices { refresh } => {
             let params = DevicesListParams { refresh: *refresh };
             let devices: Vec<Device> = client.call(methods::DEVICES_LIST, &params)?;
@@ -503,6 +569,35 @@ fn absolute_path(path: &PathBuf) -> Result<String, CliError> {
 
 fn absolute_paths(paths: &[PathBuf]) -> Result<Vec<String>, CliError> {
     paths.iter().map(absolute_path).collect()
+}
+
+fn read_password_from_reader(mut reader: impl BufRead) -> Result<String, CliError> {
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|error| CliError::Internal(format!("cannot read password from standard input: {error}")))?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn read_password_input(from_stdin: bool, confirm: bool) -> Result<String, CliError> {
+    if from_stdin {
+        return read_password_from_reader(std::io::stdin().lock());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(CliError::Internal(
+            "standard input is not a terminal; pass --password-stdin to read the password from stdin".into(),
+        ));
+    }
+    let password = rpassword::prompt_password("Password: ")
+        .map_err(|error| CliError::Internal(format!("cannot read password: {error}")))?;
+    if confirm {
+        let again = rpassword::prompt_password("Confirm password: ")
+            .map_err(|error| CliError::Internal(format!("cannot read password: {error}")))?;
+        if password != again {
+            return Err(CliError::Internal("passwords do not match".into()));
+        }
+    }
+    Ok(password)
 }
 
 fn read_note_body(body: Option<&str>, body_file: Option<&PathBuf>) -> Result<Option<String>, CliError> {
@@ -809,6 +904,20 @@ mod tests {
         assert!(Cli::try_parse_from(["colink", "notes", "update", "n1"]).is_err());
         assert!(Cli::try_parse_from(["colink", "notes", "update", "n1", "--title", "T"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "notes", "update", "n1", "--tag", "a", "--tag", "b"]).is_ok());
+
+        // M6 Part 2: account commands; --password flag must not exist
+        assert!(Cli::try_parse_from(["colink", "login", "--user", "alice", "--password", "pw"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "register", "--email", "a@b.c", "--username", "a", "--password", "pw"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "login", "--user", "alice", "--password-stdin"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "account"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "logout"]).is_ok());
+    }
+
+    #[test]
+    fn password_stdin_trims_trailing_newline() {
+        assert_eq!(read_password_from_reader(&b"secret\n"[..]).unwrap(), "secret");
+        assert_eq!(read_password_from_reader(&b"secret\r\n"[..]).unwrap(), "secret");
+        assert_eq!(read_password_from_reader(&b"secret"[..]).unwrap(), "secret");
     }
 
     fn fs_request(id: &str, transfer_id: Option<&str>, error: Option<&str>) -> FsRequest {

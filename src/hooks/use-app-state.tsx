@@ -456,6 +456,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     let unlistenCloud: (() => void) | null = null
     let unlistenDevices: (() => void) | null = null
     let unlistenAuth: (() => void) | null = null
+    let unlistenAuthChanged: (() => void) | null = null
     let unlistenMessages: (() => void) | null = null
     let unlistenTransfers: (() => void) | null = null
     let unlistenTransferProgress: (() => void) | null = null
@@ -482,6 +483,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
           toast.info(event.payload || i18n.t('auth.sessionInvalidated'))
           void refreshBootstrap()
+        })
+
+        unlistenAuthChanged = await listen('auth-changed', () => {
+          if (!disposed) {
+            void refreshBootstrap()
+          }
         })
 
         unlistenMessages = await listen<TextMessageRecord[]>('messages-updated', (event) => {
@@ -523,6 +530,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       unlistenCloud?.()
       unlistenDevices?.()
       unlistenAuth?.()
+      unlistenAuthChanged?.()
       unlistenMessages?.()
       unlistenTransfers?.()
       unlistenTransferProgress?.()

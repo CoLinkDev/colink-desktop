@@ -37,10 +37,15 @@ impl ControlError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CallContext {
+    pub peer_loopback: bool,
+}
+
 #[async_trait]
 pub(crate) trait Dispatch: Send + Sync + 'static {
     /// Runs `method` with `params`, which is always a JSON object.
-    async fn call(&self, method: &str, params: Value) -> Result<Value, ControlError>;
+    async fn call(&self, method: &str, params: Value, ctx: CallContext) -> Result<Value, ControlError>;
 }
 
 pub(crate) struct Context {
@@ -74,8 +79,8 @@ pub(crate) fn spawn(listener: std::net::TcpListener, context: Arc<Context>, canc
                 _ = cancel.cancelled() => break,
                 accepted = listener.accept() => accepted,
             };
-            let stream = match accepted {
-                Ok((stream, _)) => stream,
+            let (stream, peer_loopback) = match accepted {
+                Ok((stream, addr)) => (stream, addr.ip().is_loopback()),
                 Err(error) => {
                     tracing::debug!(%error, "control service accept failed");
                     continue;
@@ -86,7 +91,7 @@ pub(crate) fn spawn(listener: std::net::TcpListener, context: Arc<Context>, canc
             tokio::spawn(async move {
                 tokio::select! {
                     _ = cancel.cancelled() => {}
-                    result = serve_connection(stream, context) => {
+                    result = serve_connection(stream, context, CallContext { peer_loopback }) => {
                         if let Err(error) = result {
                             tracing::debug!(%error, "control service connection failed");
                         }
@@ -98,7 +103,11 @@ pub(crate) fn spawn(listener: std::net::TcpListener, context: Arc<Context>, canc
     });
 }
 
-pub(crate) async fn serve_connection<S>(stream: S, context: Arc<Context>) -> hyper::Result<()>
+pub(crate) async fn serve_connection<S>(
+    stream: S,
+    context: Arc<Context>,
+    call_context: CallContext,
+) -> hyper::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -107,15 +116,19 @@ where
             TokioIo::new(stream),
             service_fn(move |request| {
                 let context = context.clone();
-                async move { Ok::<_, Infallible>(handle(&context, request).await) }
+                async move { Ok::<_, Infallible>(handle(&context, request, call_context).await) }
             }),
         )
         .await
 }
 
-async fn handle(context: &Context, request: Request<Incoming>) -> Response<Full<Bytes>> {
+async fn handle(
+    context: &Context,
+    request: Request<Incoming>,
+    call_context: CallContext,
+) -> Response<Full<Bytes>> {
     let origin = request.headers().get(ORIGIN).cloned();
-    let mut response = match route(context, request).await {
+    let mut response = match route(context, request, call_context).await {
         Ok(Reply::Result(result)) => json_response(StatusCode::OK, &result),
         Ok(Reply::Preflight) => preflight_response(),
         Err(error) => error_response(error),
@@ -128,7 +141,11 @@ async fn handle(context: &Context, request: Request<Incoming>) -> Response<Full<
     response
 }
 
-async fn route(context: &Context, request: Request<Incoming>) -> Result<Reply, ControlError> {
+async fn route(
+    context: &Context,
+    request: Request<Incoming>,
+    call_context: CallContext,
+) -> Result<Reply, ControlError> {
     let headers = request.headers();
     if !context.allow_remote {
         check_host(headers, context.port)?;
@@ -172,7 +189,11 @@ async fn route(context: &Context, request: Request<Incoming>) -> Result<Reply, C
     if !params.is_object() {
         return Err(ControlError::new(ErrorCode::BadRequest, "parameters must be a JSON object"));
     }
-    context.dispatcher.call(&method, params).await.map(Reply::Result)
+    context
+        .dispatcher
+        .call(&method, params, call_context)
+        .await
+        .map(Reply::Result)
 }
 
 /// A DNS-rebinding page reaches 127.0.0.1 under its own host name; other devices use
@@ -261,9 +282,23 @@ mod tests {
 
     #[async_trait]
     impl Dispatch for Echo {
-        async fn call(&self, method: &str, params: Value) -> Result<Value, ControlError> {
+        async fn call(
+            &self,
+            method: &str,
+            params: Value,
+            ctx: CallContext,
+        ) -> Result<Value, ControlError> {
             match method {
-                "echo" => Ok(json!({"method": method, "params": params})),
+                "echo" => Ok(json!({"method": method, "params": params, "loopback": ctx.peer_loopback})),
+                "loopback_only" => {
+                    if !ctx.peer_loopback {
+                        return Err(ControlError::new(
+                            ErrorCode::Forbidden,
+                            "sign-in is only accepted from this computer",
+                        ));
+                    }
+                    Ok(json!({"ok": true}))
+                }
                 "fail" => Err(ControlError::new(ErrorCode::Failed, "设备不在线")),
                 _ => Err(ControlError::new(ErrorCode::UnknownMethod, "unknown")),
             }
@@ -279,6 +314,7 @@ mod tests {
         body: Option<Vec<u8>>,
         allow_browser: bool,
         allow_remote: bool,
+        peer_loopback: bool,
     }
 
     impl Call {
@@ -292,6 +328,7 @@ mod tests {
                 body: None,
                 allow_browser: false,
                 allow_remote: false,
+                peer_loopback: true,
             }
         }
     }
@@ -311,7 +348,11 @@ mod tests {
             dispatcher: Arc::new(Echo),
         });
         let (client, server) = tokio::io::duplex(4 * 1024 * 1024);
-        let serving = tokio::spawn(serve_connection(server, context));
+        let serving = tokio::spawn(serve_connection(
+            server,
+            context,
+            CallContext { peer_loopback: call.peer_loopback },
+        ));
         let (mut sender, connection) = http1::handshake(TokioIo::new(client)).await.unwrap();
         let connection = tokio::spawn(connection);
         let mut builder = Request::builder()
@@ -357,8 +398,21 @@ mod tests {
     async fn authorized_call_without_body_gets_empty_params() {
         let reply = send(Call::post("/v1/echo")).await;
         assert_eq!(reply.status, StatusCode::OK);
-        assert_eq!(reply.body, json!({"method": "echo", "params": {}}));
+        assert_eq!(reply.body, json!({"method": "echo", "params": {}, "loopback": true}));
         assert!(!reply.headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    #[tokio::test]
+    async fn peer_loopback_context_is_passed_to_dispatcher() {
+        let ok_reply = send(Call::post("/v1/loopback_only")).await;
+        assert_eq!(ok_reply.status, StatusCode::OK);
+
+        let mut remote = Call::post("/v1/loopback_only");
+        remote.allow_remote = true;
+        remote.peer_loopback = false;
+        let denied = send(remote).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+        assert_eq!(error_code(&denied), "forbidden");
     }
 
     #[tokio::test]

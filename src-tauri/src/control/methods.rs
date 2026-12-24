@@ -11,8 +11,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    filesystem, messaging, notes,
-    server::{ControlError, Dispatch},
+    account, filesystem, messaging, notes,
+    server::{CallContext, ControlError, Dispatch},
 };
 use crate::{error::AppError, models::DeviceInfo, service, state::AppState};
 
@@ -28,7 +28,7 @@ impl AppDispatcher {
 
 #[async_trait]
 impl Dispatch for AppDispatcher {
-    async fn call(&self, method: &str, params: Value) -> Result<Value, ControlError> {
+    async fn call(&self, method: &str, params: Value, ctx: CallContext) -> Result<Value, ControlError> {
         let state = self
             .app
             .try_state::<AppState>()
@@ -49,6 +49,13 @@ impl Dispatch for AppDispatcher {
                 let local_id = local_device_id(state)?;
                 respond(devices.map(|devices| other_devices(devices, local_id.as_deref())))
             }
+            methods::ACCOUNT_LOGIN => {
+                to_json(account::login(&self.app, state, ctx, parse_params(params)?).await)
+            }
+            methods::ACCOUNT_REGISTER => {
+                to_json(account::register(&self.app, state, ctx, parse_params(params)?).await)
+            }
+            methods::ACCOUNT_LOGOUT => to_json(account::logout(&self.app, state).await),
             methods::MESSAGES_SEND => {
                 to_json(messaging::send_message(state, parse_params(params)?).await)
             }
@@ -187,7 +194,7 @@ fn pick_device(
 
 /// Read-only: unlike the app's bootstrap, it neither creates the device identity nor
 /// starts any connection.
-fn status(app: &AppHandle, state: &AppState) -> Result<StatusResult, AppError> {
+pub(super) fn status(app: &AppHandle, state: &AppState) -> Result<StatusResult, AppError> {
     let session = state.database.load_session()?;
     let identity = state.database.load_device_identity()?;
     let cloud = state.cloud.snapshot();

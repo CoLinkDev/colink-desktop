@@ -15,6 +15,7 @@ chrono = { version = "0.4.42", default-features = false, features = ["clock", "s
 clap = { version = "4.5.51", features = ["derive", "env"] }
 colink-control = { path = "../control" }
 dirs = "5.0.1"
+rpassword = "7"
 serde = { version = "1.0.210", features = ["derive"] }
 serde_json = "1.0.132"
 unicode-width = "0.2"

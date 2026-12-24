@@ -34,6 +34,12 @@ pub mod methods {
     pub const STATUS: &str = "status";
     /// Params: [`crate::DevicesListParams`]. Result: `Vec<`[`crate::Device`]`>`.
     pub const DEVICES_LIST: &str = "devices.list";
+    /// Params: [`crate::AccountLoginParams`]. Result: [`crate::StatusResult`]. Loopback only.
+    pub const ACCOUNT_LOGIN: &str = "account.login";
+    /// Params: [`crate::AccountRegisterParams`]. Result: [`crate::StatusResult`]. Loopback only.
+    pub const ACCOUNT_REGISTER: &str = "account.register";
+    /// Params: none. Result: `{loggedOut: true}`.
+    pub const ACCOUNT_LOGOUT: &str = "account.logout";
     /// Params: [`crate::MessagesSendParams`]. Result: [`crate::Message`].
     pub const MESSAGES_SEND: &str = "messages.send";
     /// Params: [`crate::MessagesListParams`]. Result: `Vec<`[`crate::Message`]`>`, oldest first.
@@ -222,6 +228,46 @@ pub struct DevicesListParams {
     /// refresh button. Without it the app answers from its current view.
     #[serde(default)]
     pub refresh: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountLoginParams {
+    pub identifier: String,
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+impl std::fmt::Debug for AccountLoginParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountLoginParams")
+            .field("identifier", &self.identifier)
+            .field("password", &"[REDACTED]")
+            .field("server", &self.server)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountRegisterParams {
+    pub email: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+impl std::fmt::Debug for AccountRegisterParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountRegisterParams")
+            .field("email", &self.email)
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("server", &self.server)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -673,5 +719,41 @@ mod tests {
                 "updatedAt": 20,
             })
         );
+    }
+
+    #[test]
+    fn account_params_reject_unknown_fields_and_redact_password_in_debug() {
+        assert!(serde_json::from_value::<AccountLoginParams>(json!({
+            "identifier": "alice",
+            "password": "fake-secret-value",
+            "extra": true
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<AccountRegisterParams>(json!({
+            "email": "a@example.com",
+            "username": "alice",
+            "password": "fake-secret-value",
+            "extra": true
+        }))
+        .is_err());
+
+        let login = AccountLoginParams {
+            identifier: "alice".into(),
+            password: "fake-secret-value".into(),
+            server: None,
+        };
+        let login_dbg = format!("{login:?}");
+        assert!(!login_dbg.contains("fake-secret-value"), "{login_dbg}");
+        assert!(login_dbg.contains("[REDACTED]"), "{login_dbg}");
+
+        let register = AccountRegisterParams {
+            email: "a@example.com".into(),
+            username: "alice".into(),
+            password: "another-fake-password".into(),
+            server: Some("https://example.com".into()),
+        };
+        let reg_dbg = format!("{register:?}");
+        assert!(!reg_dbg.contains("another-fake-password"), "{reg_dbg}");
+        assert!(reg_dbg.contains("[REDACTED]"), "{reg_dbg}");
     }
 }
