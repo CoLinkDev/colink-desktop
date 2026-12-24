@@ -36,6 +36,7 @@ interface TransferBubbleCardProps {
   transfer: FileTransferRecord
   speed?: number | null
   language?: string
+  showTimestamp?: boolean
   onCancel: (fileId: string) => void
   onOpen: (fileId: string) => void
   onReveal: (fileId: string) => void
@@ -70,6 +71,7 @@ export function TransferBubbleCard({
   transfer,
   speed,
   language,
+  showTimestamp = true,
   onCancel,
   onOpen,
   onReveal,
@@ -103,6 +105,11 @@ export function TransferBubbleCard({
   const savedDir = canOpen && transfer.finalPath
     ? transfer.finalPath.replace(/[\\/][^\\/]+$/, '') || transfer.finalPath
     : null
+  const showProgressBytes = active || (
+    transfer.status !== 'completed'
+    && Number.isFinite(transfer.transferredBytes)
+    && transfer.transferredBytes < transfer.fileSize
+  )
 
   return (
     <div
@@ -134,28 +141,27 @@ export function TransferBubbleCard({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[hsl(var(--muted))]">
-          <span className="inline-flex items-center gap-0.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[hsl(var(--muted))]">
+          <span className="inline-flex shrink-0 items-center gap-1">
             {transfer.direction === 'outbound' ? (
               <ArrowUp className="h-3 w-3" />
             ) : (
               <ArrowDown className="h-3 w-3" />
             )}
-            {active
+            {showProgressBytes
               ? `${formatBytes(transfer.transferredBytes)} / ${formatBytes(transfer.fileSize)}`
               : formatBytes(transfer.fileSize)}
           </span>
 
           {active && inFlight && speed !== null && speed !== undefined && (
-            <span className="shrink-0">· {formatBytes(Math.max(0, speed))}/s</span>
+            <span className="shrink-0">{formatBytes(Math.max(0, speed))}/s</span>
           )}
 
           {showTransferRoute(transfer) && (
-            <span className="truncate">· {routeLabel}</span>
+            <span className="truncate">{routeLabel}</span>
           )}
 
-          <span className="inline-flex items-center gap-1 min-w-0">
-            <span>·</span>
+          <span className="inline-flex min-w-0 items-center gap-1">
             {completed && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--success))]" />}
             {failed && transfer.status !== 'cancelled' && (
               <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--danger))]" />
@@ -172,16 +178,18 @@ export function TransferBubbleCard({
           </span>
 
           {partialFailures > 0 && (
-            <span className="shrink-0">· {t('transfers.failureCount', { count: partialFailures })}</span>
+            <span className="shrink-0">{t('transfers.failureCount', { count: partialFailures })}</span>
           )}
 
           {savedDir && (
             <span className="truncate" title={transfer.finalPath ?? undefined}>
-              · {t('transfers.savedTo', { path: savedDir })}
+              {t('transfers.savedTo', { path: savedDir })}
             </span>
           )}
 
-          <span className="shrink-0 opacity-80">· {formatTimestamp(transfer.createdAt, language)}</span>
+          {showTimestamp && (
+            <span className="shrink-0 opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
+          )}
         </div>
       </div>
 

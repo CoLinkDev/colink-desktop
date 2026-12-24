@@ -538,6 +538,7 @@ export function TransfersPage() {
                     onDetails={setDetailTransfer}
                     onOpen={(fileId) => void handleOpen(fileId)}
                     onReveal={(fileId) => void handleReveal(fileId)}
+                    showTimestamp={!showHeader}
                     speed={transferSpeeds[item.data.fileId]}
                     transfer={item.data}
                   />
