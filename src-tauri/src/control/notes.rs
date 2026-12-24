@@ -16,7 +16,7 @@ use crate::{
     state::AppState,
     store::notes::{
         normalize_tag_name, NoteAttachmentRecord, NoteRecord, NoteTagRecord,
-        NOTE_STATE_PENDING_DELETE,
+        NOTE_STATE_PENDING, NOTE_STATE_PENDING_DELETE,
     },
 };
 
@@ -164,7 +164,14 @@ pub(super) async fn get_attachment(
     let path = service::resolve_attachment_path(state, &params.id)
         .await
         .map_err(failed)?;
-    Ok(json!({ "id": params.id, "path": path }))
+    let raw_name = service::list_attachments(state)
+        .map_err(failed)?
+        .into_iter()
+        .find(|item| item.id == params.id)
+        .map(|item| item.file_name)
+        .unwrap_or_default();
+    let file_name = safe_attachment_file_name(&raw_name, &params.id);
+    Ok(json!({ "id": params.id, "path": path, "fileName": file_name }))
 }
 
 pub(super) async fn remove_attachment(
@@ -181,12 +188,46 @@ pub(super) async fn remove_attachment(
             format!("attachment {} is not on note {}", params.id, params.note_id),
         ));
     }
+    let needs_sync = service::list_attachments(state)
+        .map_err(failed)?
+        .into_iter()
+        .find(|item| item.id == params.id)
+        .is_some_and(|item| attachment_needs_sync_before_remove(&item.sync_state));
     let payload = build_detach_payload(&existing, &params.id);
     service::upsert_note(state, payload).map_err(failed)?;
+    if needs_sync {
+        let outcome = service::sync(state).await;
+        if outcome.status != "ok" {
+            return Err(ControlError::new(
+                ErrorCode::Failed,
+                format!(
+                    "removed the reference from the note, but notes sync ended with status `{}`; attachment was not deleted",
+                    outcome.status
+                ),
+            ));
+        }
+    }
     let outcome = service::remove_attachment(state, &params.id)
         .await
         .map_err(failed)?;
     Ok(json!({ "id": params.id, "removed": true, "unsupported": outcome.unsupported }))
+}
+
+fn attachment_needs_sync_before_remove(sync_state: &str) -> bool {
+    sync_state != NOTE_STATE_PENDING
+}
+
+fn safe_attachment_file_name(raw: &str, fallback_id: &str) -> String {
+    let candidate = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if candidate.is_empty() || candidate == "." || candidate == ".." {
+        fallback_id.to_string()
+    } else {
+        candidate.to_string()
+    }
 }
 
 pub(super) async fn sync_notes(state: &AppState) -> NotesSyncOutcome {
@@ -696,5 +737,22 @@ mod tests {
         assert_eq!(resolution_wire(NoteConflictResolution::Merged), "merged");
         assert_eq!(resolution_wire(NoteConflictResolution::ConfirmDelete), "confirm_delete");
         assert_eq!(resolution_wire(NoteConflictResolution::CancelDelete), "cancel_delete");
+    }
+
+    #[test]
+    fn synced_attachment_requires_sync_before_remove() {
+        assert!(!attachment_needs_sync_before_remove(NOTE_STATE_PENDING));
+        assert!(attachment_needs_sync_before_remove("synced"));
+        assert!(attachment_needs_sync_before_remove("conflict"));
+    }
+
+    #[test]
+    fn sanitizes_attachment_file_name_against_path_traversal() {
+        assert_eq!(safe_attachment_file_name("../x.txt", "id-1"), "x.txt");
+        assert_eq!(safe_attachment_file_name("a/b.txt", "id-1"), "b.txt");
+        assert_eq!(safe_attachment_file_name("a\\b.txt", "id-1"), "b.txt");
+        assert_eq!(safe_attachment_file_name("..", "id-1"), "id-1");
+        assert_eq!(safe_attachment_file_name("", "id-1"), "id-1");
+        assert_eq!(safe_attachment_file_name("attach.txt", "id-1"), "attach.txt");
     }
 }

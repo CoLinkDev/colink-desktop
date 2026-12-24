@@ -831,12 +831,13 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             let cached_path = result["path"]
                 .as_str()
                 .ok_or_else(|| CliError::Internal("attachment path missing in response".into()))?;
+            let file_name = result["fileName"].as_str().unwrap_or(attachment_id);
             let final_path = if let Some(dir) = to_dir {
-                copy_attachment_to_dir(cached_path, dir)?
+                copy_attachment_to_dir(cached_path, file_name, attachment_id, dir)?
             } else {
                 cached_path.to_string()
             };
-            let payload = serde_json::json!({ "id": attachment_id, "path": final_path });
+            let payload = serde_json::json!({ "id": attachment_id, "fileName": safe_export_name(file_name, attachment_id), "path": final_path });
             render(json, &payload, format!("{final_path}\n"))
         }
         Command::Notes { action: Some(NotesAction::Detach { note_id, attachment_id }), .. } => {
@@ -995,16 +996,31 @@ fn read_password_input(from_stdin: bool, confirm: bool) -> Result<String, CliErr
     Ok(password)
 }
 
-fn copy_attachment_to_dir(source: &str, to_dir: &PathBuf) -> Result<String, CliError> {
+fn safe_export_name(raw: &str, fallback_id: &str) -> String {
+    let candidate = raw
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if candidate.is_empty() || candidate == "." || candidate == ".." {
+        fallback_id.to_string()
+    } else {
+        candidate.to_string()
+    }
+}
+
+fn copy_attachment_to_dir(
+    source: &str,
+    file_name: &str,
+    fallback_id: &str,
+    to_dir: &PathBuf,
+) -> Result<String, CliError> {
     let source_path = PathBuf::from(source);
-    let raw_name = source_path
-        .file_name()
-        .ok_or_else(|| CliError::Internal(format!("attachment has no file name: {source}")))?;
-    // Cached attachment filenames may keep their id prefix; preserve the exact cached name.
+    let target_name = safe_export_name(file_name, fallback_id);
     let dir_abs = PathBuf::from(absolute_path(to_dir)?);
     std::fs::create_dir_all(&dir_abs)
         .map_err(|error| CliError::Internal(format!("cannot create {}: {error}", dir_abs.display())))?;
-    let dest = dir_abs.join(raw_name);
+    let dest = dir_abs.join(target_name);
     if dest.exists() {
         return Err(CliError::Internal(format!(
             "destination already exists: {}",
@@ -1381,6 +1397,30 @@ mod tests {
         assert_eq!(read_password_from_reader(&b"secret\n"[..]).unwrap(), "secret");
         assert_eq!(read_password_from_reader(&b"secret\r\n"[..]).unwrap(), "secret");
         assert_eq!(read_password_from_reader(&b"secret"[..]).unwrap(), "secret");
+    }
+
+    #[test]
+    fn attachment_export_sanitizes_name_and_refuses_overwrite() {
+        assert_eq!(safe_export_name("../x.txt", "a1"), "x.txt");
+        assert_eq!(safe_export_name("a/b.txt", "a1"), "b.txt");
+        assert_eq!(safe_export_name("a\\b.txt", "a1"), "b.txt");
+        assert_eq!(safe_export_name("..", "a1"), "a1");
+        assert_eq!(safe_export_name("", "a1"), "a1");
+
+        let temp = tempfile::tempdir().unwrap();
+        let src = temp.path().join("cached-uuid");
+        std::fs::write(&src, b"hello").unwrap();
+        let out_dir = temp.path().join("out");
+        let exported = copy_attachment_to_dir(
+            src.to_str().unwrap(),
+            "../hello.txt",
+            "a1",
+            &out_dir,
+        )
+        .unwrap();
+        assert!(exported.ends_with("hello.txt"), "{exported}");
+        assert_eq!(std::fs::read(&exported).unwrap(), b"hello");
+        assert!(copy_attachment_to_dir(src.to_str().unwrap(), "hello.txt", "a1", &out_dir).is_err());
     }
 
     fn fs_request(id: &str, transfer_id: Option<&str>, error: Option<&str>) -> FsRequest {
