@@ -410,7 +410,7 @@ export function FilesPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Toolbar (.fbar) */}
-      <div className="flex shrink-0 items-center gap-1.5 pb-2 pl-3.5 pr-4 pt-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 pb-2 pl-[17px] pr-4 pt-2.5">
         <button
           aria-label={t('files.up')}
           className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-45"
@@ -470,19 +470,19 @@ export function FilesPage() {
           disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
           onClick={() => void requestUpload()}
           size="sm"
-          title={t('common.send')}
+          title={t('files.upload')}
           variant="secondary"
         >
           <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span>{t('common.send')}</span>
+          <span>{t('files.upload')}</span>
         </Button>
 
         <button
-          aria-label={t('transfers.selectFolderBtn')}
+          aria-label={t('files.uploadFolder')}
           className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-45"
           disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
           onClick={() => void requestFolderUpload()}
-          title={t('transfers.selectFolderBtn')}
+          title={t('files.uploadFolder')}
           type="button"
         >
           <FolderUp className="h-4 w-4" strokeWidth={1.6} />
@@ -578,7 +578,7 @@ function RootsView({ roots, onOpen }: { roots: RemoteFilesystemRoot[]; onOpen: (
   }
 
   return (
-    <div className="grid grid-cols-1 gap-2.5 pt-1 md:grid-cols-2 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2.5 px-2 pt-1 md:grid-cols-2 xl:grid-cols-3">
       {roots.map((root) => (
         <button
           className="flex items-start gap-3 rounded-[10px] border border-[hsl(var(--border))] px-4 py-3.5 text-left transition-colors duration-150 hover:bg-[hsl(var(--hover-2))]"

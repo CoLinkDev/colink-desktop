@@ -496,6 +496,8 @@ const resources = {
         locationsEmpty: '这台设备没有可浏览的存储位置',
         directoryEmpty: '此文件夹为空',
         loadMore: '加载更多',
+        upload: '上传',
+        uploadFolder: '上传文件夹',
         errorTitle: '无法浏览文件',
         errors: {
           already_exists: '目标位置已有同名文件。',
@@ -1340,6 +1342,8 @@ const resources = {
         locationsEmpty: 'This device has no accessible storage locations',
         directoryEmpty: 'This folder is empty',
         loadMore: 'Load More',
+        upload: 'Upload',
+        uploadFolder: 'Upload folder',
         errorTitle: 'Could not browse files',
         errors: {
           already_exists: 'A file with the same name already exists at the destination.',
@@ -2181,6 +2185,8 @@ const resources = {
         locationsEmpty: '這台設備沒有可瀏覽的儲存位置',
         directoryEmpty: '此資料夾為空',
         loadMore: '載入更多',
+        upload: '上傳',
+        uploadFolder: '上傳資料夾',
         errorTitle: '無法瀏覽檔案',
         errors: {
           already_exists: '目標位置已有同名檔案。',
@@ -3022,6 +3028,8 @@ const resources = {
         locationsEmpty: 'このデバイスには閲覧可能なストレージがありません',
         directoryEmpty: 'このフォルダーは空です',
         loadMore: 'さらに読み込む',
+        upload: 'アップロード',
+        uploadFolder: 'フォルダーをアップロード',
         errorTitle: 'ファイルを閲覧できません',
         errors: {
           already_exists: '保存先に同名のファイルが既にあります。',
@@ -3863,6 +3871,8 @@ const resources = {
         locationsEmpty: '이 디바이스에는 탐색 가능한 저장소가 없습니다',
         directoryEmpty: '이 폴더는 비어 있습니다',
         loadMore: '더 보기',
+        upload: '업로드',
+        uploadFolder: '폴더 업로드',
         errorTitle: '파일을 탐색할 수 없습니다',
         errors: {
           already_exists: '대상 위치에 같은 이름의 파일이 이미 있습니다.',
@@ -4707,6 +4717,8 @@ const resources = {
         locationsEmpty: 'Este dispositivo no tiene ubicaciones de almacenamiento accesibles',
         directoryEmpty: 'Esta carpeta está vacía',
         loadMore: 'Cargar más',
+        upload: 'Subir',
+        uploadFolder: 'Subir carpeta',
         errorTitle: 'No se pudieron explorar los archivos',
         errors: {
           already_exists: 'Ya existe un archivo con el mismo nombre en el destino.',
@@ -5551,6 +5563,8 @@ const resources = {
         locationsEmpty: 'Dieses Gerät hat keine zugänglichen Speicherorte',
         directoryEmpty: 'Dieser Ordner ist leer',
         loadMore: 'Mehr laden',
+        upload: 'Hochladen',
+        uploadFolder: 'Ordner hochladen',
         errorTitle: 'Dateien konnten nicht durchsucht werden',
         errors: {
           already_exists: 'Am Ziel befindet sich bereits eine Datei mit demselben Namen.',
@@ -6401,6 +6415,8 @@ const resources = {
         locationsEmpty: 'На этом устройстве нет доступных расположений хранилища',
         directoryEmpty: 'Эта папка пуста',
         loadMore: 'Загрузить еще',
+        upload: 'Загрузить',
+        uploadFolder: 'Загрузить папку',
         errorTitle: 'Не удалось просмотреть файлы',
         errors: {
           already_exists: 'В месте назначения уже есть файл с таким именем.',
