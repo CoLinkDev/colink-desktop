@@ -11,12 +11,13 @@ import { Dialog } from './ui/dialog'
 import { PropertyGroup, PropertyRow } from './ui/property-list'
 
 interface DeviceDetailsDialogProps {
+  open: boolean
   device: DeviceInfo
   isLocalDevice: boolean
   onClose: () => void
 }
 
-export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDetailsDialogProps) {
+export function DeviceDetailsDialog({ open, device, isLocalDevice, onClose }: DeviceDetailsDialogProps) {
   const { t } = useTranslation()
   const [fingerprint, setFingerprint] = useState('')
 
@@ -74,8 +75,8 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
   return (
     <Dialog
       className="flex max-h-[82vh] w-[672px] max-w-[calc(100vw-48px)] flex-col overflow-hidden px-5 pb-4 pt-5"
-      dismissible={false}
-      open
+      onClose={onClose}
+      open={open}
     >
       <div className="flex shrink-0 items-center justify-between">
         <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">

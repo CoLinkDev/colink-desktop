@@ -37,7 +37,9 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
   const [menuExiting, setMenuExiting] = useState(false)
   const [menuPos, setMenuPos] = useState({ top: 0, right: 0 })
 
+  // The last shown device stays mounted after closing so the dialog can animate out.
   const [detailsDevice, setDetailsDevice] = useState<DeviceInfo | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [forgetTarget, setForgetTarget] = useState<DeviceInfo | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeviceInfo | null>(null)
   const [acting, setActing] = useState(false)
@@ -178,6 +180,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
             onClick={() => {
               closeMenu()
               setDetailsDevice(device)
+              setDetailsOpen(true)
             }}
             role="menuitem"
             type="button"
@@ -227,7 +230,8 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
         <DeviceDetailsDialog
           device={detailsDevice}
           isLocalDevice={detailsDevice.deviceId === localDevice?.deviceId}
-          onClose={() => setDetailsDevice(null)}
+          onClose={() => setDetailsOpen(false)}
+          open={detailsOpen}
         />
       )}
 

@@ -221,15 +221,14 @@ export function DeveloperPage() {
         </div>
       </div>
 
-      {confirmDisable && (
-        <ConfirmDialog
-          confirmLabel={t('developerPage.turnOff')}
-          description={t('developerPage.modeHint')}
-          onCancel={() => setConfirmDisable(false)}
-          onConfirm={() => { setConfirmDisable(false); void disableDeveloperMode() }}
-          title={t('developerPage.modeDisableTitle')}
-        />
-      )}
+      <ConfirmDialog
+        confirmLabel={t('developerPage.turnOff')}
+        description={t('developerPage.modeHint')}
+        onCancel={() => setConfirmDisable(false)}
+        onConfirm={() => { setConfirmDisable(false); void disableDeveloperMode() }}
+        open={confirmDisable}
+        title={t('developerPage.modeDisableTitle')}
+      />
     </div>
   )
 }

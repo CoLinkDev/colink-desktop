@@ -1,4 +1,4 @@
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +7,7 @@ import { ArrowLeft, ChevronRight, Copy, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from './confirm-dialog'
+import { ownsCurrentGesture, useLayer } from '../lib/layer-stack'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
 import { Input } from './ui/input'
@@ -415,6 +416,7 @@ export function TrafficMonitorView({ mode, onBack, onClose }: TrafficMonitorView
             {rows.map((event) => (
               <tr
                 className={`cursor-pointer border-t hover:bg-[hsl(var(--panel-2))] ${selected?.id === event.id ? 'bg-[hsl(var(--panel-2))]' : ''}`}
+                data-traffic-row="true"
                 key={event.id}
                 onClick={() => setSelected(event)}
               >
@@ -445,48 +447,36 @@ export function TrafficMonitorView({ mode, onBack, onClose }: TrafficMonitorView
         )}
       </div>
 
-      {selected && <TrafficDetail deviceName={deviceLabel(selected)} event={selected} onClose={() => setSelected(null)} />}
-      {confirm === 'clear' && (
-        <ConfirmDialog
-          confirmLabel={t('developer.clear')}
-          description={t('developerPage.clearConfirm', { count: counts.total })}
-          destructive
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => { void runConfirmed() }}
-          title={t('developer.clear')}
-        />
-      )}
-      {confirm === 'export' && (
-        <ConfirmDialog
-          confirmLabel={t('developerPage.exportFiltered')}
-          description={`${t('developerPage.exportCount', { count: counts.matching })}\n${t('developer.exportWarning')}`}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => { void runConfirmed() }}
-          title={t('developerPage.exportFiltered')}
-        />
-      )}
+      <TrafficDetailDrawer event={selected} getDeviceName={deviceLabel} onClose={() => setSelected(null)} />
+      <ConfirmDialog
+        confirmLabel={t('developer.clear')}
+        description={t('developerPage.clearConfirm', { count: counts.total })}
+        destructive
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => { void runConfirmed() }}
+        open={confirm === 'clear'}
+        title={t('developer.clear')}
+      />
+      <ConfirmDialog
+        confirmLabel={t('developerPage.exportFiltered')}
+        description={`${t('developerPage.exportCount', { count: counts.matching })}\n${t('developer.exportWarning')}`}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => { void runConfirmed() }}
+        open={confirm === 'export'}
+        title={t('developerPage.exportFiltered')}
+      />
     </div>
   )
 }
 
-export function TrafficMonitorModal({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (document.querySelector('[role="listbox"], [data-traffic-overlay="true"]')) return
-      onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
+export function TrafficMonitorModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // Escape / backdrop only reach this dialog when it is the top layer (not while the detail
+  // drawer or a confirm dialog is open above it); open dropdowns swallow Escape themselves.
   return (
     <Dialog
       className="flex h-[85vh] w-[1152px] max-w-[calc(100vw-48px)] flex-col overflow-hidden p-5"
-      closeOnBackdrop
-      closeOnEscape={false}
       onClose={onClose}
-      open
+      open={open}
     >
       <TrafficMonitorView mode="modal" onClose={onClose} />
     </Dialog>
@@ -510,7 +500,98 @@ function StatusBadge({ event }: { event: TrafficEvent }) {
   )
 }
 
-function TrafficDetail({ event, deviceName, onClose }: { event: TrafficEvent; deviceName: string; onClose: () => void }) {
+const DRAWER_EXIT_MS = 190
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/**
+ * Non-modal detail drawer. Keeps the last event rendered while it fades out. Closes on Escape or
+ * a press outside the drawer, except on table rows (those switch the selection instead).
+ */
+function TrafficDetailDrawer({
+  event,
+  getDeviceName,
+  onClose,
+}: {
+  event: TrafficEvent | null
+  getDeviceName: (event: TrafficEvent) => string
+  onClose: () => void
+}) {
+  const [rendered, setRendered] = useState<TrafficEvent | null>(event)
+  const [exiting, setExiting] = useState(false)
+  const [prevEvent, setPrevEvent] = useState<TrafficEvent | null>(event)
+  const layerRef = useLayer(Boolean(event))
+  const asideRef = useRef<HTMLElement>(null)
+
+  if (event !== prevEvent) {
+    setPrevEvent(event)
+    if (event) {
+      setRendered(event)
+      setExiting(false)
+    } else if (rendered) {
+      if (prefersReducedMotion()) {
+        setRendered(null)
+      } else {
+        setExiting(true)
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!exiting) return
+    const timer = window.setTimeout(() => {
+      setRendered(null)
+      setExiting(false)
+    }, DRAWER_EXIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [exiting])
+
+  useEffect(() => {
+    if (!event) return
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape' && !keyEvent.defaultPrevented && ownsCurrentGesture(layerRef.current)) onClose()
+    }
+    const onPointerDown = (pointerEvent: PointerEvent) => {
+      if (!ownsCurrentGesture(layerRef.current)) return
+      const target = pointerEvent.target as Element | null
+      if (!target || asideRef.current?.contains(target) || target.closest('[data-traffic-row="true"]')) return
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [event, layerRef, onClose])
+
+  if (!rendered) return null
+  return (
+    <TrafficDetail
+      asideRef={asideRef}
+      deviceName={getDeviceName(rendered)}
+      event={rendered}
+      exiting={exiting}
+      onClose={onClose}
+    />
+  )
+}
+
+function TrafficDetail({
+  asideRef,
+  event,
+  deviceName,
+  exiting,
+  onClose,
+}: {
+  asideRef: RefObject<HTMLElement | null>
+  event: TrafficEvent
+  deviceName: string
+  exiting: boolean
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text).then(() => toast.success(t('developerPage.copied')), () => toast.error(t('common.requestFailed')))
@@ -531,7 +612,13 @@ function TrafficDetail({ event, deviceName, onClose }: { event: TrafficEvent; de
   const parsedDetail = useMemo(() => parseTrafficDetail(event.detail), [event.detail])
   const parsedBody = useMemo(() => parseTrafficBody(event.body), [event.body])
   return createPortal(
-    <aside className="fixed inset-y-0 right-0 z-[60] flex w-[480px] max-w-full flex-col border-l bg-[hsl(var(--panel))] shadow-xl animate-fade-in" data-traffic-overlay="true">
+    <aside
+      className={cn(
+        'fixed inset-y-0 right-0 z-[60] flex w-[480px] max-w-full flex-col border-l bg-[hsl(var(--panel))] shadow-xl',
+        exiting ? 'pointer-events-none animate-fade-out' : 'animate-fade-in',
+      )}
+      ref={asideRef}
+    >
       <div className="flex items-center justify-between border-b px-5 py-3">
         <div className="text-sm font-semibold">{t('developerPage.details')}</div>
         <div className="flex gap-1">

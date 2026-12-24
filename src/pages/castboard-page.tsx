@@ -51,7 +51,11 @@ export function CastBoardPage() {
   const [importing, setImporting] = useState(false)
   const [actingPluginId, setActingPluginId] = useState<string | null>(null)
   const [deletePlugin, setDeletePlugin] = useState<CastBoardPlugin | null>(null)
+  // The last configured plugin stays mounted after closing so the dialog can animate out;
+  // a new session key remounts it (fresh values) on every open.
   const [configPlugin, setConfigPlugin] = useState<CastBoardPlugin | null>(null)
+  const [configOpen, setConfigOpen] = useState(false)
+  const [configSession, setConfigSession] = useState(0)
   const pluginsBusy = importing || actingPluginId !== null
 
   const status = useCastBoardStatus()
@@ -317,7 +321,11 @@ export function CastBoardPage() {
                         aria-label={t('castboard.plugins.configure', { name })}
                         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
                         disabled={pluginsBusy}
-                        onClick={() => setConfigPlugin(plugin)}
+                        onClick={() => {
+                          setConfigPlugin(plugin)
+                          setConfigOpen(true)
+                          setConfigSession((session) => session + 1)
+                        }}
                         title={t('castboard.plugins.configure', { name })}
                         type="button"
                       >
@@ -380,7 +388,9 @@ export function CastBoardPage() {
       {configPlugin && (
         <PluginConfigDialog
           language={language}
-          onClose={() => setConfigPlugin(null)}
+          key={configSession}
+          onClose={() => setConfigOpen(false)}
+          open={configOpen}
           plugin={configPlugin}
         />
       )}

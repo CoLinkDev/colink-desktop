@@ -85,7 +85,8 @@ export function DestinationDeviceDialog() {
     <Dialog
       backdropClassName="z-[75] p-4"
       className="w-[512px] px-5 pb-4 pt-5"
-      dismissible={false}
+      dismissible={sendingTo === null}
+      onClose={() => setFiles([])}
       open={files.length > 0}
     >
       {files.length > 0 && (

@@ -28,6 +28,9 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [deviceLimitOpen, setDeviceLimitOpen] = useState(false)
+  // Set once the user types into the form (saved-credential prefill does not count); clicking
+  // outside / Escape only dismiss an untouched form so typed input is never lost by accident.
+  const [edited, setEdited] = useState(false)
   const [form, setForm] = useState({
     identifier: '',
     password: '',
@@ -81,6 +84,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
     setMode('login')
     setError(null)
     setDeviceLimitOpen(false)
+    setEdited(false)
   }, [open, settings.serverUrl])
 
   useEffect(() => {
@@ -202,7 +206,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
 
   return (
     <>
-      <Dialog className="w-[400px] px-6 pb-5 pt-5" dismissible={false} open={open}>
+      <Dialog className="w-[400px] px-6 pb-5 pt-5" dismissible={!submitting && !edited} onClose={onClose} open={open}>
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h3 className="font-display text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
@@ -243,7 +247,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
           </div>
         )}
 
-        <form className="mt-4" onSubmit={handleSubmit}>
+        <form className="mt-4" onInput={() => setEdited(true)} onSubmit={handleSubmit}>
           {/* Compact server summary with collapsible inline editor */}
           <div className="rounded-[8px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)] px-3 py-2">
             <div className="flex items-center justify-between gap-2 text-[12.5px]">
@@ -424,7 +428,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       <Dialog
         backdropClassName="z-[60]"
         className="w-[384px] px-5 pb-4 pt-5"
-        dismissible={false}
+        onClose={() => setDeviceLimitOpen(false)}
         open={open && deviceLimitOpen}
       >
         <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">

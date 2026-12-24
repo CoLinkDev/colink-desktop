@@ -1,6 +1,7 @@
-import { memo, useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
+import { ownsCurrentGesture, useLayer } from '../../lib/layer-stack'
 import { cn } from '../../lib/utils'
 
 const EXIT_FALLBACK_MS = 190
@@ -24,7 +25,11 @@ const FrozenSlot = memo(
 export interface DialogProps {
   open: boolean
   onClose?: () => void
-  /** When false, neither Escape nor clicking the backdrop calls `onClose`. Default: true. */
+  /**
+   * When false, neither Escape nor clicking the backdrop calls `onClose`. Default: true.
+   * Use false for dialogs that ask the user to confirm or decide, and while an action is in flight.
+   * Only the topmost open dialog reacts, so stacked dialogs close one at a time.
+   */
   dismissible?: boolean
   /** Override backdrop-click dismissal independently. Defaults to `dismissible`. */
   closeOnBackdrop?: boolean
@@ -33,7 +38,6 @@ export interface DialogProps {
   backdropClassName?: string
   className?: string
   ariaModal?: boolean
-  dataTrafficOverlay?: boolean
   children: ReactNode
 }
 
@@ -46,12 +50,13 @@ export function Dialog({
   backdropClassName,
   className,
   ariaModal = true,
-  dataTrafficOverlay = false,
   children,
 }: DialogProps) {
   const [rendered, setRendered] = useState(open)
   const [exiting, setExiting] = useState(false)
   const [prevOpen, setPrevOpen] = useState(open)
+  const layerRef = useLayer(open)
+  const pointerDownOnBackdropRef = useRef(false)
 
   if (open !== prevOpen) {
     setPrevOpen(open)
@@ -80,13 +85,13 @@ export function Dialog({
   useEffect(() => {
     if (!open || !closeOnEscape || !onClose) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (event.key === 'Escape' && !event.defaultPrevented && ownsCurrentGesture(layerRef.current)) {
         onClose()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [closeOnEscape, onClose, open])
+  }, [closeOnEscape, layerRef, onClose, open])
 
   if (!rendered) {
     return null
@@ -107,9 +112,21 @@ export function Dialog({
         }
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !exiting && closeOnBackdrop && onClose) {
+        // Require the press to start on the backdrop too, so dragging a text selection out of the
+        // dialog does not close it.
+        if (
+          event.target === event.currentTarget &&
+          pointerDownOnBackdropRef.current &&
+          ownsCurrentGesture(layerRef.current) &&
+          !exiting &&
+          closeOnBackdrop &&
+          onClose
+        ) {
           onClose()
         }
+      }}
+      onPointerDown={(event) => {
+        pointerDownOnBackdropRef.current = event.target === event.currentTarget
       }}
     >
       <div
@@ -120,7 +137,6 @@ export function Dialog({
           className,
         )}
         data-state={exiting ? 'closed' : 'open'}
-        data-traffic-overlay={dataTrafficOverlay ? 'true' : undefined}
         role="dialog"
       >
         <FrozenSlot frozen={exiting}>{children}</FrozenSlot>

@@ -18,6 +18,7 @@ import { Slider } from '../ui/slider'
 import { Switch } from '../ui/switch'
 
 interface PluginConfigDialogProps {
+  open: boolean
   plugin: CastBoardPlugin
   language: string
   onClose: () => void
@@ -51,11 +52,13 @@ function validValue(value: CastBoardPluginConfigValue, field: CastBoardPluginCon
     && (field.maximum === undefined || value <= field.maximum)
 }
 
-export function PluginConfigDialog({ plugin, language, onClose }: PluginConfigDialogProps) {
+export function PluginConfigDialog({ open, plugin, language, onClose }: PluginConfigDialogProps) {
   const { t } = useTranslation()
   const defaults = useMemo(() => defaultValues(plugin), [plugin])
   const [values, setValues] = useState<CastBoardPluginConfigOverrides | null>(null)
   const [saving, setSaving] = useState(false)
+  // Clicking outside / Escape only dismiss the dialog until the user changes a value.
+  const [edited, setEdited] = useState(false)
   const schema = plugin.configSchema
 
   useEffect(() => {
@@ -74,6 +77,7 @@ export function PluginConfigDialog({ plugin, language, onClose }: PluginConfigDi
   const isValid = values !== null && fields.every(([name, field]) => validValue(values[name], field))
 
   function setValue(name: string, value: CastBoardPluginConfigValue) {
+    setEdited(true)
     setValues((current) => current ? { ...current, [name]: value } : current)
   }
 
@@ -98,8 +102,9 @@ export function PluginConfigDialog({ plugin, language, onClose }: PluginConfigDi
     <Dialog
       backdropClassName="p-4"
       className="max-h-[85vh] w-[512px] max-w-full overflow-y-auto px-5 pb-4 pt-5"
-      dismissible={false}
-      open
+      dismissible={!saving && !edited}
+      onClose={onClose}
+      open={open}
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">

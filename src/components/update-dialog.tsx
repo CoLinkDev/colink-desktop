@@ -194,7 +194,8 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
     <Dialog
       backdropClassName="z-[80] px-4"
       className="flex h-[34rem] max-h-[calc(100vh-2rem)] w-[576px] max-w-full flex-col overflow-hidden px-5 pb-4 pt-5"
-      dismissible={false}
+      dismissible={!required && !installing}
+      onClose={onClose}
       open={Boolean(update)}
     >
       {update && (

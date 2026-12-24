@@ -68,6 +68,7 @@ function NotesDialog({
   width = 'sm',
   danger = false,
   confirmDisabled = false,
+  dismissible = false,
   onConfirm,
   onClose,
 }: {
@@ -79,6 +80,8 @@ function NotesDialog({
   width?: 'sm' | 'md' | 'lg'
   danger?: boolean
   confirmDisabled?: boolean
+  /** Clicking outside / Escape close the dialog. Keep false for confirmations and while busy. */
+  dismissible?: boolean
   onConfirm?: () => void
   onClose: () => void
 }) {
@@ -86,7 +89,8 @@ function NotesDialog({
   return (
     <Dialog
       open={open}
-      dismissible={false}
+      dismissible={dismissible}
+      onClose={onClose}
       className={cn(
         'w-full',
         width === 'sm' ? 'max-w-[384px]' : width === 'md' ? 'max-w-[448px]' : 'max-w-[520px]',
@@ -606,17 +610,11 @@ export function NotesPage() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         if (draftDirty && !editorBusy) void saveDraft(draft)
-      } else if (event.key === 'Escape') {
-        if (tagManagerOpen) {
-          setTagManagerOpen(false)
-        } else if (attachmentManagerOpen) {
-          setAttachmentManagerOpen(false)
-        }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [attachmentManagerOpen, draft, draftDirty, editorBusy, saveDraft, tagManagerOpen])
+  }, [draft, draftDirty, editorBusy, saveDraft])
 
   const discardAndContinue = useCallback(async () => {
     if (!await cleanupStagedAttachments()) return
@@ -1242,6 +1240,7 @@ export function NotesPage() {
         open={Boolean(tagManagerOpen && draft)}
         title={t('notes.tags')}
         width="md"
+        dismissible={!editorBusy}
         onClose={() => setTagManagerOpen(false)}
       >
         {draft && (
@@ -1294,6 +1293,7 @@ export function NotesPage() {
         open={Boolean(attachmentManagerOpen && draft)}
         title={t('notes.attachments')}
         width="lg"
+        dismissible={!editorBusy}
         onClose={() => setAttachmentManagerOpen(false)}
       >
         {draft && (
@@ -1367,6 +1367,7 @@ export function NotesPage() {
         title={t('notes.newTag')}
         confirmLabel={t('notes.newTag')}
         confirmDisabled={!newTagName.trim() || tagMutating}
+        dismissible={!newTagName.trim() && !tagMutating}
         onClose={() => {
           if (tagMutating) return
           setNewTagName('')
@@ -1382,9 +1383,6 @@ export function NotesPage() {
           onKeyDown={(event) => {
             if (event.key === 'Enter' && newTagName.trim() && !tagMutating) {
               void createSidebarTag()
-            } else if (event.key === 'Escape' && !tagMutating) {
-              setNewTagName('')
-              setAddingTag(false)
             }
           }}
           placeholder={t('notes.newTag')}
@@ -1396,6 +1394,7 @@ export function NotesPage() {
         title={t('notes.renameTag')}
         confirmLabel={t('common.save')}
         confirmDisabled={tagMutating || !renameTag || !renameTag.name.trim() || renameTag.name.trim() === renameTag.originalName}
+        dismissible={!tagMutating && (!renameTag || renameTag.name === renameTag.originalName)}
         onClose={() => { if (!tagMutating) setRenameTag(null) }}
         onConfirm={() => { void renameSidebarTag() }}
       >
@@ -1409,8 +1408,6 @@ export function NotesPage() {
               const nextName = renameTag.name.trim()
               if (event.key === 'Enter' && nextName && nextName !== renameTag.originalName && !tagMutating) {
                 void renameSidebarTag()
-              } else if (event.key === 'Escape' && !tagMutating) {
-                setRenameTag(null)
               }
             }}
             placeholder={t('notes.renameTagPrompt')}

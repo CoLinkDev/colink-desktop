@@ -271,7 +271,7 @@ export function DeveloperHeaderMenu() {
         document.body,
       )}
 
-      {trafficOpen && <TrafficMonitorModal onClose={() => setTrafficOpen(false)} />}
+      <TrafficMonitorModal onClose={() => setTrafficOpen(false)} open={trafficOpen} />
     </>
   )
 }

@@ -46,7 +46,7 @@ export function TransferDetailDialog({ open, transfer, deviceName, onClose }: Tr
   return (
     <Dialog
       className="flex max-h-[82vh] w-[560px] max-w-[calc(100vw-48px)] flex-col overflow-hidden px-5 pb-4 pt-5"
-      dismissible={false}
+      onClose={onClose}
       open={open && Boolean(transfer)}
     >
       {transfer && (

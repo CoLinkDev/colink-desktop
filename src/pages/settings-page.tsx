@@ -682,11 +682,12 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
         </div>
       </Dialog>
 
-      {showLocalDetails && localDeviceInfo && (
+      {localDeviceInfo && (
         <DeviceDetailsDialog
           device={localDeviceInfo}
           isLocalDevice
           onClose={() => setShowLocalDetails(false)}
+          open={showLocalDetails}
         />
       )}
 
@@ -728,7 +729,7 @@ function NcmHelpDialog({ open, onClose }: { open: boolean; onClose: () => void }
   return (
     <Dialog
       className="w-[512px] max-w-[calc(100vw-48px)] px-5 pb-4 pt-5"
-      dismissible={false}
+      onClose={onClose}
       open={open}
     >
       <div className="flex items-center justify-between gap-3">

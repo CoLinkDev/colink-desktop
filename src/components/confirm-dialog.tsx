@@ -4,6 +4,7 @@ import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
 
 interface ConfirmDialogProps {
+  open: boolean
   title: string
   description: string
   confirmLabel?: string
@@ -12,18 +13,15 @@ interface ConfirmDialogProps {
   onCancel: () => void
 }
 
-/** In-app replacement for `window.confirm`, styled like the other dialogs. */
-export function ConfirmDialog({ title, description, confirmLabel, destructive = false, onConfirm, onCancel }: ConfirmDialogProps) {
+/** In-app replacement for `window.confirm`. Asks for a decision, so clicking outside / Escape do nothing. */
+export function ConfirmDialog({ open, title, description, confirmLabel, destructive = false, onConfirm, onCancel }: ConfirmDialogProps) {
   const { t } = useTranslation()
   return (
     <Dialog
       backdropClassName="z-[70]"
       className="w-[448px] px-5 pb-4 pt-5"
-      closeOnBackdrop
-      closeOnEscape={false}
-      dataTrafficOverlay
-      onClose={onCancel}
-      open
+      dismissible={false}
+      open={open}
     >
       <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
       <p className="mt-1.5 whitespace-pre-line text-[13px] text-[hsl(var(--text-secondary))]">{description}</p>
