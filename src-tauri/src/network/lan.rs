@@ -188,6 +188,7 @@ struct LanState {
     camera_senders: HashMap<String, mpsc::Sender<CameraDataFrame>>,
     camera_receive_buffers: HashMap<String, CameraReceiveBuffer>,
     pending_pairings: HashMap<String, oneshot::Sender<bool>>,
+    pending_pairing_requests: HashMap<String, LanPairingRequest>,
     pairing_candidates: HashMap<String, LanPairingCandidate>,
     pair_strings: HashMap<String, PairStringRecord>,
 }
@@ -575,6 +576,7 @@ impl LanManager {
                 camera_senders: HashMap::new(),
                 camera_receive_buffers: HashMap::new(),
                 pending_pairings: HashMap::new(),
+                pending_pairing_requests: HashMap::new(),
                 pairing_candidates: HashMap::new(),
                 pair_strings: HashMap::new(),
             })),
@@ -668,6 +670,7 @@ impl LanManager {
             inner.camera_senders.clear();
             inner.camera_receive_buffers.clear();
             inner.pending_pairings.clear();
+            inner.pending_pairing_requests.clear();
             inner.pairing_candidates.clear();
             inner.seq = 0;
             inner.probe_queue.clear();
@@ -714,6 +717,7 @@ impl LanManager {
             inner.camera_v2_tokens.clear();
             inner.camera_receive_buffers.clear();
             inner.pair_strings.clear();
+            inner.pending_pairing_requests.clear();
             (
                 std::mem::take(&mut inner.peers),
                 std::mem::take(&mut inner.transfer_senders),
@@ -1062,13 +1066,25 @@ impl LanManager {
         candidates
     }
 
-    pub fn respond_pairing(&self, request_id: &str, accepted: bool) -> AppResult<()> {
-        let sender = self
+    pub fn list_pending_pairing_requests(&self) -> Vec<LanPairingRequest> {
+        let mut requests = self
             .inner
             .lock_unpoisoned()
-            .pending_pairings
-            .remove(request_id)
-            .ok_or_else(|| AppError::localized(self.user_text(TextKey::PairingRequestMissing)))?;
+            .pending_pairing_requests
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        requests.sort_by(|left, right| left.request_id.cmp(&right.request_id));
+        requests
+    }
+
+    pub fn respond_pairing(&self, request_id: &str, accepted: bool) -> AppResult<()> {
+        let sender = {
+            let mut inner = self.inner.lock_unpoisoned();
+            inner.pending_pairing_requests.remove(request_id);
+            inner.pending_pairings.remove(request_id)
+        }
+        .ok_or_else(|| AppError::localized(self.user_text(TextKey::PairingRequestMissing)))?;
         sender
             .send(accepted)
             .map_err(|_| AppError::localized(self.user_text(TextKey::PairingRequestEnded)))
@@ -3350,21 +3366,25 @@ impl LanManager {
     ) -> PairingPrompt {
         let request_id = Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
-        self.inner
-            .lock_unpoisoned()
-            .pending_pairings
-            .insert(request_id.clone(), tx);
+        let request = LanPairingRequest {
+            request_id: request_id.clone(),
+            device_id: device_id.to_string(),
+            name: name.to_string(),
+            code: code.to_string(),
+            reason: reason.to_string(),
+            public_key: public_key.to_string(),
+            initiated_locally,
+        };
+        {
+            let mut inner = self.inner.lock_unpoisoned();
+            inner.pending_pairings.insert(request_id.clone(), tx);
+            inner
+                .pending_pairing_requests
+                .insert(request_id.clone(), request.clone());
+        }
         let _ = self
             .event_tx
-            .send(RuntimeEvent::LanPairingRequested(LanPairingRequest {
-                request_id: request_id.clone(),
-                device_id: device_id.to_string(),
-                name: name.to_string(),
-                code: code.to_string(),
-                reason: reason.to_string(),
-                public_key: public_key.to_string(),
-                initiated_locally,
-            }));
+            .send(RuntimeEvent::LanPairingRequested(request));
         PairingPrompt {
             request_id,
             response: rx,
@@ -3372,7 +3392,9 @@ impl LanManager {
     }
 
     fn finish_pairing_prompt(&self, request_id: &str) {
-        self.inner.lock_unpoisoned().pending_pairings.remove(request_id);
+        let mut inner = self.inner.lock_unpoisoned();
+        inner.pending_pairings.remove(request_id);
+        inner.pending_pairing_requests.remove(request_id);
     }
 
     async fn request_pairing(

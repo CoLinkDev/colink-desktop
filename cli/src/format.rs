@@ -3,7 +3,7 @@
 use chrono::{Local, TimeZone};
 use colink_control::{
     BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteSummary, NoteTag, Offer,
-    Settings, StatusResult, Transfer, UpdateInfo,
+    PairingCandidate, PairingRequest, Settings, StatusResult, Transfer, UpdateInfo,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -282,6 +282,44 @@ pub fn settings(settings: &Settings) -> String {
         ["cliControlAllowRemote (read-only)".into(), settings.cli_control_allow_remote.to_string()],
     ];
     table(&["KEY", "VALUE"], &rows)
+}
+
+pub fn pairing_candidates(candidates: &[PairingCandidate]) -> String {
+    if candidates.is_empty() {
+        return "No pairing candidates found.\n".to_string();
+    }
+    let rows: Vec<[String; 5]> = candidates
+        .iter()
+        .map(|candidate| {
+            [
+                candidate.name.clone(),
+                candidate.device_type.clone(),
+                format!("{}:{}", candidate.ip, candidate.port),
+                candidate.state.clone(),
+                candidate.device_id.clone(),
+            ]
+        })
+        .collect();
+    table(&["NAME", "TYPE", "ADDRESS", "STATE", "ID"], &rows)
+}
+
+pub fn pairing_requests(requests: &[PairingRequest]) -> String {
+    if requests.is_empty() {
+        return "No pairing requests are waiting.\n".to_string();
+    }
+    let rows: Vec<[String; 5]> = requests
+        .iter()
+        .map(|request| {
+            [
+                request.request_id.clone(),
+                request.name.clone(),
+                request.code.clone(),
+                request.reason.clone(),
+                if request.initiated_locally { "local" } else { "remote" }.to_string(),
+            ]
+        })
+        .collect();
+    table(&["REQUEST ID", "DEVICE", "CODE", "REASON", "ORIGIN"], &rows)
 }
 
 /// One-line progress for `--wait`, written over itself on a terminal.

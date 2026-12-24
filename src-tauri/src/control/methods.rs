@@ -11,7 +11,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    account, filesystem, messaging, notes,
+    account, devices, filesystem, messaging, notes,
     server::{CallContext, ControlError, Dispatch},
     settings, update,
 };
@@ -49,6 +49,36 @@ impl Dispatch for AppDispatcher {
                 };
                 let local_id = local_device_id(state)?;
                 respond(devices.map(|devices| other_devices(devices, local_id.as_deref())))
+            }
+            methods::DEVICES_RENAME => {
+                to_json(devices::rename(&self.app, state, parse_params(params)?).await)
+            }
+            methods::DEVICES_REMOVE => {
+                to_json(devices::remove(state, parse_params(params)?).await)
+            }
+            methods::DEVICES_ROTATE_KEY => {
+                to_json(devices::rotate_key(state, parse_params(params)?).await)
+            }
+            methods::DEVICES_FORGET_LAN => {
+                to_json(devices::forget_lan(state, parse_params(params)?))
+            }
+            methods::PAIRING_CANDIDATES => {
+                parse_params::<NoParams>(params)?;
+                to_json(Ok(devices::pairing_candidates(state)))
+            }
+            methods::PAIRING_CODE => {
+                parse_params::<NoParams>(params)?;
+                to_json(devices::pairing_code(state))
+            }
+            methods::PAIRING_START => {
+                to_json(devices::pairing_start(state, parse_params(params)?))
+            }
+            methods::PAIRING_REQUESTS => {
+                parse_params::<NoParams>(params)?;
+                to_json(Ok(devices::pairing_requests(state)))
+            }
+            methods::PAIRING_RESPOND => {
+                to_json(devices::pairing_respond(state, parse_params(params)?))
             }
             methods::ACCOUNT_LOGIN => {
                 to_json(account::login(&self.app, state, ctx, parse_params(params)?).await)
@@ -160,7 +190,7 @@ pub(super) fn resolve_device(state: &AppState, query: &str) -> Result<DeviceInfo
 
 /// Matches the id, then the exact name, then the name ignoring case. A name that several
 /// devices share is an error that lists their ids.
-fn pick_device(
+pub(super) fn pick_device(
     devices: Vec<DeviceInfo>,
     query: &str,
     local_id: Option<&str>,
@@ -245,7 +275,7 @@ fn other_devices(devices: Vec<DeviceInfo>, local_id: Option<&str>) -> Vec<Device
         .collect()
 }
 
-fn device(info: DeviceInfo) -> Device {
+pub(super) fn device(info: DeviceInfo) -> Device {
     Device {
         verified: info.security_state == "verified",
         id: info.device_id,

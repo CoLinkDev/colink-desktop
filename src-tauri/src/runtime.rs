@@ -504,6 +504,10 @@ impl AppRuntime {
         self.inner.lan.list_pairing_candidates()
     }
 
+    pub fn list_lan_pairing_requests(&self) -> Vec<crate::models::LanPairingRequest> {
+        self.inner.lan.list_pending_pairing_requests()
+    }
+
     pub fn create_pair_string(&self, legacy: bool) -> AppResult<String> {
         self.inner.lan.create_pair_string(legacy)
     }

@@ -8,6 +8,7 @@
 //! `colink-control` crate.
 
 mod account;
+mod devices;
 mod filesystem;
 mod messaging;
 mod methods;

@@ -34,6 +34,24 @@ pub mod methods {
     pub const STATUS: &str = "status";
     /// Params: [`crate::DevicesListParams`]. Result: `Vec<`[`crate::Device`]`>`.
     pub const DEVICES_LIST: &str = "devices.list";
+    /// Params: [`crate::DeviceRenameParams`]. Result: [`crate::Device`] or [`crate::LocalDevice`].
+    pub const DEVICES_RENAME: &str = "devices.rename";
+    /// Params: [`crate::DeviceParams`]. Result: `{id, notFound}`.
+    pub const DEVICES_REMOVE: &str = "devices.remove";
+    /// Params: [`crate::DeviceParams`]. Result: `{id, rotated: true}`.
+    pub const DEVICES_ROTATE_KEY: &str = "devices.rotateKey";
+    /// Params: [`crate::DeviceParams`]. Result: `{id, forgotten: true}`.
+    pub const DEVICES_FORGET_LAN: &str = "devices.forgetLan";
+    /// Params: none. Result: `Vec<`[`crate::PairingCandidate`]`>`.
+    pub const PAIRING_CANDIDATES: &str = "pairing.candidates";
+    /// Params: none. Result: `{code}`.
+    pub const PAIRING_CODE: &str = "pairing.code";
+    /// Params: [`crate::DeviceParams`]. Result: `{deviceId, started: true}`.
+    pub const PAIRING_START: &str = "pairing.start";
+    /// Params: none. Result: `Vec<`[`crate::PairingRequest`]`>`.
+    pub const PAIRING_REQUESTS: &str = "pairing.requests";
+    /// Params: [`crate::PairingRespondParams`]. Result: `{requestId, accepted}`.
+    pub const PAIRING_RESPOND: &str = "pairing.respond";
     /// Params: [`crate::AccountLoginParams`]. Result: [`crate::StatusResult`]. Loopback only.
     pub const ACCOUNT_LOGIN: &str = "account.login";
     /// Params: [`crate::AccountRegisterParams`]. Result: [`crate::StatusResult`]. Loopback only.
@@ -327,6 +345,43 @@ pub struct Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsSetParams {
     pub values: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceRenameParams {
+    pub device: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairingRespondParams {
+    pub request_id: String,
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingCandidate {
+    pub device_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub device_type: String,
+    pub ip: String,
+    pub port: u16,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingRequest {
+    pub request_id: String,
+    pub device_id: String,
+    pub name: String,
+    pub code: String,
+    pub reason: String,
+    pub initiated_locally: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -865,5 +920,45 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value["serverUrl"], "https://example.com");
         assert_eq!(value["cliControlAllowRemote"], false);
+    }
+
+    #[test]
+    fn devices_and_pairing_params_reject_unknown_fields_and_use_camel_case() {
+        assert!(serde_json::from_value::<DeviceRenameParams>(json!({
+            "device": "self",
+            "name": "Desk",
+            "extra": 1
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<PairingRespondParams>(json!({
+            "requestId": "r1",
+            "accept": true,
+            "extra": 1
+        }))
+        .is_err());
+        let candidate = PairingCandidate {
+            device_id: "d1".into(),
+            name: "Laptop".into(),
+            device_type: "macos".into(),
+            ip: "192.168.1.5".into(),
+            port: 27777,
+            state: "discoverable".into(),
+        };
+        let value = serde_json::to_value(&candidate).unwrap();
+        assert_eq!(value["deviceId"], "d1");
+        assert_eq!(value["type"], "macos");
+        assert!(value.get("deviceType").is_none());
+
+        let request = PairingRequest {
+            request_id: "r1".into(),
+            device_id: "d1".into(),
+            name: "Laptop".into(),
+            code: "123456".into(),
+            reason: "new".into(),
+            initiated_locally: false,
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["requestId"], "r1");
+        assert_eq!(value["initiatedLocally"], false);
     }
 }

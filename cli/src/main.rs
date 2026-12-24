@@ -15,10 +15,11 @@ use std::{
 use clap::{ArgGroup, Parser, Subcommand};
 use colink_control::{
     is_terminal_transfer_status, methods, AccountLoginParams, AccountRegisterParams, Device,
-    DeviceParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot,
-    FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams, Note, NoteSummary,
-    NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer, OffersRespondParams,
-    Settings, SettingsSetParams, StatusResult, Transfer, TransfersListParams, TransfersSendParams,
+    DeviceParams, DeviceRenameParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing,
+    FsRequest, FsRoot, FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams,
+    Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer,
+    OffersRespondParams, PairingCandidate, PairingRequest, PairingRespondParams, Settings,
+    SettingsSetParams, StatusResult, Transfer, TransfersListParams, TransfersSendParams,
     UpdateInfo,
 };
 use serde::{de::IgnoredAny, Serialize};
@@ -110,11 +111,18 @@ enum Command {
         #[command(subcommand)]
         action: Option<SettingsAction>,
     },
-    /// List the account's other devices and how each one can be reached.
+    /// List the account's other devices, or manage a device.
     Devices {
         /// Probe the local network and fetch the cloud list first, like the app's refresh button.
         #[arg(long)]
         refresh: bool,
+        #[command(subcommand)]
+        action: Option<DevicesAction>,
+    },
+    /// Manage local network device pairing.
+    Pair {
+        #[command(subcommand)]
+        action: PairAction,
     },
     /// Send a text message or files to a device.
     Send {
@@ -183,6 +191,34 @@ enum SettingsAction {
         #[arg(required = true, num_args = 1..)]
         pairs: Vec<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum DevicesAction {
+    /// Rename a device (or `self` for this computer).
+    Rename { device: String, name: String },
+    /// Remove another device from the account.
+    Remove { device: String },
+    /// Rotate a device's key (or `self` for this computer).
+    RotateKey { device: String },
+    /// Forget LAN pairing trust for another device.
+    ForgetLan { device: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum PairAction {
+    /// List discoverable LAN pairing candidates.
+    Candidates,
+    /// Generate a one-time pairing string for another device to scan or paste.
+    Code,
+    /// Start LAN pairing with a candidate.
+    Start { candidate: String },
+    /// List pending LAN pairing requests.
+    Requests,
+    /// Accept a pending LAN pairing request.
+    Accept { request_id: String },
+    /// Reject a pending LAN pairing request.
+    Reject { request_id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -451,10 +487,80 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             let settings: Settings = client.call(methods::SETTINGS_SET, &SettingsSetParams { values })?;
             render(json, &settings, format::settings(&settings))
         }
-        Command::Devices { refresh } => {
+        Command::Devices { refresh, action: None } => {
             let params = DevicesListParams { refresh: *refresh };
             let devices: Vec<Device> = client.call(methods::DEVICES_LIST, &params)?;
             render(json, &devices, format::devices(&devices))
+        }
+        Command::Devices { action: Some(DevicesAction::Rename { device, name }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::DEVICES_RENAME,
+                &DeviceRenameParams { device: device.clone(), name: name.clone() },
+            )?;
+            let shown = result["name"].as_str().unwrap_or(name);
+            render(json, &result, format!("Renamed device to {shown}.\n"))
+        }
+        Command::Devices { action: Some(DevicesAction::Remove { device }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::DEVICES_REMOVE,
+                &DeviceParams { device: device.clone() },
+            )?;
+            let id = result["id"].as_str().unwrap_or(device);
+            render(json, &result, format!("Removed device {id}.\n"))
+        }
+        Command::Devices { action: Some(DevicesAction::RotateKey { device }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::DEVICES_ROTATE_KEY,
+                &DeviceParams { device: device.clone() },
+            )?;
+            let id = result["id"].as_str().unwrap_or(device);
+            render(json, &result, format!("Rotated key for device {id}.\n"))
+        }
+        Command::Devices { action: Some(DevicesAction::ForgetLan { device }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::DEVICES_FORGET_LAN,
+                &DeviceParams { device: device.clone() },
+            )?;
+            let id = result["id"].as_str().unwrap_or(device);
+            render(json, &result, format!("Forgot LAN trust for device {id}.\n"))
+        }
+        Command::Pair { action: PairAction::Candidates } => {
+            let candidates: Vec<PairingCandidate> =
+                client.call(methods::PAIRING_CANDIDATES, &serde_json::json!({}))?;
+            render(json, &candidates, format::pairing_candidates(&candidates))
+        }
+        Command::Pair { action: PairAction::Code } => {
+            let result: serde_json::Value =
+                client.call(methods::PAIRING_CODE, &serde_json::json!({}))?;
+            let code = result["code"].as_str().unwrap_or_default();
+            render(json, &result, format!("{code}\n"))
+        }
+        Command::Pair { action: PairAction::Start { candidate } } => {
+            let result: serde_json::Value = client.call(
+                methods::PAIRING_START,
+                &DeviceParams { device: candidate.clone() },
+            )?;
+            let id = result["deviceId"].as_str().unwrap_or(candidate);
+            render(json, &result, format!("Started pairing with {id}.\n"))
+        }
+        Command::Pair { action: PairAction::Requests } => {
+            let requests: Vec<PairingRequest> =
+                client.call(methods::PAIRING_REQUESTS, &serde_json::json!({}))?;
+            render(json, &requests, format::pairing_requests(&requests))
+        }
+        Command::Pair { action: PairAction::Accept { request_id } } => {
+            let result: serde_json::Value = client.call(
+                methods::PAIRING_RESPOND,
+                &PairingRespondParams { request_id: request_id.clone(), accept: true },
+            )?;
+            render(json, &result, format!("Accepted pairing request {request_id}.\n"))
+        }
+        Command::Pair { action: PairAction::Reject { request_id } } => {
+            let result: serde_json::Value = client.call(
+                methods::PAIRING_RESPOND,
+                &PairingRespondParams { request_id: request_id.clone(), accept: false },
+            )?;
+            render(json, &result, format!("Rejected pairing request {request_id}.\n"))
         }
         Command::Send { what: SendWhat::Text { to, text } } => {
             let params = MessagesSendParams { device: to.clone(), text: message_text(text)? };
@@ -985,7 +1091,7 @@ mod tests {
         let cli = Cli::try_parse_from(["colink", "devices", "--refresh", "--json", "--instance", "debug"]).unwrap();
         assert!(cli.json);
         assert_eq!(cli.instance, Instance::Debug);
-        assert!(matches!(cli.command, Command::Devices { refresh: true }));
+        assert!(matches!(cli.command, Command::Devices { refresh: true, action: None }));
         assert!(Cli::try_parse_from(["colink"]).is_err());
         assert!(Cli::try_parse_from(["colink", "--instance", "beta", "status"]).is_err());
 
@@ -1023,6 +1129,17 @@ mod tests {
         assert!(Cli::try_parse_from(["colink", "settings"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "settings", "set", "language=en", "recordTraffic=true"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "settings", "set"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "devices"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "devices", "rename", "self", "Desk"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "devices", "remove", "d1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "devices", "rotate-key", "self"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "devices", "forget-lan", "d1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "candidates"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "code"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "start", "c1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "requests"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "accept", "r1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "pair", "reject", "r1"]).is_ok());
     }
 
     #[test]
