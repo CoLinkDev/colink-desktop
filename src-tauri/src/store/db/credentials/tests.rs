@@ -2,10 +2,13 @@ use super::*;
 use super::super::{latest_applied_migration, MIGRATIONS};
 use crate::models::AppSettings;
 
-/// Settings in the shape v32 stored, before v34 added `cliControlEnabled`.
+/// Settings in the shape v32 stored, before v34 added the `cliControl*` fields.
 fn v32_settings() -> serde_json::Value {
     let mut settings = serde_json::to_value(AppSettings::new("/downloads".into())).unwrap();
-    settings.as_object_mut().unwrap().remove("cliControlEnabled");
+    let object = settings.as_object_mut().unwrap();
+    for key in ["cliControlEnabled", "cliControlAllowBrowser", "cliControlAllowRemote"] {
+        object.remove(key).unwrap();
+    }
     settings
 }
 
@@ -48,7 +51,9 @@ fn v33_preserves_old_settings_unknown_fields_and_local_server() {
     database.initialize().unwrap();
     let raw: String = database.open().unwrap().query_row("SELECT value FROM kv_store WHERE key = 'settings'", [], |row| row.get(0)).unwrap();
     let mut expected = settings;
-    expected["cliControlEnabled"] = false.into();
+    expected["cliControlEnabled"] = true.into();
+    expected["cliControlAllowBrowser"] = false.into();
+    expected["cliControlAllowRemote"] = false.into();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap(), expected);
 }
 

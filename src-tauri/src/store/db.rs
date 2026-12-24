@@ -205,8 +205,8 @@ const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 34,
-        name: "add_cli_control_setting",
-        run: migrate_34_add_cli_control_setting,
+        name: "add_cli_control_settings",
+        run: migrate_34_add_cli_control_settings,
     },
 ];
 
@@ -1804,8 +1804,8 @@ fn migrate_30_remove_include_message_bodies_setting(
     )
 }
 
-fn migrate_34_add_cli_control_setting(transaction: &Transaction<'_>) -> AppResult<()> {
-    migrate_json_record(transaction, SETTINGS_KEY, add_cli_control_setting_json)
+fn migrate_34_add_cli_control_settings(transaction: &Transaction<'_>) -> AppResult<()> {
+    migrate_json_record(transaction, SETTINGS_KEY, add_cli_control_settings_json)
 }
 
 fn canonicalize_music_providers(providers: &[MusicProviderConfig]) -> Vec<MusicProviderConfig> {
@@ -1923,12 +1923,17 @@ fn remove_include_message_bodies_setting_json(value: Value) -> AppResult<Value> 
     Ok(Value::Object(object))
 }
 
-/// Command-line control starts off for existing installs, as it does for new ones.
-fn add_cli_control_setting_json(value: Value) -> AppResult<Value> {
+/// Existing installs get the same defaults as new ones: command-line control on, web pages
+/// and other addresses refused.
+fn add_cli_control_settings_json(value: Value) -> AppResult<Value> {
     let mut object = into_object(value, SETTINGS_KEY)?;
-    object
-        .entry("cliControlEnabled".to_string())
-        .or_insert(Value::Bool(false));
+    for (key, default) in [
+        ("cliControlEnabled", true),
+        ("cliControlAllowBrowser", false),
+        ("cliControlAllowRemote", false),
+    ] {
+        object.entry(key.to_string()).or_insert(Value::Bool(default));
+    }
     serde_json::from_value::<AppSettings>(Value::Object(object.clone()))?;
     Ok(Value::Object(object))
 }
@@ -2005,7 +2010,7 @@ struct AppSettingsWithIncludeBodies {
     language: String,
 }
 
-/// Settings as stored from v30 until v34 added `cliControlEnabled`.
+/// Settings as stored from v30 until v34 added the `cliControl*` fields.
 #[allow(dead_code)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2803,7 +2808,9 @@ mod tests {
             "futureSetting": {"nested": true},
             "developerEnabled": cfg!(debug_assertions),
             "recordTraffic": true,
-            "cliControlEnabled": false,
+            "cliControlEnabled": true,
+            "cliControlAllowBrowser": false,
+            "cliControlAllowRemote": false,
         }));
 
         let settings = database
@@ -2985,7 +2992,9 @@ mod tests {
                 "autoAcceptFileOffers": true,
                 "developerEnabled": true,
                 "recordTraffic": true,
-                "cliControlEnabled": false,
+                "cliControlEnabled": true,
+                "cliControlAllowBrowser": false,
+                "cliControlAllowRemote": false,
                 "language": "en",
                 "futureSetting": {"nested": true},
             })
@@ -3063,7 +3072,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_database_starts_with_cli_control_off() {
+    fn fresh_database_turns_cli_control_on_and_refuses_browsers_and_remote() {
         let path = temp_db_path();
         let database = Database::new(path.clone());
         database.initialize().expect("fresh init");
@@ -3071,13 +3080,17 @@ mod tests {
         let settings = database
             .ensure_settings(AppSettings::new("D:/downloads".to_string()))
             .expect("default settings");
-        assert!(!settings.cli_control_enabled);
-        assert!(!database.load_settings().unwrap().unwrap().cli_control_enabled);
+        let stored = database.load_settings().unwrap().unwrap();
+        for settings in [settings, stored] {
+            assert!(settings.cli_control_enabled);
+            assert!(!settings.cli_control_allow_browser);
+            assert!(!settings.cli_control_allow_remote);
+        }
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn migration_34_turns_cli_control_off_and_preserves_other_fields() {
+    fn migration_34_adds_cli_control_defaults_and_preserves_other_fields() {
         let path = temp_db_path();
         seed_pre_cli_control_migration(&path, Some(PRE_CLI_CONTROL_SETTINGS));
         assert_eq!(migration_versions(&path).last(), Some(&33));
@@ -3096,14 +3109,18 @@ mod tests {
                 "autoAcceptFileOffers": false,
                 "developerEnabled": true,
                 "recordTraffic": false,
-                "cliControlEnabled": false,
+                "cliControlEnabled": true,
+                "cliControlAllowBrowser": false,
+                "cliControlAllowRemote": false,
                 "language": "ja",
                 "futureSetting": {"nested": true},
             })
         );
         assert_eq!(migration_versions(&path).last(), Some(&34));
         let settings = database.load_settings().expect("strict settings").expect("settings");
-        assert!(!settings.cli_control_enabled);
+        assert!(settings.cli_control_enabled);
+        assert!(!settings.cli_control_allow_browser);
+        assert!(!settings.cli_control_allow_remote);
         assert_eq!(settings.language, "ja");
 
         Connection::open(&path)
@@ -3120,6 +3137,20 @@ mod tests {
             )
             .expect("load v34 applied_at");
         assert_eq!(applied_at, 789);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_34_keeps_cli_control_values_already_present() {
+        let path = temp_db_path();
+        let settings = r#"{"serverUrl":"https://example.com","autoStart":true,"startMinimized":false,"downloadPath":"D:/downloads","autoAcceptFileOffers":true,"developerEnabled":false,"recordTraffic":true,"cliControlEnabled":false,"cliControlAllowRemote":true,"language":"en"}"#;
+        seed_pre_cli_control_migration(&path, Some(settings));
+        let database = Database::new(path.clone());
+        database.initialize().expect("run v34");
+        let migrated = database.load_settings().expect("strict settings").expect("settings");
+        assert!(!migrated.cli_control_enabled);
+        assert!(!migrated.cli_control_allow_browser);
+        assert!(migrated.cli_control_allow_remote);
         let _ = fs::remove_file(path);
     }
 
@@ -3293,7 +3324,9 @@ mod tests {
                 auto_accept_file_offers: true,
                 developer_enabled: false,
                 record_traffic: true,
-                cli_control_enabled: true,
+                cli_control_enabled: false,
+                cli_control_allow_browser: true,
+                cli_control_allow_remote: true,
                 language: "unknown".to_string(),
             })
             .expect("save settings");
@@ -3306,7 +3339,9 @@ mod tests {
         assert_eq!(settings.server_url, "http://127.0.0.1:8080");
         assert_eq!(settings.download_path, "D:/downloads");
         assert!(settings.auto_accept_file_offers);
-        assert!(settings.cli_control_enabled);
+        assert!(!settings.cli_control_enabled);
+        assert!(settings.cli_control_allow_browser);
+        assert!(settings.cli_control_allow_remote);
         assert_eq!(settings.language, crate::i18n::default_language_code());
 
         let _ = fs::remove_file(path);

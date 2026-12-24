@@ -364,7 +364,7 @@ pub fn update_settings(state: &AppState, settings: AppSettings) -> AppResult<App
     shell::apply_auto_start(normalized.auto_start)?;
     if let Err(error) = state
         .control
-        .apply(&state.app, normalized.cli_control_enabled)
+        .apply(&state.app, crate::control::ControlConfig::from(&normalized))
     {
         warn!(%error, "failed to apply the command-line control setting");
     }

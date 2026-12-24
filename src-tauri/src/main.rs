@@ -125,7 +125,7 @@ fn main() {
             if let Err(error) = app
                 .state::<AppState>()
                 .control
-                .apply(app.handle(), settings.cli_control_enabled)
+                .apply(app.handle(), control::ControlConfig::from(&settings))
             {
                 tracing::warn!(%error, "failed to apply the command-line control setting");
             }

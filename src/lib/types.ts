@@ -12,6 +12,8 @@ export interface AppSettings {
   developerEnabled: boolean
   recordTraffic: boolean
   cliControlEnabled: boolean
+  cliControlAllowBrowser: boolean
+  cliControlAllowRemote: boolean
   language: string
 }
 
@@ -569,7 +571,9 @@ export const defaultSettings: AppSettings = {
   autoAcceptFileOffers: true,
   developerEnabled: !isReleaseBuild,
   recordTraffic: true,
-  cliControlEnabled: false,
+  cliControlEnabled: true,
+  cliControlAllowBrowser: false,
+  cliControlAllowRemote: false,
   language: resolveLanguage(),
 }
 

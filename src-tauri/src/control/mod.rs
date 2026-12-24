@@ -1,10 +1,11 @@
 //! Local control service used by the `colink` CLI.
 //!
-//! While the "Allow command-line control" setting is on, the app listens on a random
-//! loopback port and writes the port and a fresh bearer token to the discovery file in its
-//! application data directory. While it is off, nothing listens and the discovery file
-//! only says that control is off. The file is removed when the app exits. The wire
-//! contract lives in the `colink-control` crate.
+//! While the "Allow command-line control" setting is on, the app listens on a random port
+//! and writes the port and a fresh bearer token to the discovery file in its application
+//! data directory. It listens on loopback only, unless access from other addresses is
+//! allowed. While control is off, nothing listens and the discovery file only says that
+//! control is off. The file is removed when the app exits. The wire contract lives in the
+//! `colink-control` crate.
 
 mod methods;
 mod server;
@@ -22,11 +23,33 @@ use rand::RngCore;
 use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::{error::AppResult, sync::MutexExt};
+use crate::{error::AppResult, models::AppSettings, sync::MutexExt};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlConfig {
+    pub enabled: bool,
+    pub allow_browser: bool,
+    pub allow_remote: bool,
+}
+
+impl From<&AppSettings> for ControlConfig {
+    fn from(settings: &AppSettings) -> Self {
+        Self {
+            enabled: settings.cli_control_enabled,
+            allow_browser: settings.cli_control_allow_browser,
+            allow_remote: settings.cli_control_allow_remote,
+        }
+    }
+}
+
+struct Running {
+    config: ControlConfig,
+    cancel: CancellationToken,
+}
 
 pub struct ControlService {
     discovery_path: PathBuf,
-    running: Mutex<Option<CancellationToken>>,
+    running: Mutex<Option<Running>>,
 }
 
 impl ControlService {
@@ -37,23 +60,28 @@ impl ControlService {
         }
     }
 
-    /// Starts or stops the service to match the setting and rewrites the discovery file.
-    /// Turning it on while it already runs keeps the current port and token.
-    pub fn apply(&self, app: &AppHandle, enabled: bool) -> AppResult<()> {
+    /// Starts, restarts, or stops the service to match `config` and rewrites the discovery
+    /// file. An unchanged config keeps the current port and token.
+    pub fn apply(&self, app: &AppHandle, config: ControlConfig) -> AppResult<()> {
         let mut running = self.running.lock_unpoisoned();
-        let pid = std::process::id();
-        if !enabled {
-            if let Some(cancel) = running.take() {
-                cancel.cancel();
-                tracing::info!("command-line control turned off");
-            }
-            return write_discovery(&self.discovery_path, &Discovery::disabled(pid));
-        }
-        if running.is_some() {
+        if config.enabled && running.as_ref().is_some_and(|running| running.config == config) {
             return Ok(());
         }
+        if let Some(previous) = running.take() {
+            previous.cancel.cancel();
+        }
+        let pid = std::process::id();
+        if !config.enabled {
+            tracing::info!("command-line control is off");
+            return write_discovery(&self.discovery_path, &Discovery::disabled(pid));
+        }
 
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let address = if config.allow_remote {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        let listener = TcpListener::bind((address, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let token = generate_token();
@@ -61,6 +89,8 @@ impl ControlService {
         let context = Arc::new(server::Context {
             token: token.clone(),
             port,
+            allow_browser: config.allow_browser,
+            allow_remote: config.allow_remote,
             dispatcher: Arc::new(methods::AppDispatcher::new(app.clone())),
         });
         server::spawn(listener, context, cancel.clone());
@@ -68,15 +98,20 @@ impl ControlService {
             cancel.cancel();
             return Err(error);
         }
-        *running = Some(cancel);
-        tracing::info!(port, "command-line control turned on");
+        tracing::info!(
+            port,
+            allow_browser = config.allow_browser,
+            allow_remote = config.allow_remote,
+            "command-line control is on"
+        );
+        *running = Some(Running { config, cancel });
         Ok(())
     }
 
     /// Stops the service and removes the discovery file. Called when the app exits.
     pub fn shutdown(&self) {
-        if let Some(cancel) = self.running.lock_unpoisoned().take() {
-            cancel.cancel();
+        if let Some(running) = self.running.lock_unpoisoned().take() {
+            running.cancel.cancel();
         }
         if let Err(error) = fs::remove_file(&self.discovery_path) {
             if error.kind() != std::io::ErrorKind::NotFound {

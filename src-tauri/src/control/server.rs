@@ -9,7 +9,11 @@ use colink_control::{ErrorBody, ErrorCode, ErrorResponse, API_PATH_PREFIX, MAX_R
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::Incoming,
-    header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN},
+    header::{
+        HeaderName, HeaderValue, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+        ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_MAX_AGE, AUTHORIZATION, CONTENT_TYPE, HOST,
+        ORIGIN, VARY,
+    },
     service::service_fn,
     HeaderMap, Method, Request, Response, StatusCode,
 };
@@ -42,7 +46,16 @@ pub(crate) trait Dispatch: Send + Sync + 'static {
 pub(crate) struct Context {
     pub token: String,
     pub port: u16,
+    /// Accept requests from web pages (they carry `Origin`) and answer CORS preflights.
+    pub allow_browser: bool,
+    /// Accept any `Host`, so other devices can call through this device's network address.
+    pub allow_remote: bool,
     pub dispatcher: Arc<dyn Dispatch>,
+}
+
+enum Reply {
+    Result(Value),
+    Preflight,
 }
 
 /// Accepts connections on `listener` until `cancel` fires. Cancelling also closes open
@@ -101,14 +114,38 @@ where
 }
 
 async fn handle(context: &Context, request: Request<Incoming>) -> Response<Full<Bytes>> {
-    match route(context, request).await {
-        Ok(result) => json_response(StatusCode::OK, &result),
+    let origin = request.headers().get(ORIGIN).cloned();
+    let mut response = match route(context, request).await {
+        Ok(Reply::Result(result)) => json_response(StatusCode::OK, &result),
+        Ok(Reply::Preflight) => preflight_response(),
         Err(error) => error_response(error),
+    };
+    if let (true, Some(origin)) = (context.allow_browser, origin) {
+        let headers = response.headers_mut();
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(VARY, HeaderValue::from_static("Origin"));
     }
+    response
 }
 
-async fn route(context: &Context, request: Request<Incoming>) -> Result<Value, ControlError> {
-    check_headers(request.headers(), context)?;
+async fn route(context: &Context, request: Request<Incoming>) -> Result<Reply, ControlError> {
+    let headers = request.headers();
+    if !context.allow_remote {
+        check_host(headers, context.port)?;
+    }
+    // Browsers attach Origin to cross-origin requests; command-line clients do not.
+    let from_browser = headers.contains_key(ORIGIN);
+    if from_browser && !context.allow_browser {
+        return Err(ControlError::new(
+            ErrorCode::Forbidden,
+            "requests from web pages are turned off in CoLink Desktop settings",
+        ));
+    }
+    // Preflights never carry credentials, so they are answered before the token check.
+    if from_browser && request.method() == Method::OPTIONS {
+        return Ok(Reply::Preflight);
+    }
+    check_token(headers, &context.token)?;
     if request.method() != Method::POST {
         return Err(ControlError::new(ErrorCode::BadRequest, "control calls must use POST"));
     }
@@ -135,32 +172,51 @@ async fn route(context: &Context, request: Request<Incoming>) -> Result<Value, C
     if !params.is_object() {
         return Err(ControlError::new(ErrorCode::BadRequest, "parameters must be a JSON object"));
     }
-    context.dispatcher.call(&method, params).await
+    context.dispatcher.call(&method, params).await.map(Reply::Result)
 }
 
-fn check_headers(headers: &HeaderMap, context: &Context) -> Result<(), ControlError> {
-    // Browsers attach Origin to cross-origin POSTs; nothing else talking to this service does.
-    if headers.contains_key(ORIGIN) {
-        return Err(ControlError::new(ErrorCode::Forbidden, "browser requests are not accepted"));
-    }
-    // A DNS-rebinding page reaches 127.0.0.1 under its own host name.
+/// A DNS-rebinding page reaches 127.0.0.1 under its own host name; other devices use
+/// this device's network address.
+fn check_host(headers: &HeaderMap, port: u16) -> Result<(), ControlError> {
     let host = headers.get(HOST).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let allowed = [
-        format!("127.0.0.1:{}", context.port),
-        format!("localhost:{}", context.port),
-    ];
-    if !allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(host)) {
-        return Err(ControlError::new(ErrorCode::Forbidden, "host must be the loopback address"));
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(host)) {
+        return Ok(());
     }
+    Err(ControlError::new(
+        ErrorCode::Forbidden,
+        "access through addresses other than 127.0.0.1 and localhost is turned off in CoLink Desktop settings",
+    ))
+}
+
+fn check_token(headers: &HeaderMap, token: &str) -> Result<(), ControlError> {
     let presented = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !constant_time_eq(presented.as_bytes(), context.token.as_bytes()) {
+    if !constant_time_eq(presented.as_bytes(), token.as_bytes()) {
         return Err(ControlError::new(ErrorCode::Unauthorized, "missing or invalid token"));
     }
     Ok(())
+}
+
+fn preflight_response() -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::new()));
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    let headers = response.headers_mut();
+    headers.insert(ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("POST"));
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Authorization, Content-Type"),
+    );
+    headers.insert(ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    // Chromium asks public pages for this before they may reach a loopback address.
+    headers.insert(
+        HeaderName::from_static("access-control-allow-private-network"),
+        HeaderValue::from_static("true"),
+    );
+    response
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -187,7 +243,7 @@ fn json_response<T: serde::Serialize>(status: StatusCode, body: &T) -> Response<
     *response.status_mut() = status;
     response
         .headers_mut()
-        .insert(CONTENT_TYPE, hyper::header::HeaderValue::from_static("application/json"));
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response
 }
 
@@ -214,14 +270,6 @@ mod tests {
         }
     }
 
-    fn context() -> Arc<Context> {
-        Arc::new(Context {
-            token: TOKEN.to_string(),
-            port: PORT,
-            dispatcher: Arc::new(Echo),
-        })
-    }
-
     struct Call {
         method: Method,
         path: &'static str,
@@ -229,6 +277,8 @@ mod tests {
         token: Option<&'static str>,
         origin: Option<&'static str>,
         body: Option<Vec<u8>>,
+        allow_browser: bool,
+        allow_remote: bool,
     }
 
     impl Call {
@@ -240,13 +290,28 @@ mod tests {
                 token: Some(TOKEN),
                 origin: None,
                 body: None,
+                allow_browser: false,
+                allow_remote: false,
             }
         }
     }
 
-    async fn send(call: Call) -> (StatusCode, Value) {
+    struct Reply {
+        status: StatusCode,
+        headers: HeaderMap,
+        body: Value,
+    }
+
+    async fn send(call: Call) -> Reply {
+        let context = Arc::new(Context {
+            token: TOKEN.to_string(),
+            port: PORT,
+            allow_browser: call.allow_browser,
+            allow_remote: call.allow_remote,
+            dispatcher: Arc::new(Echo),
+        });
         let (client, server) = tokio::io::duplex(4 * 1024 * 1024);
-        let serving = tokio::spawn(serve_connection(server, context()));
+        let serving = tokio::spawn(serve_connection(server, context));
         let (mut sender, connection) = http1::handshake(TokioIo::new(client)).await.unwrap();
         let connection = tokio::spawn(connection);
         let mut builder = Request::builder()
@@ -270,39 +335,46 @@ mod tests {
                 .unwrap(),
         };
         let status = response.status();
-        assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
+        let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         drop(sender);
         connection.await.unwrap().unwrap();
         serving.await.unwrap().unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            assert_eq!(headers[CONTENT_TYPE], "application/json");
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        Reply { status, headers, body }
     }
 
-    fn error_code(body: &Value) -> &str {
-        body["error"]["code"].as_str().unwrap()
+    fn error_code(reply: &Reply) -> &str {
+        reply.body["error"]["code"].as_str().unwrap()
     }
 
     #[tokio::test]
     async fn authorized_call_without_body_gets_empty_params() {
-        let (status, body) = send(Call::post("/v1/echo")).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"method": "echo", "params": {}}));
+        let reply = send(Call::post("/v1/echo")).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body, json!({"method": "echo", "params": {}}));
+        assert!(!reply.headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
     #[tokio::test]
     async fn authorized_call_passes_json_params() {
         let mut call = Call::post("/v1/echo");
         call.body = Some(br#"{"refresh":true}"#.to_vec());
-        let (status, body) = send(call).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["params"], json!({"refresh": true}));
+        let reply = send(call).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body["params"], json!({"refresh": true}));
     }
 
     #[tokio::test]
     async fn localhost_host_is_accepted() {
         let mut call = Call::post("/v1/echo");
         call.host = format!("localhost:{PORT}");
-        assert_eq!(send(call).await.0, StatusCode::OK);
+        assert_eq!(send(call).await.status, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -310,54 +382,131 @@ mod tests {
         for token in [None, Some("wrong-token"), Some("test-toke")] {
             let mut call = Call::post("/v1/echo");
             call.token = token;
-            let (status, body) = send(call).await;
-            assert_eq!(status, StatusCode::UNAUTHORIZED);
-            assert_eq!(error_code(&body), "unauthorized");
+            let reply = send(call).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(error_code(&reply), "unauthorized");
         }
     }
 
     #[tokio::test]
-    async fn browser_origin_is_forbidden_even_with_token() {
+    async fn browser_origin_is_forbidden_by_default_even_with_token() {
         let mut call = Call::post("/v1/echo");
         call.origin = Some("https://evil.example");
-        let (status, body) = send(call).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(error_code(&body), "forbidden");
+        let reply = send(call).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+        assert_eq!(error_code(&reply), "forbidden");
+        assert!(!reply.headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
     #[tokio::test]
-    async fn foreign_host_or_wrong_port_is_forbidden() {
-        for host in ["evil.example:41234".to_string(), "127.0.0.1:1".to_string(), String::new()] {
+    async fn browser_preflight_is_forbidden_by_default() {
+        let mut call = Call::post("/v1/echo");
+        call.method = Method::OPTIONS;
+        call.token = None;
+        call.origin = Some("https://app.example");
+        assert_eq!(send(call).await.status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn allowed_browser_gets_preflight_and_cors_headers() {
+        let mut preflight = Call::post("/v1/echo");
+        preflight.method = Method::OPTIONS;
+        preflight.token = None;
+        preflight.origin = Some("https://app.example");
+        preflight.allow_browser = true;
+        let reply = send(preflight).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT);
+        assert_eq!(reply.headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example");
+        assert_eq!(reply.headers[ACCESS_CONTROL_ALLOW_METHODS], "POST");
+        assert_eq!(reply.headers[ACCESS_CONTROL_ALLOW_HEADERS], "Authorization, Content-Type");
+        assert_eq!(reply.headers["access-control-allow-private-network"], "true");
+
+        let mut call = Call::post("/v1/echo");
+        call.origin = Some("https://app.example");
+        call.allow_browser = true;
+        let reply = send(call).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example");
+        assert_eq!(reply.headers[VARY], "Origin");
+    }
+
+    #[tokio::test]
+    async fn allowed_browser_still_needs_token_and_can_read_the_error() {
+        let mut call = Call::post("/v1/echo");
+        call.origin = Some("https://app.example");
+        call.allow_browser = true;
+        call.token = None;
+        let reply = send(call).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(reply.headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example");
+    }
+
+    #[tokio::test]
+    async fn allowed_browser_still_needs_loopback_host_unless_remote_is_allowed() {
+        let mut call = Call::post("/v1/echo");
+        call.origin = Some("http://rebind.example");
+        call.host = format!("rebind.example:{PORT}");
+        call.allow_browser = true;
+        assert_eq!(send(call).await.status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn foreign_host_or_wrong_port_is_forbidden_by_default() {
+        for host in ["192.168.1.20:41234".to_string(), "127.0.0.1:1".to_string(), String::new()] {
             let mut call = Call::post("/v1/echo");
             call.host = host;
-            let (status, body) = send(call).await;
-            assert_eq!(status, StatusCode::FORBIDDEN);
-            assert_eq!(error_code(&body), "forbidden");
+            let reply = send(call).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN);
+            assert_eq!(error_code(&reply), "forbidden");
         }
+    }
+
+    #[tokio::test]
+    async fn allowed_remote_accepts_any_host_but_still_needs_token() {
+        let mut call = Call::post("/v1/echo");
+        call.host = "192.168.1.20:41234".to_string();
+        call.allow_remote = true;
+        assert_eq!(send(call).await.status, StatusCode::OK);
+
+        let mut call = Call::post("/v1/echo");
+        call.host = "192.168.1.20:41234".to_string();
+        call.allow_remote = true;
+        call.token = Some("wrong");
+        assert_eq!(send(call).await.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn allowed_remote_does_not_allow_browsers() {
+        let mut call = Call::post("/v1/echo");
+        call.allow_remote = true;
+        call.origin = Some("https://app.example");
+        assert_eq!(send(call).await.status, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
     async fn checks_run_before_routing() {
         let mut call = Call::post("/v1/does-not-exist");
         call.token = None;
-        assert_eq!(send(call).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(send(call).await.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
     async fn non_post_is_bad_request() {
-        let mut call = Call::post("/v1/echo");
-        call.method = Method::GET;
-        let (status, body) = send(call).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(error_code(&body), "bad_request");
+        for method in [Method::GET, Method::OPTIONS] {
+            let mut call = Call::post("/v1/echo");
+            call.method = method;
+            let reply = send(call).await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error_code(&reply), "bad_request");
+        }
     }
 
     #[tokio::test]
     async fn unknown_paths_and_methods_are_not_found() {
         for path in ["/v1/", "/v2/echo", "/v1/echo/extra", "/v1/missing"] {
-            let (status, body) = send(Call::post(path)).await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-            assert_eq!(error_code(&body), "unknown_method");
+            let reply = send(Call::post(path)).await;
+            assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(error_code(&reply), "unknown_method");
         }
     }
 
@@ -366,9 +515,9 @@ mod tests {
         for body in [b"{".to_vec(), b"[1]".to_vec(), b"true".to_vec()] {
             let mut call = Call::post("/v1/echo");
             call.body = Some(body);
-            let (status, body) = send(call).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST);
-            assert_eq!(error_code(&body), "bad_request");
+            let reply = send(call).await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error_code(&reply), "bad_request");
         }
     }
 
@@ -379,16 +528,16 @@ mod tests {
         body.resize(MAX_REQUEST_BODY_BYTES + 16, b'a');
         body.extend_from_slice(b"\"}");
         call.body = Some(body);
-        let (status, body) = send(call).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(error_code(&body), "bad_request");
+        let reply = send(call).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error_code(&reply), "bad_request");
     }
 
     #[tokio::test]
     async fn dispatcher_errors_keep_code_and_message() {
-        let (status, body) = send(Call::post("/v1/fail")).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body, json!({"error": {"code": "failed", "message": "设备不在线"}}));
+        let reply = send(Call::post("/v1/fail")).await;
+        assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(reply.body, json!({"error": {"code": "failed", "message": "设备不在线"}}));
     }
 
     #[test]

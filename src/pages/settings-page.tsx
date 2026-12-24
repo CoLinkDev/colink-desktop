@@ -153,6 +153,8 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     developerEnabled: z.boolean(),
     recordTraffic: z.boolean(),
     cliControlEnabled: z.boolean(),
+    cliControlAllowBrowser: z.boolean(),
+    cliControlAllowRemote: z.boolean(),
     language: z.string().min(1),
   }), [t])
 
@@ -575,6 +577,22 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
                 tip={t('settings.cliControlTip')}
                 onChange={(v) => setForm((c) => ({ ...c, cliControlEnabled: v }))}
               />
+              {form.cliControlEnabled && (
+                <>
+                  <SwitchRow
+                    checked={form.cliControlAllowBrowser}
+                    label={t('settings.cliControlAllowBrowser')}
+                    tip={t('settings.cliControlAllowBrowserTip')}
+                    onChange={(v) => setForm((c) => ({ ...c, cliControlAllowBrowser: v }))}
+                  />
+                  <SwitchRow
+                    checked={form.cliControlAllowRemote}
+                    label={t('settings.cliControlAllowRemote')}
+                    tip={t('settings.cliControlAllowRemoteTip')}
+                    onChange={(v) => setForm((c) => ({ ...c, cliControlAllowRemote: v }))}
+                  />
+                </>
+              )}
             </Section>
 
             <Section description={t('nowPlaying.description')} title={t('nowPlaying.title')}>

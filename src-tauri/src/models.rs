@@ -37,6 +37,10 @@ pub struct AppSettings {
     pub record_traffic: bool,
     /// Lets the `colink` CLI control this app through the local control service.
     pub cli_control_enabled: bool,
+    /// Lets web pages call the control service.
+    pub cli_control_allow_browser: bool,
+    /// Lets other devices call the control service through this device's network address.
+    pub cli_control_allow_remote: bool,
     pub language: String,
 }
 
@@ -50,7 +54,9 @@ impl AppSettings {
             auto_accept_file_offers: true,
             developer_enabled: default_developer_enabled(),
             record_traffic: true,
-            cli_control_enabled: false,
+            cli_control_enabled: true,
+            cli_control_allow_browser: false,
+            cli_control_allow_remote: false,
             language: crate::i18n::default_language_code(),
         }
     }
