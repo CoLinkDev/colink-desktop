@@ -10,7 +10,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use super::server::{ControlError, Dispatch};
+use super::{
+    messaging,
+    server::{ControlError, Dispatch},
+};
 use crate::{error::AppError, models::DeviceInfo, service, state::AppState};
 
 pub(crate) struct AppDispatcher {
@@ -43,12 +46,31 @@ impl Dispatch for AppDispatcher {
                 } else {
                     service::list_devices(state).await
                 };
-                let local_id = state
-                    .database
-                    .load_device_identity()
-                    .map_err(|error| ControlError::new(ErrorCode::Failed, error.to_string()))?
-                    .map(|identity| identity.device_id);
+                let local_id = local_device_id(state)?;
                 respond(devices.map(|devices| other_devices(devices, local_id.as_deref())))
+            }
+            methods::MESSAGES_SEND => {
+                to_json(messaging::send_message(state, parse_params(params)?).await)
+            }
+            methods::MESSAGES_LIST => to_json(messaging::list_messages(state, parse_params(params)?)),
+            methods::TRANSFERS_SEND => {
+                to_json(messaging::send_transfer(state, parse_params(params)?).await)
+            }
+            methods::TRANSFERS_LIST => {
+                to_json(messaging::list_transfers(state, parse_params(params)?))
+            }
+            methods::TRANSFERS_GET => to_json(messaging::get_transfer(state, parse_params(params)?)),
+            methods::TRANSFERS_CANCEL => {
+                messaging::cancel_transfer(state, parse_params(params)?)?;
+                Ok(empty())
+            }
+            methods::OFFERS_LIST => {
+                parse_params::<NoParams>(params)?;
+                to_json(Ok(messaging::list_offers(state)))
+            }
+            methods::OFFERS_RESPOND => {
+                messaging::respond_offer(state, parse_params(params)?).await?;
+                Ok(empty())
             }
             _ => Err(ControlError::new(
                 ErrorCode::UnknownMethod,
@@ -69,9 +91,80 @@ fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, ControlError> {
 }
 
 fn respond<T: Serialize>(result: Result<T, AppError>) -> Result<Value, ControlError> {
-    let value = result.map_err(|error| ControlError::new(ErrorCode::Failed, error.to_string()))?;
-    serde_json::to_value(value)
+    to_json(result.map_err(failed))
+}
+
+fn to_json<T: Serialize>(result: Result<T, ControlError>) -> Result<Value, ControlError> {
+    serde_json::to_value(result?)
         .map_err(|error| ControlError::new(ErrorCode::Failed, error.to_string()))
+}
+
+fn empty() -> Value {
+    Value::Object(Default::default())
+}
+
+/// An app error becomes `failed` with the app's message, localized to its language.
+pub(super) fn failed(error: AppError) -> ControlError {
+    ControlError::new(ErrorCode::Failed, error.to_string())
+}
+
+fn local_device_id(state: &AppState) -> Result<Option<String>, ControlError> {
+    Ok(state
+        .database
+        .load_device_identity()
+        .map_err(failed)?
+        .map(|identity| identity.device_id))
+}
+
+/// Finds another device of the account by id or name, without contacting the network.
+pub(super) fn resolve_device(state: &AppState, query: &str) -> Result<DeviceInfo, ControlError> {
+    let local_id = local_device_id(state)?;
+    let devices = state.database.load_cached_devices().map_err(failed)?;
+    pick_device(devices, query, local_id.as_deref())
+}
+
+/// Matches the id, then the exact name, then the name ignoring case. A name that several
+/// devices share is an error that lists their ids.
+fn pick_device(
+    devices: Vec<DeviceInfo>,
+    query: &str,
+    local_id: Option<&str>,
+) -> Result<DeviceInfo, ControlError> {
+    let query = query.trim();
+    let devices: Vec<_> = devices
+        .into_iter()
+        .filter(|device| Some(device.device_id.as_str()) != local_id)
+        .collect();
+    if let Some(device) = devices.iter().find(|device| device.device_id == query) {
+        return Ok(device.clone());
+    }
+    let exact: Vec<_> = devices.iter().filter(|device| device.name == query).collect();
+    let matches = if exact.is_empty() {
+        devices
+            .iter()
+            .filter(|device| device.name.to_lowercase() == query.to_lowercase())
+            .collect()
+    } else {
+        exact
+    };
+    match matches.as_slice() {
+        [device] => Ok((*device).clone()),
+        [] => Err(ControlError::new(
+            ErrorCode::NotFound,
+            format!("no device named `{query}`; run `colink devices` to see the names"),
+        )),
+        several => Err(ControlError::new(
+            ErrorCode::BadRequest,
+            format!(
+                "several devices are named `{query}`; use one of their ids: {}",
+                several
+                    .iter()
+                    .map(|device| device.device_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+    }
 }
 
 /// Read-only: unlike the app's bootstrap, it neither creates the device identity nor
@@ -185,6 +278,38 @@ mod tests {
         let ids = |devices: Vec<Device>| devices.into_iter().map(|d| d.id).collect::<Vec<_>>();
         assert_eq!(ids(other_devices(vec![local.clone(), info("verified")], Some("self"))), ["peer-1"]);
         assert_eq!(ids(other_devices(vec![local, info("verified")], None)), ["self", "peer-1"]);
+    }
+
+    fn named(id: &str, name: &str) -> DeviceInfo {
+        let mut device = info("verified");
+        device.device_id = id.to_string();
+        device.name = name.to_string();
+        device
+    }
+
+    #[test]
+    fn pick_device_matches_id_then_exact_name_then_any_case() {
+        let devices = || {
+            vec![
+                named("self", "Desk"),
+                named("a", "MacBook"),
+                named("b", "macbook"),
+                named("c", "Pad"),
+                named("d", "Phone"),
+                named("e", "Phone"),
+            ]
+        };
+        let pick = |query| pick_device(devices(), query, Some("self"));
+        assert_eq!(pick("c").unwrap().device_id, "c");
+        assert_eq!(pick("MacBook").unwrap().device_id, "a");
+        assert_eq!(pick("macbook").unwrap().device_id, "b");
+        assert_eq!(pick(" PAD ").unwrap().device_id, "c");
+        let ambiguous = pick("Phone").unwrap_err();
+        assert_eq!(ambiguous.code, ErrorCode::BadRequest);
+        assert!(ambiguous.message.contains("d, e"), "{}", ambiguous.message);
+        assert_eq!(pick("Desk").unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(pick("self").unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(pick("Nothing").unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]

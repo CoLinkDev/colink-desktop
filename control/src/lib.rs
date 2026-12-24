@@ -34,7 +34,35 @@ pub mod methods {
     pub const STATUS: &str = "status";
     /// Params: [`crate::DevicesListParams`]. Result: `Vec<`[`crate::Device`]`>`.
     pub const DEVICES_LIST: &str = "devices.list";
+    /// Params: [`crate::MessagesSendParams`]. Result: [`crate::Message`].
+    pub const MESSAGES_SEND: &str = "messages.send";
+    /// Params: [`crate::MessagesListParams`]. Result: `Vec<`[`crate::Message`]`>`, oldest first.
+    pub const MESSAGES_LIST: &str = "messages.list";
+    /// Params: [`crate::TransfersSendParams`]. Result: `Vec<`[`crate::Transfer`]`>`.
+    pub const TRANSFERS_SEND: &str = "transfers.send";
+    /// Params: [`crate::TransfersListParams`]. Result: `Vec<`[`crate::Transfer`]`>`, newest first.
+    pub const TRANSFERS_LIST: &str = "transfers.list";
+    /// Params: [`crate::IdParams`]. Result: [`crate::Transfer`].
+    pub const TRANSFERS_GET: &str = "transfers.get";
+    /// Params: [`crate::IdParams`]. Result: empty object.
+    pub const TRANSFERS_CANCEL: &str = "transfers.cancel";
+    /// Params: none. Result: `Vec<`[`crate::Offer`]`>`.
+    pub const OFFERS_LIST: &str = "offers.list";
+    /// Params: [`crate::OffersRespondParams`]. Result: empty object.
+    pub const OFFERS_RESPOND: &str = "offers.respond";
 }
+
+/// Transfer statuses after which a transfer no longer changes.
+pub const TERMINAL_TRANSFER_STATUSES: &[&str] =
+    &["completed", "partial", "unconfirmed", "rejected", "failed", "cancelled"];
+
+pub fn is_terminal_transfer_status(status: &str) -> bool {
+    TERMINAL_TRANSFER_STATUSES.contains(&status)
+}
+
+/// Default and largest `limit` of list methods.
+pub const DEFAULT_LIST_LIMIT: u32 = 50;
+pub const MAX_LIST_LIMIT: u32 = 500;
 
 /// Contents of the discovery file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,8 +109,11 @@ pub enum ErrorCode {
     /// The request came from a browser page or used a host name other than loopback.
     Forbidden,
     UnknownMethod,
-    /// The request is malformed or its parameters are invalid.
+    /// The request is malformed or its parameters are invalid, including an ambiguous
+    /// device name.
     BadRequest,
+    /// The device, transfer, or offer named in the parameters does not exist.
+    NotFound,
     /// The app understood the call, but the operation failed.
     Failed,
 }
@@ -92,7 +123,7 @@ impl ErrorCode {
         match self {
             Self::Unauthorized => 401,
             Self::Forbidden => 403,
-            Self::UnknownMethod => 404,
+            Self::UnknownMethod | Self::NotFound => 404,
             Self::BadRequest => 400,
             Self::Failed => 500,
         }
@@ -188,6 +219,123 @@ pub struct Device {
     pub verified: bool,
 }
 
+/// A device is named by its id or its name. Names are matched exactly, then ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessagesSendParams {
+    pub device: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessagesListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Only messages created after this time, in Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// The newest this many messages. Defaults to [`DEFAULT_LIST_LIMIT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransfersSendParams {
+    pub device: String,
+    /// Absolute paths on the computer that runs CoLink Desktop. Several files, or folders,
+    /// go as one transfer when the peer supports it.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransfersListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The most recently updated this many transfers. Defaults to [`DEFAULT_LIST_LIMIT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OffersRespondParams {
+    pub id: String,
+    pub accept: bool,
+    /// Folder to save into, on the computer that runs CoLink Desktop. Defaults to the
+    /// receive folder in the app's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub device_id: String,
+    /// Name of the device, when the app knows it.
+    pub device_name: Option<String>,
+    /// `inbound` or `outbound`.
+    pub direction: String,
+    pub text: String,
+    pub route: String,
+    /// Unix milliseconds.
+    pub created_at: i64,
+    /// Unix milliseconds at which the peer confirmed receipt, for outbound messages.
+    pub delivered_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transfer {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: Option<String>,
+    /// `inbound` or `outbound`.
+    pub direction: String,
+    /// File name, or the first item's name when several items go together.
+    pub name: String,
+    /// Total bytes.
+    pub size: i64,
+    pub transferred_bytes: i64,
+    /// See [`TERMINAL_TRANSFER_STATUSES`] for the final ones.
+    pub status: String,
+    pub route: String,
+    pub error: Option<String>,
+    /// Where a received transfer was saved.
+    pub path: Option<String>,
+    pub item_count: i64,
+    pub file_count: i64,
+    pub dir_count: i64,
+    /// Unix milliseconds.
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub name: String,
+    pub size: i64,
+    pub item_count: i64,
+    pub file_count: i64,
+    pub dir_count: i64,
+    /// `transfer` for files sent by the peer, `filesystemDownload` for a download this
+    /// device started from the peer's files.
+    pub purpose: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +372,8 @@ mod tests {
         assert_eq!(ErrorCode::Unauthorized.http_status(), 401);
         assert_eq!(ErrorCode::Forbidden.http_status(), 403);
         assert_eq!(ErrorCode::UnknownMethod.http_status(), 404);
+        assert_eq!(ErrorCode::NotFound.http_status(), 404);
+        assert_eq!(serde_json::to_value(ErrorCode::NotFound).unwrap(), "not_found");
         assert_eq!(ErrorCode::BadRequest.http_status(), 400);
         assert_eq!(ErrorCode::Failed.http_status(), 500);
     }
@@ -254,5 +404,26 @@ mod tests {
         assert_eq!(value["type"], "macos");
         assert_eq!(value["activeRoute"], "lan");
         assert!(value.get("deviceType").is_none());
+    }
+
+    #[test]
+    fn list_params_omit_unset_fields_and_reject_unknown_ones() {
+        assert_eq!(serde_json::to_value(MessagesListParams::default()).unwrap(), json!({}));
+        assert_eq!(
+            serde_json::from_value::<MessagesListParams>(json!({"device": "Pad", "since": 5, "limit": 10})).unwrap(),
+            MessagesListParams { device: Some("Pad".into()), since: Some(5), limit: Some(10) }
+        );
+        assert!(serde_json::from_value::<TransfersListParams>(json!({"devices": "Pad"})).is_err());
+        assert!(serde_json::from_value::<OffersRespondParams>(json!({"id": "x"})).is_err());
+    }
+
+    #[test]
+    fn terminal_statuses_are_the_final_ones() {
+        for status in ["completed", "partial", "unconfirmed", "rejected", "failed", "cancelled"] {
+            assert!(is_terminal_transfer_status(status), "{status}");
+        }
+        for status in ["offered", "pending", "waiting", "sending", "receiving", "transferring", "serving", "publishing"] {
+            assert!(!is_terminal_transfer_status(status), "{status}");
+        }
     }
 }

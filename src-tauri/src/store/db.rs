@@ -669,6 +669,47 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// The newest `limit` messages, optionally of one device and after `since` (Unix
+    /// milliseconds), returned oldest first.
+    pub fn load_recent_messages(
+        &self,
+        device_id: Option<&str>,
+        since: Option<i64>,
+        limit: usize,
+    ) -> AppResult<Vec<TextMessageRecord>> {
+        let connection = self.open()?;
+        let mut statement = connection.prepare(
+            "
+            SELECT
+                message_id,
+                device_id,
+                direction,
+                text,
+                route,
+                created_at,
+                delivered_at
+            FROM messages
+            WHERE (?1 IS NULL OR device_id = ?1) AND (?2 IS NULL OR created_at > ?2)
+            ORDER BY created_at DESC
+            LIMIT ?3
+            ",
+        )?;
+        let rows = statement.query_map(params![device_id, since, limit as i64], |row| {
+            Ok(TextMessageRecord {
+                message_id: row.get(0)?,
+                device_id: row.get(1)?,
+                direction: row.get(2)?,
+                text: row.get(3)?,
+                route: row.get(4)?,
+                created_at: row.get(5)?,
+                delivered_at: row.get(6)?,
+            })
+        })?;
+        let mut messages = rows.collect::<Result<Vec<_>, _>>()?;
+        messages.reverse();
+        Ok(messages)
+    }
+
     pub fn save_message(&self, message: &TextMessageRecord) -> AppResult<()> {
         let connection = self.open()?;
         connection.execute(
@@ -788,6 +829,48 @@ impl Database {
 
         let rows = statement.query_map(params![limit as i64], map_file_transfer_row)?;
 
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// The `limit` most recently updated transfers, optionally of one device.
+    pub fn load_recent_transfers(
+        &self,
+        device_id: Option<&str>,
+        limit: usize,
+    ) -> AppResult<Vec<FileTransferRecord>> {
+        let connection = self.open()?;
+        let mut statement = connection.prepare(
+            "
+            SELECT
+                file_id,
+                device_id,
+                direction,
+                file_name,
+                file_size,
+                transferred_bytes,
+                total_chunks,
+                status,
+                checksum,
+                route,
+                temp_path,
+                final_path,
+                error,
+                protocol,
+                item_count,
+                retry_count,
+                result_json,
+                created_at,
+                updated_at,
+                file_count,
+                dir_count,
+                top_level_names
+            FROM file_transfers
+            WHERE ?1 IS NULL OR device_id = ?1
+            ORDER BY updated_at DESC
+            LIMIT ?2
+            ",
+        )?;
+        let rows = statement.query_map(params![device_id, limit as i64], map_file_transfer_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -3069,6 +3152,75 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("load raw settings")
+    }
+
+    #[test]
+    fn recent_messages_are_the_newest_filtered_and_oldest_first() {
+        let path = temp_db_path();
+        let database = Database::new(path.clone());
+        database.initialize().expect("init");
+        for (index, device) in ["a", "b", "a", "a", "b"].iter().enumerate() {
+            database
+                .save_message(&TextMessageRecord {
+                    message_id: format!("m{index}"),
+                    device_id: device.to_string(),
+                    direction: "inbound".to_string(),
+                    text: format!("text {index}"),
+                    route: "lan".to_string(),
+                    created_at: 1_000 + index as i64,
+                    delivered_at: None,
+                })
+                .expect("save message");
+        }
+        let ids = |messages: Vec<TextMessageRecord>| {
+            messages.into_iter().map(|message| message.message_id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(database.load_recent_messages(None, None, 3).unwrap()), ["m2", "m3", "m4"]);
+        assert_eq!(ids(database.load_recent_messages(Some("a"), None, 10).unwrap()), ["m0", "m2", "m3"]);
+        assert_eq!(ids(database.load_recent_messages(Some("a"), Some(1_002), 10).unwrap()), ["m3"]);
+        assert!(database.load_recent_messages(Some("c"), None, 10).unwrap().is_empty());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recent_transfers_are_newest_first_and_filtered_by_device() {
+        let path = temp_db_path();
+        let database = Database::new(path.clone());
+        database.initialize().expect("init");
+        for (index, device) in ["a", "b", "a"].iter().enumerate() {
+            database
+                .save_transfer(&FileTransferRecord {
+                    file_id: format!("f{index}"),
+                    device_id: device.to_string(),
+                    direction: "outbound".to_string(),
+                    file_name: "a.txt".to_string(),
+                    file_size: 12,
+                    transferred_bytes: 12,
+                    total_chunks: 1,
+                    status: "completed".to_string(),
+                    checksum: "sha256:test".to_string(),
+                    route: "lan".to_string(),
+                    temp_path: None,
+                    final_path: None,
+                    error: None,
+                    protocol: "v3".to_string(),
+                    item_count: 1,
+                    file_count: 1,
+                    dir_count: 0,
+                    top_level_names: Vec::new(),
+                    retry_count: 0,
+                    result_json: None,
+                    created_at: 1,
+                    updated_at: 10 + index as i64,
+                })
+                .expect("save transfer");
+        }
+        let ids = |transfers: Vec<FileTransferRecord>| {
+            transfers.into_iter().map(|transfer| transfer.file_id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(database.load_recent_transfers(None, 2).unwrap()), ["f2", "f1"]);
+        assert_eq!(ids(database.load_recent_transfers(Some("a"), 10).unwrap()), ["f2", "f0"]);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
