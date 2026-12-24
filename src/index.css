@@ -279,6 +279,25 @@
   animation: select-out-up 90ms var(--ease-in) forwards;
 }
 
+@keyframes devmenu-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes devmenu-out {
+  to { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
+
+.animate-devmenu-in {
+  transform-origin: top right;
+  animation: devmenu-in 160ms var(--ease-out);
+}
+
+.animate-devmenu-out {
+  transform-origin: top right;
+  animation: devmenu-out 100ms var(--ease-in) forwards;
+}
+
 .colink-select-scroll {
   scrollbar-width: thin;
   scrollbar-color: hsl(var(--border-strong)) transparent;

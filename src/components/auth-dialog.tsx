@@ -268,6 +268,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
                   ? 'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out)]'
                   : 'grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out)]'
               }
+              inert={!showServerEditor}
             >
               <div className="overflow-hidden">
                 <div className="flex items-center gap-2 pt-2">

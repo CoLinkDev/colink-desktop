@@ -36,7 +36,7 @@ import type { DeviceInfo } from '../lib/types'
 import { cn } from '../lib/utils'
 import { AuthDialog } from './auth-dialog'
 import { DestinationDeviceDialog } from './destination-device-dialog'
-import { DeveloperActivePopup } from './developer-active-popup'
+import { DeveloperHeaderMenu } from './developer-header-menu'
 import { DeviceOverflowMenu } from './device-actions'
 import { sortDevices } from './device-sidebar'
 import { FileOfferDialog } from './file-offer-dialog'
@@ -565,6 +565,7 @@ export function AppLayout({ children }: PropsWithChildren) {
 
             <div className="flex shrink-0 items-center gap-2">
               {headerActions}
+              <DeveloperHeaderMenu />
             </div>
           </header>
 
@@ -647,8 +648,6 @@ export function AppLayout({ children }: PropsWithChildren) {
           </div>
         </div>
       </div>
-
-      <DeveloperActivePopup />
 
       <Dialog
         className="w-[384px] px-5 pb-4 pt-5"
