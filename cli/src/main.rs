@@ -34,6 +34,8 @@ CoLink Desktop must be running with \"Allow command-line control\" turned on in 
 Devices are named by id or by name, as `colink devices` shows them.
 Remote file (`fs`) commands operate on the other device's filesystem; local paths refer to
 the computer running CoLink Desktop.
+`login` and `register` are accepted only from this computer; pass `--password-stdin` or
+use an interactive terminal. `cliControl*` settings are read-only from the CLI.
 
 Exit codes:
   0  success
