@@ -32,6 +32,7 @@ export interface PropertyRowProps {
   mono?: boolean
   copyable?: boolean
   copyValue?: string
+  layout?: 'inline' | 'stacked'
   className?: string
 }
 
@@ -41,6 +42,7 @@ export function PropertyRow({
   mono = false,
   copyable = false,
   copyValue,
+  layout = 'inline',
   className,
 }: PropertyRowProps) {
   const { t } = useTranslation()
@@ -48,14 +50,17 @@ export function PropertyRow({
 
   function handleCopy() {
     if (!resolvedCopyText) return
-    void navigator.clipboard.writeText(resolvedCopyText)
-    toast.success(t('common.copied'))
+    void navigator.clipboard.writeText(resolvedCopyText).then(
+      () => toast.success(t('common.copied')),
+      () => toast.error(t('common.requestFailed')),
+    )
   }
 
   return (
     <div
       className={cn(
-        "group/prow relative grid gap-1 px-[14px] py-[10px] before:absolute before:inset-x-[14px] before:top-0 before:h-px before:bg-[hsl(var(--border))] before:content-[''] first:before:hidden sm:grid-cols-[132px_minmax(0,1fr)] sm:items-start sm:gap-3",
+        "group/prow relative grid gap-1 px-[14px] py-[10px] before:absolute before:inset-x-[14px] before:top-0 before:h-px before:bg-[hsl(var(--border))] before:content-[''] first:before:hidden",
+        layout === 'inline' && 'sm:grid-cols-[132px_minmax(0,1fr)] sm:items-start sm:gap-3',
         className,
       )}
     >

@@ -3,13 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Copy, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from './confirm-dialog'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
 import { Input } from './ui/input'
+import { PropertyGroup, PropertyRow } from './ui/property-list'
 import { Select } from './ui/select'
 import { useAppState } from '../hooks/use-app-state'
 import { clearTrafficEvents, exportTrafficEvents, listTrafficEvents } from '../lib/api'
@@ -514,7 +515,7 @@ function TrafficDetail({ event, deviceName, onClose }: { event: TrafficEvent; de
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text).then(() => toast.success(t('developerPage.copied')), () => toast.error(t('common.requestFailed')))
   }
-  const fields: [string, string, boolean?][] = [
+  const fields: [string, string, boolean?, boolean?][] = [
     [t('developerPage.colTime'), new Date(event.createdAt).toLocaleString()],
     [t('developerPage.colDirection'), t(event.direction === 'out' ? 'developerPage.dirOut' : 'developerPage.dirIn')],
     [t('developerPage.colTransport'), t(`developerPage.cat_${event.category}`, { defaultValue: event.category })],
@@ -522,7 +523,7 @@ function TrafficDetail({ event, deviceName, onClose }: { event: TrafficEvent; de
     [t('developerPage.colDevice'), event.peerDeviceId ? `${deviceName} (${event.peerDeviceId})` : '—'],
     [t('developerPage.fieldRoute'), event.route ? routeLabel(event.route, t) : '—'],
     [t('developerPage.colKind'), event.kind, true],
-    [t('developerPage.colStatus'), event.isError ? `${statusLabel(event.status, t)} · ${errorReason(event, t)}` : statusLabel(event.status, t)],
+    [t('developerPage.colStatus'), event.isError ? `${statusLabel(event.status, t)} · ${errorReason(event, t)}` : statusLabel(event.status, t), false, event.isError],
     [t('developerPage.colSize'), `${formatBytes(event.sizeBytes)} (${event.sizeBytes} B)`],
     [t('developerPage.colDuration'), formatDuration(event.durationMs)],
     [t('developerPage.fieldAttempt'), event.attempt == null ? '—' : String(event.attempt)],
@@ -539,23 +540,26 @@ function TrafficDetail({ event, deviceName, onClose }: { event: TrafficEvent; de
         </div>
       </div>
       <div className="flex-1 overflow-auto px-5 py-4 text-[12px]">
-        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2">
-          {fields.map(([label, value, mono]) => (
-            <div className="contents" key={label}>
-              <dt className="text-[hsl(var(--muted))]">{label}</dt>
-              <dd className={`break-all ${mono ? 'font-mono' : ''}`}>{value}</dd>
-            </div>
+        <PropertyGroup>
+          {fields.map(([label, value, mono, danger]) => (
+            <PropertyRow
+              key={label}
+              label={label}
+              mono={mono}
+              value={danger ? <span className="text-[hsl(var(--danger))]">{value}</span> : value}
+            />
           ))}
-          {[[t('developerPage.fieldSession'), event.sessionId], [t('developerPage.fieldCorrelation'), event.correlationId]].map(([label, value]) => value && (
-            <div className="contents" key={label}>
-              <dt className="text-[hsl(var(--muted))]">{label}</dt>
-              <dd className="flex items-start gap-2 break-all font-mono">
-                <span className="flex-1">{value}</span>
-                <button className="text-[11px] text-[hsl(var(--muted))] hover:text-[hsl(var(--text))]" onClick={() => copy(value)} type="button">{t('common.copy')}</button>
-              </dd>
-            </div>
-          ))}
-        </dl>
+        </PropertyGroup>
+        {(event.sessionId || event.correlationId) && (
+          <PropertyGroup className="mt-4">
+            {event.sessionId && (
+              <PropertyRow copyable label={t('developerPage.fieldSession')} mono value={event.sessionId} />
+            )}
+            {event.correlationId && (
+              <PropertyRow copyable label={t('developerPage.fieldCorrelation')} mono value={event.correlationId} />
+            )}
+          </PropertyGroup>
+        )}
         {parsedDetail.requestHeaders && (
           <HeaderBlock headers={parsedDetail.requestHeaders} label={t('developerPage.fieldRequestHeaders')} onCopy={copy} />
         )}
@@ -585,22 +589,30 @@ function HeaderBlock({ headers, label, onCopy }: { headers: Record<string, strin
   const entries = Object.entries(headers)
   const rawText = entries.map(([k, v]) => `${k}: ${v}`).join('\n')
   return (
-    <details className="mt-4" open>
-      <summary className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[hsl(var(--muted))]">
-        <span>{label} ({entries.length})</span>
+    <details className="group mt-4 overflow-hidden rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)]" open>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--muted))] select-none [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-open:rotate-90" strokeWidth={1.75} />
+          <span className="truncate">{label} ({entries.length})</span>
+        </span>
         <button
-          className="text-[11px] font-normal text-[hsl(var(--muted))] hover:text-[hsl(var(--text))]"
+          aria-label={t('common.copy')}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
           onClick={(e) => { e.preventDefault(); onCopy(rawText) }}
+          title={t('common.copy')}
           type="button"
         >
-          {t('common.copy')}
+          <Copy className="h-3.5 w-3.5" strokeWidth={1.65} />
         </button>
       </summary>
-      <dl className="mt-2 max-h-64 space-y-1.5 overflow-auto rounded-md bg-[hsl(var(--panel-2))] p-3 font-mono text-[11px]">
+      <dl className="max-h-64 overflow-auto border-t border-[hsl(var(--border))] font-mono text-[11.5px] leading-[18px]">
         {entries.length === 0 ? (
-          <div className="text-[hsl(var(--muted))]">—</div>
+          <div className="px-3 py-1.5 text-[hsl(var(--muted))]">—</div>
         ) : entries.map(([name, value]) => (
-          <div className="grid grid-cols-[minmax(110px,38%)_1fr] gap-x-3" key={name}>
+          <div
+            className="relative grid grid-cols-[minmax(110px,38%)_1fr] gap-x-3 px-3 py-1.5 before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-[hsl(var(--border))] before:content-[''] first:before:hidden"
+            key={name}
+          >
             <dt className="break-all text-[hsl(var(--muted))]">{name}</dt>
             <dd className="break-all text-[hsl(var(--text))]">{value}</dd>
           </div>
@@ -615,18 +627,23 @@ function JsonBlock({ label, text, onCopy }: { label: string; text: string; onCop
   let pretty = text
   try { pretty = JSON.stringify(JSON.parse(text), null, 2) } catch { /* not JSON: show as is */ }
   return (
-    <details className="mt-4" open>
-      <summary className="flex cursor-pointer items-center justify-between text-[11px] font-medium text-[hsl(var(--muted))]">
-        <span>{label}</span>
+    <details className="group mt-4 overflow-hidden rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2)/0.5)]" open>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-1.5 text-[12px] font-medium text-[hsl(var(--muted))] select-none [&::-webkit-details-marker]:hidden">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-open:rotate-90" strokeWidth={1.75} />
+          <span className="truncate">{label}</span>
+        </span>
         <button
-          className="text-[11px] font-normal text-[hsl(var(--muted))] hover:text-[hsl(var(--text))]"
+          aria-label={t('common.copy')}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]"
           onClick={(e) => { e.preventDefault(); onCopy(pretty) }}
+          title={t('common.copy')}
           type="button"
         >
-          {t('common.copy')}
+          <Copy className="h-3.5 w-3.5" strokeWidth={1.65} />
         </button>
       </summary>
-      <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[hsl(var(--panel-2))] p-3 font-mono text-[11px]">{pretty}</pre>
+      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all border-t border-[hsl(var(--border))] p-3 font-mono text-[11.5px] leading-[18px]">{pretty}</pre>
     </details>
   )
 }

@@ -18,6 +18,7 @@ import { isReleaseBuild } from '../lib/app-meta'
 import type { CameraEntry, CameraMode, CameraResolution, RemoteCameraSupport } from '../lib/types'
 import { cn } from '../lib/utils'
 import { Button } from '../components/ui/button'
+import { PropertyGroup, PropertyRow } from '../components/ui/property-list'
 import { Select } from '../components/ui/select'
 
 interface CameraEvent {
@@ -1295,38 +1296,56 @@ function CameraInfoPanel({ stats }: { stats: CameraDebugSnapshot | null }) {
   const { t } = useTranslation()
   const value = stats
   return (
-    <section>
-      <h3 className="mb-2.5 text-[13px] font-semibold text-[hsl(var(--text))]">{t('camera.infoTitle')}</h3>
-      <dl>
-        <CameraDebugRow
-          label={t('camera.debugSession')}
-          value={value ? t('camera.infoSessionValue', { session: value.sessionId.slice(0, 8), seconds: value.elapsedSeconds.toFixed(0) }) : t('camera.debugUnknown')}
-        />
-        <CameraDebugRow
-          label={t('camera.debugStream')}
-          value={value ? t('camera.infoStreamValue', { codec: value.codec, transport: value.transport, width: value.width, height: value.height, fps: value.fps }) : t('camera.debugUnknown')}
-        />
-        <CameraDebugRow
-          label={t('camera.debugReceive')}
-          value={value ? t('camera.infoReceiveValue', { fps: value.receiveFps.toFixed(1), kbps: Math.round(value.receiveKbps), bytes: value.lastFrameBytes }) : t('camera.debugUnknown')}
-        />
-        <CameraDebugRow
-          label={t('camera.debugDecoder')}
-          value={
-            value
+    <PropertyGroup title={t('camera.infoTitle')}>
+      <PropertyRow
+        label={t('camera.debugSession')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value ? t('camera.infoSessionValue', { session: value.sessionId.slice(0, 8), seconds: value.elapsedSeconds.toFixed(0) }) : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+      <PropertyRow
+        label={t('camera.debugStream')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value ? t('camera.infoStreamValue', { codec: value.codec, transport: value.transport, width: value.width, height: value.height, fps: value.fps }) : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+      <PropertyRow
+        label={t('camera.debugReceive')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value ? t('camera.infoReceiveValue', { fps: value.receiveFps.toFixed(1), kbps: Math.round(value.receiveKbps), bytes: value.lastFrameBytes }) : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+      <PropertyRow
+        label={t('camera.debugDecoder')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value
               ? t('camera.infoDecoderValue', {
                 decodeFps: value.decodeFps.toFixed(1),
                 renderFps: value.renderFps.toFixed(1),
                 queue: value.decodeQueue,
                 sync: t(value.waitingForKeyframe ? 'camera.debugWaitingKeyframe' : 'camera.debugSynced'),
               })
-              : t('camera.debugUnknown')
-          }
-        />
-        <CameraDebugRow
-          label={t('camera.debugIntegrity')}
-          value={
-            value
+              : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+      <PropertyRow
+        label={t('camera.debugIntegrity')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value
               ? t('camera.infoIntegrityValue', {
                 gaps: value.sequenceGaps,
                 missing: value.missingFrames,
@@ -1334,33 +1353,27 @@ function CameraInfoPanel({ stats }: { stats: CameraDebugSnapshot | null }) {
                 renderDrops: value.renderDrops,
                 errors: value.decodeErrors,
               })
-              : t('camera.debugUnknown')
-          }
-        />
-        <CameraDebugRow
-          label={t('camera.debugFrame')}
-          value={
-            value
+              : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+      <PropertyRow
+        label={t('camera.debugFrame')}
+        layout="stacked"
+        value={
+          <span className="tabular-nums">
+            {value
               ? t('camera.infoFrameValue', {
                 sequence: value.lastSequence ?? '-',
                 keyframes: value.keyframes,
                 drift: Math.round(value.delayDriftMs),
                 nalTypes: value.lastNalTypes || '-',
               })
-              : t('camera.debugUnknown')
-          }
-        />
-      </dl>
-    </section>
-  )
-}
-
-function CameraDebugRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="border-t border-[hsl(var(--border))] py-2">
-      <dt className="text-[12px] text-[hsl(var(--muted))]">{label}</dt>
-      <dd className="break-all font-mono text-[12.5px] leading-snug text-[hsl(var(--text))]">{value}</dd>
-    </div>
+              : t('camera.debugUnknown')}
+          </span>
+        }
+      />
+    </PropertyGroup>
   )
 }
 
