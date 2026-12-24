@@ -62,3 +62,13 @@ Git tag is the version source of truth. CI rewrites version fields in `src-tauri
 
 - **No raw error leakage**: Do not expose raw backend English messages, HTTP status codes (e.g. 404/500), or raw system network errors to end users. All user-facing errors must be localized via `i18n.ts`. For uncovered unknown errors, use a friendly generic message (e.g. "Request failed. Please try again later.") as the fallback.
 - **Unified prompt style**: For regular operation failures, select the prompt type based on the corresponding UI logic. Toast notifications in the lower-right corner are commonly used.
+
+# UI Copy
+
+- **Tone**: Formal, concise, neutral written language. Prefer plain statements. No colloquialisms, interjections, exclamation marks, or emoji.
+- **Brevity**: Keep copy short. Say each thing once; cut words, clauses, and explanations that add no information.
+- **Address**: zh-CN and zh-TW copy does not address the user (no 你, 您, 我们). Other languages use one register consistently: German uses *Sie*, Spanish uses *usted*, Japanese uses です/ます.
+- **Actions**: Buttons and menu items use a verb or verb + object (e.g. 保存, 发送文件, 选择显示器).
+- **Errors and empty states**: Say what happened and, where possible, what to do next. See *Error Prompts & Fallback Specifications* for localization and fallback rules.
+- **Terminology**: One concept uses one term per language. Reuse terms already in `src/i18n.ts` before introducing new ones. Device: 设备 / 裝置 / デバイス / 기기 / device / dispositivo / Gerät / устройство.
+- **Languages**: Add every new or changed string to all 8 languages in `src/i18n.ts` in the same change. Do not hard-code user-facing text in components.
