@@ -2,8 +2,9 @@
 
 use chrono::{Local, TimeZone};
 use colink_control::{
-    BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteSummary, NoteTag, Offer,
-    PairingCandidate, PairingRequest, Settings, StatusResult, Transfer, UpdateInfo,
+    BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteAttachment, NoteSummary,
+    NoteTag, NotesStorageInfo, NotesSyncOutcome, Offer, PairingCandidate, PairingRequest, Settings,
+    StatusResult, Transfer, UpdateInfo,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -224,9 +225,71 @@ pub fn note(note: &Note) -> String {
         note.tags.join(", ")
     };
     let status = if note.conflict { "conflict" } else { note.sync_state.as_str() };
-    format!(
+    let mut output = format!(
         "Title   {}\nTags    {tags}\nStatus  {status}\n\n{}\n",
         note.title, note.markdown
+    );
+    if note.conflict
+        && (note.conflict_title.is_some()
+            || note.conflict_markdown.is_some()
+            || note.conflict_tags.is_some())
+    {
+        let remote_title = note.conflict_title.as_deref().unwrap_or("-");
+        let remote_tags = note
+            .conflict_tags
+            .as_ref()
+            .filter(|tags| !tags.is_empty())
+            .map_or_else(|| "-".to_string(), |tags| tags.join(", "));
+        let remote_body = note.conflict_markdown.as_deref().unwrap_or("");
+        output.push_str(&format!(
+            "\n--- Remote version ---\nTitle   {remote_title}\nTags    {remote_tags}\n\n{remote_body}\n"
+        ));
+    }
+    output
+}
+
+pub fn note_attachments(attachments: &[NoteAttachment]) -> String {
+    if attachments.is_empty() {
+        return "No attachments.\n".to_string();
+    }
+    let rows: Vec<[String; 5]> = attachments
+        .iter()
+        .map(|item| {
+            [
+                item.id.clone(),
+                item.kind.clone(),
+                size(item.size),
+                item.sync_state.clone(),
+                item.file_name.clone(),
+            ]
+        })
+        .collect();
+    table(&["ID", "KIND", "SIZE", "STATUS", "NAME"], &rows)
+}
+
+pub fn notes_sync(outcome: &NotesSyncOutcome) -> String {
+    format!(
+        "Status    {}\nPushed    {} notes, {} tags, {} attachments\nPulled    {} notes, {} tags\nConflicts {}\n",
+        outcome.status,
+        outcome.pushed_notes,
+        outcome.pushed_tags,
+        outcome.pushed_attachments,
+        outcome.pulled_notes,
+        outcome.pulled_tags,
+        outcome.conflicts
+    )
+}
+
+pub fn notes_storage(info: &NotesStorageInfo) -> String {
+    format!(
+        "Used        {} / {} ({} remaining)\nAttachments {}\nMarkdown    {}\nLimits      {} per attachment, {} per note\n",
+        size(info.used_bytes),
+        size(info.limit_bytes),
+        size(info.remaining_bytes),
+        size(info.attachment_bytes),
+        size(info.markdown_bytes),
+        size(info.max_attachment_bytes),
+        size(info.max_markdown_bytes),
     )
 }
 
@@ -603,12 +666,37 @@ mod tests {
             revision: 1,
             sync_state: "synced".into(),
             conflict: false,
+            conflict_title: None,
+            conflict_markdown: None,
+            conflict_tags: None,
             created_at: 0,
             updated_at: 0,
         };
         let text = note(&sample);
         assert!(text.starts_with("Title   测试笔记\nTags    work, daily\nStatus  synced\n\n"), "{text}");
         assert!(text.ends_with(&format!("\n\n{markdown}\n")), "{text}");
+    }
+
+    #[test]
+    fn note_show_prints_remote_version_on_conflict() {
+        let sample = Note {
+            id: "n1".into(),
+            title: "Local Title".into(),
+            markdown: "local body".into(),
+            tags: vec!["a".into()],
+            attachment_count: 0,
+            revision: 2,
+            sync_state: "conflict".into(),
+            conflict: true,
+            conflict_title: Some("Remote Title".into()),
+            conflict_markdown: Some("remote body".into()),
+            conflict_tags: Some(vec!["b".into()]),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let text = note(&sample);
+        assert!(text.contains("--- Remote version ---"), "{text}");
+        assert!(text.contains("Title   Remote Title\nTags    b\n\nremote body\n"), "{text}");
     }
 
     #[test]

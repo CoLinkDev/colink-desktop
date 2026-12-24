@@ -104,6 +104,26 @@ pub mod methods {
     pub const NOTES_DELETE: &str = "notes.delete";
     /// Params: none. Result: `Vec<`[`crate::NoteTag`]`>`.
     pub const NOTES_TAGS_LIST: &str = "notes.tags.list";
+    /// Params: [`crate::TagNameParams`]. Result: [`crate::NoteTag`].
+    pub const NOTES_TAGS_CREATE: &str = "notes.tags.create";
+    /// Params: [`crate::TagRenameParams`]. Result: [`crate::NoteTag`].
+    pub const NOTES_TAGS_RENAME: &str = "notes.tags.rename";
+    /// Params: [`crate::TagNameParams`]. Result: `{name, deleted: true}`.
+    pub const NOTES_TAGS_DELETE: &str = "notes.tags.delete";
+    /// Params: [`crate::NoteIdParams`]. Result: `Vec<`[`crate::NoteAttachment`]`>`.
+    pub const NOTES_ATTACHMENTS_LIST: &str = "notes.attachments.list";
+    /// Params: [`crate::NoteAttachmentAddParams`]. Result: [`crate::NoteAttachment`].
+    pub const NOTES_ATTACHMENTS_ADD: &str = "notes.attachments.add";
+    /// Params: [`crate::IdParams`]. Result: `{id, path}`.
+    pub const NOTES_ATTACHMENTS_GET: &str = "notes.attachments.get";
+    /// Params: [`crate::NoteAttachmentRemoveParams`]. Result: `{id, removed: true, unsupported}`.
+    pub const NOTES_ATTACHMENTS_REMOVE: &str = "notes.attachments.remove";
+    /// Params: none. Result: [`crate::NotesSyncOutcome`].
+    pub const NOTES_SYNC: &str = "notes.sync";
+    /// Params: none. Result: [`crate::NotesStorageInfo`].
+    pub const NOTES_STORAGE: &str = "notes.storage";
+    /// Params: [`crate::NoteResolveParams`]. Result: [`crate::Note`].
+    pub const NOTES_RESOLVE: &str = "notes.resolve";
 }
 
 /// Transfer statuses after which a transfer no longer changes.
@@ -661,10 +681,110 @@ pub struct Note {
     pub revision: i64,
     pub sync_state: String,
     pub conflict: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_markdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_tags: Option<Vec<String>>,
     /// Unix milliseconds.
     pub created_at: i64,
     /// Unix milliseconds.
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagNameParams {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagRenameParams {
+    pub name: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteIdParams {
+    pub note_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteAttachmentAddParams {
+    pub note_id: String,
+    /// Absolute path on the computer that runs CoLink Desktop.
+    pub path: String,
+    /// `image` or `file`. Guessed from the extension when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteAttachmentRemoveParams {
+    pub note_id: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteConflictResolution {
+    Local,
+    Remote,
+    Merged,
+    ConfirmDelete,
+    CancelDelete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteResolveParams {
+    pub id: String,
+    pub keep: NoteConflictResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteAttachment {
+    pub id: String,
+    pub kind: String,
+    pub file_name: String,
+    pub media_type: String,
+    pub size: i64,
+    pub sync_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesSyncOutcome {
+    pub status: String,
+    pub pushed_notes: u32,
+    pub pushed_tags: u32,
+    pub pushed_attachments: u32,
+    pub pulled_notes: u32,
+    pub pulled_tags: u32,
+    pub conflicts: u32,
+    pub repaired_references: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesStorageInfo {
+    pub used_bytes: i64,
+    pub limit_bytes: i64,
+    pub remaining_bytes: i64,
+    pub attachment_bytes: i64,
+    pub markdown_bytes: i64,
+    pub max_attachment_bytes: i64,
+    pub max_markdown_bytes: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -814,6 +934,9 @@ mod tests {
             revision: 3,
             sync_state: "synced".into(),
             conflict: false,
+            conflict_title: None,
+            conflict_markdown: None,
+            conflict_tags: None,
             created_at: 10,
             updated_at: 20,
         };
@@ -960,5 +1083,29 @@ mod tests {
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["requestId"], "r1");
         assert_eq!(value["initiatedLocally"], false);
+    }
+
+    #[test]
+    fn notes_completion_params_reject_unknown_fields_and_use_camel_case() {
+        assert!(serde_json::from_value::<TagNameParams>(json!({"name": "a", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<TagRenameParams>(json!({"name": "a", "newName": "b", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<NoteIdParams>(json!({"noteId": "n1", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<NoteAttachmentAddParams>(json!({"noteId": "n1", "path": "/a", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<NoteAttachmentRemoveParams>(json!({"noteId": "n1", "id": "a1", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<NoteResolveParams>(json!({"id": "n1", "keep": "remote", "extra": 1})).is_err());
+        assert_eq!(serde_json::to_value(NoteConflictResolution::ConfirmDelete).unwrap(), "confirm-delete");
+
+        let attachment = NoteAttachment {
+            id: "a1".into(),
+            kind: "image".into(),
+            file_name: "p.png".into(),
+            media_type: "image/png".into(),
+            size: 12,
+            sync_state: "pending".into(),
+        };
+        let value = serde_json::to_value(&attachment).unwrap();
+        assert_eq!(value["fileName"], "p.png");
+        assert_eq!(value["mediaType"], "image/png");
+        assert_eq!(value["syncState"], "pending");
     }
 }

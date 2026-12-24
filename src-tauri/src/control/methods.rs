@@ -137,6 +137,38 @@ impl Dispatch for AppDispatcher {
                 parse_params::<NoParams>(params)?;
                 to_json(notes::list_tags(state))
             }
+            methods::NOTES_TAGS_CREATE => {
+                to_json(notes::create_tag(state, parse_params(params)?))
+            }
+            methods::NOTES_TAGS_RENAME => {
+                to_json(notes::rename_tag(state, parse_params(params)?))
+            }
+            methods::NOTES_TAGS_DELETE => {
+                to_json(notes::delete_tag(state, parse_params(params)?))
+            }
+            methods::NOTES_ATTACHMENTS_LIST => {
+                to_json(notes::list_attachments(state, parse_params(params)?))
+            }
+            methods::NOTES_ATTACHMENTS_ADD => {
+                to_json(notes::add_attachment(state, parse_params(params)?))
+            }
+            methods::NOTES_ATTACHMENTS_GET => {
+                to_json(notes::get_attachment(state, parse_params(params)?).await)
+            }
+            methods::NOTES_ATTACHMENTS_REMOVE => {
+                to_json(notes::remove_attachment(state, parse_params(params)?).await)
+            }
+            methods::NOTES_SYNC => {
+                parse_params::<NoParams>(params)?;
+                to_json(Ok(notes::sync_notes(state).await))
+            }
+            methods::NOTES_STORAGE => {
+                parse_params::<NoParams>(params)?;
+                to_json(notes::storage(state).await)
+            }
+            methods::NOTES_RESOLVE => {
+                to_json(notes::resolve(state, parse_params(params)?).await)
+            }
             _ => Err(ControlError::new(
                 ErrorCode::UnknownMethod,
                 format!("unknown method `{method}`"),

@@ -12,15 +12,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use clap::{ArgGroup, Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use colink_control::{
     is_terminal_transfer_status, methods, AccountLoginParams, AccountRegisterParams, Device,
-    DeviceParams, DeviceRenameParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing,
-    FsRequest, FsRoot, FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams,
-    Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer,
-    OffersRespondParams, PairingCandidate, PairingRequest, PairingRespondParams, Settings,
-    SettingsSetParams, StatusResult, Transfer, TransfersListParams, TransfersSendParams,
-    UpdateInfo,
+    DeviceParams, DeviceRenameParams, DevicesListParams, ErrorCode, FsDownloadParams, FsListParams,
+    FsListing, FsRequest, FsRoot, FsUploadParams, IdParams, Message, MessagesListParams,
+    MessagesSendParams, Note, NoteAttachment, NoteAttachmentAddParams, NoteAttachmentRemoveParams,
+    NoteConflictResolution, NoteIdParams, NoteResolveParams, NoteSummary, NoteTag,
+    NotesCreateParams, NotesListParams, NotesStorageInfo, NotesSyncOutcome, NotesUpdateParams,
+    Offer, OffersRespondParams, PairingCandidate, PairingRequest, PairingRespondParams, Settings,
+    SettingsSetParams, StatusResult, TagNameParams, TagRenameParams, Transfer,
+    TransfersListParams, TransfersSendParams, UpdateInfo,
 };
 use serde::{de::IgnoredAny, Serialize};
 
@@ -376,10 +378,97 @@ enum NotesAction {
         #[arg(long = "body-file")]
         body_file: Option<PathBuf>,
     },
-    /// List available note tags.
-    Tags,
+    /// List, create, rename, or delete note tags.
+    Tags {
+        #[command(subcommand)]
+        action: Option<NotesTagsAction>,
+    },
+    /// List attachments on a note.
+    Attachments { note_id: String },
+    /// Attach a local file or image to a note.
+    #[command(group(ArgGroup::new("kind").multiple(false).args(["image", "file"])))]
+    Attach {
+        note_id: String,
+        path: PathBuf,
+        /// Treat the attachment as an image.
+        #[arg(long)]
+        image: bool,
+        /// Treat the attachment as a generic file.
+        #[arg(long)]
+        file: bool,
+    },
+    /// Download or locate a note attachment.
+    Attachment {
+        #[command(subcommand)]
+        action: NotesAttachmentAction,
+    },
+    /// Remove an attachment from a note and delete it.
+    Detach { note_id: String, attachment_id: String },
+    /// Sync notes with the cloud now.
+    Sync,
+    /// Show notes cloud storage usage.
+    Storage,
+    /// Resolve a sync conflict on a note.
+    #[command(group(ArgGroup::new("body_source").multiple(false).args(["body", "body_file"])))]
+    Resolve {
+        id: String,
+        /// Which version to keep.
+        #[arg(long, value_enum)]
+        keep: ResolveKeepArg,
+        /// Override title (used with `--keep merged`).
+        #[arg(long)]
+        title: Option<String>,
+        /// Override markdown body (used with `--keep merged`).
+        #[arg(long)]
+        body: Option<String>,
+        /// Read override markdown body from a UTF-8 file, or `-` for stdin.
+        #[arg(long = "body-file")]
+        body_file: Option<PathBuf>,
+    },
     /// Delete a note.
     Delete { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum NotesTagsAction {
+    /// Create a note tag.
+    Create { name: String },
+    /// Rename a note tag.
+    Rename { name: String, new_name: String },
+    /// Delete a note tag.
+    Delete { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum NotesAttachmentAction {
+    /// Get the local cache path of an attachment, or copy it into `--to-dir`.
+    Get {
+        attachment_id: String,
+        /// Copy the attachment into this folder (refuses to overwrite existing files).
+        #[arg(long = "to-dir")]
+        to_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ResolveKeepArg {
+    Local,
+    Remote,
+    Merged,
+    ConfirmDelete,
+    CancelDelete,
+}
+
+impl From<ResolveKeepArg> for NoteConflictResolution {
+    fn from(value: ResolveKeepArg) -> Self {
+        match value {
+            ResolveKeepArg::Local => Self::Local,
+            ResolveKeepArg::Remote => Self::Remote,
+            ResolveKeepArg::Merged => Self::Merged,
+            ResolveKeepArg::ConfirmDelete => Self::ConfirmDelete,
+            ResolveKeepArg::CancelDelete => Self::CancelDelete,
+        }
+    }
 }
 
 /// What a command prints, and an error to report after it, such as a transfer that
@@ -688,9 +777,100 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             let note: Note = client.call(methods::NOTES_UPDATE, &params)?;
             render(json, &note, format!("Saved note {}.\n", note.id))
         }
-        Command::Notes { action: Some(NotesAction::Tags), .. } => {
+        Command::Notes { action: Some(NotesAction::Tags { action: None }), .. } => {
             let tags: Vec<NoteTag> = client.call(methods::NOTES_TAGS_LIST, &serde_json::json!({}))?;
             render(json, &tags, format::note_tags(&tags))
+        }
+        Command::Notes { action: Some(NotesAction::Tags { action: Some(NotesTagsAction::Create { name }) }), .. } => {
+            let tag: NoteTag = client.call(methods::NOTES_TAGS_CREATE, &TagNameParams { name: name.clone() })?;
+            render(json, &tag, format!("Created tag {}.\n", tag.name))
+        }
+        Command::Notes { action: Some(NotesAction::Tags { action: Some(NotesTagsAction::Rename { name, new_name }) }), .. } => {
+            let tag: NoteTag = client.call(
+                methods::NOTES_TAGS_RENAME,
+                &TagRenameParams { name: name.clone(), new_name: new_name.clone() },
+            )?;
+            render(json, &tag, format!("Renamed tag to {}.\n", tag.name))
+        }
+        Command::Notes { action: Some(NotesAction::Tags { action: Some(NotesTagsAction::Delete { name }) }), .. } => {
+            let result: serde_json::Value = client.call(methods::NOTES_TAGS_DELETE, &TagNameParams { name: name.clone() })?;
+            render(json, &result, format!("Deleted tag {name}.\n"))
+        }
+        Command::Notes { action: Some(NotesAction::Attachments { note_id }), .. } => {
+            let items: Vec<NoteAttachment> = client.call(
+                methods::NOTES_ATTACHMENTS_LIST,
+                &NoteIdParams { note_id: note_id.clone() },
+            )?;
+            render(json, &items, format::note_attachments(&items))
+        }
+        Command::Notes { action: Some(NotesAction::Attach { note_id, path, image, file }), .. } => {
+            let kind = if *image {
+                Some("image".to_string())
+            } else if *file {
+                Some("file".to_string())
+            } else {
+                None
+            };
+            let item: NoteAttachment = client.call(
+                methods::NOTES_ATTACHMENTS_ADD,
+                &NoteAttachmentAddParams {
+                    note_id: note_id.clone(),
+                    path: absolute_path(path)?,
+                    kind,
+                },
+            )?;
+            render(json, &item, format!("Attached {} ({}).\n", item.file_name, item.id))
+        }
+        Command::Notes { action: Some(NotesAction::Attachment { action: NotesAttachmentAction::Get { attachment_id, to_dir } }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::NOTES_ATTACHMENTS_GET,
+                &IdParams { id: attachment_id.clone() },
+            )?;
+            let cached_path = result["path"]
+                .as_str()
+                .ok_or_else(|| CliError::Internal("attachment path missing in response".into()))?;
+            let final_path = if let Some(dir) = to_dir {
+                copy_attachment_to_dir(cached_path, dir)?
+            } else {
+                cached_path.to_string()
+            };
+            let payload = serde_json::json!({ "id": attachment_id, "path": final_path });
+            render(json, &payload, format!("{final_path}\n"))
+        }
+        Command::Notes { action: Some(NotesAction::Detach { note_id, attachment_id }), .. } => {
+            let result: serde_json::Value = client.call(
+                methods::NOTES_ATTACHMENTS_REMOVE,
+                &NoteAttachmentRemoveParams { note_id: note_id.clone(), id: attachment_id.clone() },
+            )?;
+            render(json, &result, format!("Detached attachment {attachment_id}.\n"))
+        }
+        Command::Notes { action: Some(NotesAction::Sync), .. } => {
+            let outcome: NotesSyncOutcome = client.call(methods::NOTES_SYNC, &serde_json::json!({}))?;
+            let mut report = render(json, &outcome, format::notes_sync(&outcome))?;
+            if outcome.status != "ok" {
+                report.error = Some(CliError::App {
+                    code: ErrorCode::Failed,
+                    message: format!("notes sync ended with status `{}`", outcome.status),
+                });
+            }
+            Ok(report)
+        }
+        Command::Notes { action: Some(NotesAction::Storage), .. } => {
+            let info: NotesStorageInfo = client.call(methods::NOTES_STORAGE, &serde_json::json!({}))?;
+            render(json, &info, format::notes_storage(&info))
+        }
+        Command::Notes { action: Some(NotesAction::Resolve { id, keep, title, body, body_file }), .. } => {
+            let markdown = read_note_body(body.as_deref(), body_file.as_ref())?;
+            let note: Note = client.call(
+                methods::NOTES_RESOLVE,
+                &NoteResolveParams {
+                    id: id.clone(),
+                    keep: (*keep).into(),
+                    title: title.clone(),
+                    markdown,
+                },
+            )?;
+            render(json, &note, format!("Resolved conflict on note {}.\n", note.id))
         }
         Command::Notes { action: Some(NotesAction::Delete { id }), .. } => {
             let result: serde_json::Value = client.call(methods::NOTES_DELETE, &IdParams { id: id.clone() })?;
@@ -811,6 +991,30 @@ fn read_password_input(from_stdin: bool, confirm: bool) -> Result<String, CliErr
         }
     }
     Ok(password)
+}
+
+fn copy_attachment_to_dir(source: &str, to_dir: &PathBuf) -> Result<String, CliError> {
+    let source_path = PathBuf::from(source);
+    let raw_name = source_path
+        .file_name()
+        .ok_or_else(|| CliError::Internal(format!("attachment has no file name: {source}")))?;
+    // Cached attachment filenames may keep their id prefix; preserve the exact cached name.
+    let dir_abs = PathBuf::from(absolute_path(to_dir)?);
+    std::fs::create_dir_all(&dir_abs)
+        .map_err(|error| CliError::Internal(format!("cannot create {}: {error}", dir_abs.display())))?;
+    let dest = dir_abs.join(raw_name);
+    if dest.exists() {
+        return Err(CliError::Internal(format!(
+            "destination already exists: {}",
+            dest.display()
+        )));
+    }
+    std::fs::copy(&source_path, &dest).map_err(|error| {
+        CliError::Internal(format!("cannot copy {} to {}: {error}", source_path.display(), dest.display()))
+    })?;
+    dest.into_os_string()
+        .into_string()
+        .map_err(|path| CliError::Internal(format!("path is not valid Unicode: {}", PathBuf::from(path).display())))
 }
 
 fn read_note_body(body: Option<&str>, body_file: Option<&PathBuf>) -> Result<Option<String>, CliError> {
@@ -1140,6 +1344,19 @@ mod tests {
         assert!(Cli::try_parse_from(["colink", "pair", "requests"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "pair", "accept", "r1"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "pair", "reject", "r1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "tags"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "tags", "create", "work"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "tags", "rename", "work", "job"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "tags", "delete", "job"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "attachments", "n1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "attach", "n1", "a.png", "--image"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "attach", "n1", "a.png", "--image", "--file"]).is_err());
+        assert!(Cli::try_parse_from(["colink", "notes", "attachment", "get", "a1", "--to-dir", "out"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "detach", "n1", "a1"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "sync"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "storage"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "resolve", "n1", "--keep", "remote"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "notes", "resolve", "n1", "--keep", "confirm-delete"]).is_ok());
     }
 
     #[test]
