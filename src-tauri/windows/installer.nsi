@@ -724,6 +724,8 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
+  Call AddToUserPath
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -857,6 +859,7 @@ Section Uninstall
   ; We do this when not updating (to preserve the registry value on updates)
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    Call un.RemoveFromUserPath
   ${EndIf}
 
   ; Delete app data if the checkbox is selected
@@ -968,4 +971,155 @@ Function CreateOrUpdateDesktopShortcut
 
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+FunctionEnd
+
+!macro StripTrailingBackslash VAR
+  StrLen $3 ${VAR}
+  ${If} $3 > 3
+    StrCpy $4 ${VAR} 1 -1
+    ${If} $4 == "\"
+      StrCpy ${VAR} ${VAR} -1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function AddToUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $R0
+  Push $R1
+  Push $R3
+  Push $R4
+  Push $R6
+
+  StrCpy $1 $INSTDIR
+  !insertmacro StripTrailingBackslash $1
+
+  ClearErrors
+  ReadRegStr $R0 HKCU "Environment" "Path"
+  StrCpy $R1 $R0
+  StrCpy $R6 0
+
+  add_path_loop:
+    StrCpy $2 0
+    add_path_scan:
+      StrCpy $4 $R1 1 $2
+      StrCmp $4 "" add_path_token
+      StrCmp $4 ";" add_path_token
+      IntOp $2 $2 + 1
+      Goto add_path_scan
+    add_path_token:
+      StrCpy $R3 $R1 $2
+      StrCpy $R4 $R3
+      !insertmacro StripTrailingBackslash $R4
+      StrCmp $R4 $1 0 add_path_next
+        StrCpy $R6 1
+        Goto add_path_done
+      add_path_next:
+        StrCmp $4 "" add_path_done
+        IntOp $2 $2 + 1
+        StrCpy $R1 $R1 "" $2
+        Goto add_path_loop
+  add_path_done:
+
+  ${If} $R6 = 0
+    ${If} $R0 == ""
+      StrCpy $R0 $1
+    ${Else}
+      StrCpy $4 $R0 1 -1
+      ${If} $4 == ";"
+        StrCpy $R0 "$R0$1"
+      ${Else}
+        StrCpy $R0 "$R0;$1"
+      ${EndIf}
+    ${EndIf}
+    WriteRegExpandStr HKCU "Environment" "Path" $R0
+    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x001A, p 0, w "Environment", i 0x0002, i 5000, *p .r0)'
+  ${EndIf}
+
+  Pop $R6
+  Pop $R4
+  Pop $R3
+  Pop $R1
+  Pop $R0
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+Function un.RemoveFromUserPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R6
+
+  StrCpy $1 $INSTDIR
+  !insertmacro StripTrailingBackslash $1
+
+  ClearErrors
+  ReadRegStr $R0 HKCU "Environment" "Path"
+  IfErrors remove_path_exit
+  StrCpy $R1 $R0
+  StrCpy $R2 ""
+  StrCpy $R6 0
+
+  remove_path_loop:
+    StrCpy $2 0
+    remove_path_scan:
+      StrCpy $4 $R1 1 $2
+      StrCmp $4 "" remove_path_token
+      StrCmp $4 ";" remove_path_token
+      IntOp $2 $2 + 1
+      Goto remove_path_scan
+    remove_path_token:
+      StrCpy $R3 $R1 $2
+      StrCpy $R4 $R3
+      !insertmacro StripTrailingBackslash $R4
+      StrCmp $R4 $1 0 remove_path_keep
+        StrCpy $R6 1
+        Goto remove_path_next
+      remove_path_keep:
+        ${If} $R3 != ""
+          ${If} $R2 == ""
+            StrCpy $R2 $R3
+          ${Else}
+            StrCpy $R2 "$R2;$R3"
+          ${EndIf}
+        ${EndIf}
+      remove_path_next:
+        StrCmp $4 "" remove_path_done
+        IntOp $2 $2 + 1
+        StrCpy $R1 $R1 "" $2
+        Goto remove_path_loop
+  remove_path_done:
+
+  ${If} $R6 = 1
+    WriteRegExpandStr HKCU "Environment" "Path" $R2
+    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x001A, p 0, w "Environment", i 0x0002, i 5000, *p .r0)'
+  ${EndIf}
+
+  remove_path_exit:
+  Pop $R6
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
