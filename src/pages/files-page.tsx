@@ -643,6 +643,15 @@ function DirectoryView({
   transfers,
 }: DirectoryViewProps) {
   const { t } = useTranslation()
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [prevPath, setPrevPath] = useState(currentPath)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  if (currentPath !== prevPath) {
+    setPrevPath(currentPath)
+    setSelectedKey(null)
+  }
+
   const pendingUploads = [...uploadsByPath.values()].filter(
     (upload) =>
       remoteParent(upload.remotePath) === currentPath
@@ -658,6 +667,23 @@ function DirectoryView({
     )
   }
 
+  const allRowKeys = [
+    ...entries.map((entry) => `${entry.kind}:${entry.name}`),
+    ...pendingUploads.map((upload) => `upload:${upload.requestId}`),
+  ]
+  const selectedIndex = selectedKey ? allRowKeys.indexOf(selectedKey) : -1
+  const activeTabIndex = selectedIndex >= 0 ? selectedIndex : 0
+
+  function moveSelection(currentIndex: number, delta: -1 | 1) {
+    const nextIndex = currentIndex + delta
+    if (nextIndex < 0 || nextIndex >= allRowKeys.length) {
+      return
+    }
+    setSelectedKey(allRowKeys[nextIndex])
+    const options = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')
+    options?.[nextIndex]?.focus()
+  }
+
   return (
     <div>
       {/* Sticky table header (.fhead.fgrid) */}
@@ -670,35 +696,54 @@ function DirectoryView({
       </div>
 
       {/* Rows */}
-      <div className={animClass} key={`rows:${animKey}`}>
-        {entries.map((entry) => {
+      <div
+        aria-label={t('tabs.files')}
+        className={animClass}
+        key={`rows:${animKey}`}
+        ref={listRef}
+        role="listbox"
+      >
+        {entries.map((entry, index) => {
           const path = remoteChild(currentPath, entry.name)
           const upload = uploadsByPath.get(path)
+          const rowKey = `${entry.kind}:${entry.name}`
           return (
             <FileEntryRow
               download={downloadsByPath.get(path)}
               entry={entry}
-              key={`${entry.kind}:${entry.name}`}
+              key={rowKey}
               onCancelUpload={onCancelUpload}
               onDownload={() => void onDownload(entry)}
+              onMoveSelection={(delta) => moveSelection(index, delta)}
               onOpenDirectory={() => onOpenDirectory(entry)}
+              onSelect={() => setSelectedKey(rowKey)}
+              selected={selectedKey === rowKey}
+              tabIndex={activeTabIndex === index ? 0 : -1}
               transfers={transfers}
               upload={uploadTransferStatus(upload, transfers) === 'completed' ? undefined : upload}
             />
           )
         })}
-        {pendingUploads.map((upload) => (
-          <FileEntryRow
-            download={undefined}
-            entry={remoteUploadEntry(upload)}
-            key={`upload:${upload.requestId}`}
-            onCancelUpload={onCancelUpload}
-            onDownload={() => undefined}
-            onOpenDirectory={() => undefined}
-            transfers={transfers}
-            upload={upload}
-          />
-        ))}
+        {pendingUploads.map((upload, offset) => {
+          const index = entries.length + offset
+          const rowKey = `upload:${upload.requestId}`
+          return (
+            <FileEntryRow
+              download={undefined}
+              entry={remoteUploadEntry(upload)}
+              key={rowKey}
+              onCancelUpload={onCancelUpload}
+              onDownload={() => undefined}
+              onMoveSelection={(delta) => moveSelection(index, delta)}
+              onOpenDirectory={() => undefined}
+              onSelect={() => setSelectedKey(rowKey)}
+              selected={selectedKey === rowKey}
+              tabIndex={activeTabIndex === index ? 0 : -1}
+              transfers={transfers}
+              upload={upload}
+            />
+          )
+        })}
       </div>
 
       <div className="mt-3 flex items-center justify-between px-2 pb-1 text-[12px] text-[hsl(var(--muted))]">
@@ -719,7 +764,11 @@ function FileEntryRow({
   entry,
   onCancelUpload,
   onDownload,
+  onMoveSelection,
   onOpenDirectory,
+  onSelect,
+  selected,
+  tabIndex,
   transfers,
   upload,
 }: {
@@ -727,7 +776,11 @@ function FileEntryRow({
   entry: RemoteFilesystemEntry
   onCancelUpload: (fileId: string) => void
   onDownload: () => void
+  onMoveSelection: (delta: -1 | 1) => void
   onOpenDirectory: () => void
+  onSelect: () => void
+  selected: boolean
+  tabIndex: number
   transfers: ReturnType<typeof useAppState>['transfers']
   upload: RemoteFilesystemUpload | undefined
 }) {
@@ -771,28 +824,38 @@ function FileEntryRow({
   const inlineProgress = upload ? uploadProgress : downloadProgress
   const inlineActive = upload ? uploadActive : active
 
-  function openDirectoryFromRow() {
-    if (isDirectory) {
-      onOpenDirectory()
-    }
-  }
-
   return (
     <div
+      aria-selected={selected}
       className={cn(
-        'colink-fgrid group/frow min-h-[38px] rounded-[6px] py-0.5 pl-2 pr-1 transition-colors duration-100 hover:bg-[hsl(var(--hover-2))]',
-        isDirectory && 'cursor-pointer focus-visible:bg-[hsl(var(--hover-2))] focus-visible:outline-none',
+        'colink-fgrid group/frow min-h-[38px] select-none rounded-[6px] py-0.5 pl-2 pr-1 transition-colors duration-100 focus-visible:outline-none',
+        selected
+          ? 'bg-[hsl(var(--selected))]'
+          : 'hover:bg-[hsl(var(--hover-2))] focus-visible:bg-[hsl(var(--hover-2))]',
       )}
-      onClick={isDirectory ? openDirectoryFromRow : undefined}
+      onClick={onSelect}
+      onDoubleClick={isDirectory ? onOpenDirectory : undefined}
       onKeyDown={(event) => {
-        if (!isDirectory || (event.key !== 'Enter' && event.key !== ' ')) {
+        if (event.target !== event.currentTarget) {
           return
         }
-        event.preventDefault()
-        openDirectoryFromRow()
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          onMoveSelection(1)
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          onMoveSelection(-1)
+        } else if (event.key === 'Enter') {
+          if (isDirectory) {
+            onOpenDirectory()
+          }
+        } else if (event.key === ' ') {
+          event.preventDefault()
+          onSelect()
+        }
       }}
-      role={isDirectory ? 'button' : undefined}
-      tabIndex={isDirectory ? 0 : undefined}
+      role="option"
+      tabIndex={tabIndex}
     >
       <span className="text-[hsl(var(--muted))]">
         <EntryIcon entry={entry} />
@@ -850,7 +913,11 @@ function FileEntryRow({
         )}
       </div>
 
-      <div className="flex justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
+      <div
+        className="flex justify-end gap-0.5"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
         {upload ? (
           <>
             {(uploadActive || uploadWaitingForOffer || uploadWaitingForApproval) && !uploadCancellable && (
@@ -865,13 +932,13 @@ function FileEntryRow({
         ) : completed && transfer ? (
           <>
             <ActionButton
-              className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+              className={cn('opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100', selected && 'opacity-100')}
               icon={ExternalLink}
               label={t('files.open')}
               onClick={() => void openReceivedFile(transfer.fileId)}
             />
             <ActionButton
-              className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+              className={cn('opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100', selected && 'opacity-100')}
               icon={FolderOpen}
               label={t('files.showInFolder')}
               onClick={() => void revealReceivedFile(transfer.fileId)}
@@ -883,7 +950,7 @@ function FileEntryRow({
           </span>
         ) : (
           <ActionButton
-            className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+            className={cn('opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100', selected && 'opacity-100')}
             icon={Download}
             label={t('files.download')}
             onClick={onDownload}
