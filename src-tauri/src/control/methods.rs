@@ -43,7 +43,12 @@ impl Dispatch for AppDispatcher {
                 } else {
                     service::list_devices(state).await
                 };
-                respond(devices.map(|devices| devices.into_iter().map(device).collect::<Vec<_>>()))
+                let local_id = state
+                    .database
+                    .load_device_identity()
+                    .map_err(|error| ControlError::new(ErrorCode::Failed, error.to_string()))?
+                    .map(|identity| identity.device_id);
+                respond(devices.map(|devices| other_devices(devices, local_id.as_deref())))
             }
             _ => Err(ControlError::new(
                 ErrorCode::UnknownMethod,
@@ -100,6 +105,16 @@ fn status(app: &AppHandle, state: &AppState) -> Result<StatusResult, AppError> {
             last_error: cloud.last_error,
         },
     })
+}
+
+/// The app's list also contains this device; the device pages leave it out, and so does
+/// the CLI.
+fn other_devices(devices: Vec<DeviceInfo>, local_id: Option<&str>) -> Vec<Device> {
+    devices
+        .into_iter()
+        .filter(|info| Some(info.device_id.as_str()) != local_id)
+        .map(device)
+        .collect()
 }
 
 fn device(info: DeviceInfo) -> Device {
@@ -161,6 +176,15 @@ mod tests {
             })
         );
         assert!(!device(info("unverified")).verified);
+    }
+
+    #[test]
+    fn device_list_leaves_out_this_device() {
+        let mut local = info("verified");
+        local.device_id = "self".to_string();
+        let ids = |devices: Vec<Device>| devices.into_iter().map(|d| d.id).collect::<Vec<_>>();
+        assert_eq!(ids(other_devices(vec![local.clone(), info("verified")], Some("self"))), ["peer-1"]);
+        assert_eq!(ids(other_devices(vec![local, info("verified")], None)), ["self", "peer-1"]);
     }
 
     #[test]
