@@ -353,8 +353,9 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
     [t],
   )
 
+  // No bottom padding: the sticky save bar reserves its own space in the flow.
   return (
-    <div className={cn('colink-page-container relative', isDirty ? 'pb-24' : 'pb-2')}>
+    <div className="colink-page-container relative">
       <UpdateDialog
         update={availableUpdate}
         required={requiredUpdate}

@@ -400,6 +400,12 @@
   container-type: inline-size;
 }
 
+/* An open dialog covers the composer / save bar, so toasts drop back to the default corner
+   instead of floating at the raised offset over the dialog. */
+:root:has([role='dialog'][data-state='open']) {
+  --toast-offset-bottom: 16px !important;
+}
+
 .colink-add-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
