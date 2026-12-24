@@ -483,7 +483,7 @@ export function TransfersPage() {
       >
         {displayItems.length === 0 ? (
           <div className="max-w-[440px] pt-1.5 select-none">
-            <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
+            <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">
               {t('transfers.emptyTitle')}
             </b>
             <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">
@@ -510,8 +510,8 @@ export function TransfersPage() {
               >
                 {showHeader && (
                   <div className="mb-0.5 flex items-baseline gap-2">
-                    <b className="text-[13.5px] font-semibold text-[hsl(var(--text))]">{senderName}</b>
-                    <span className="text-[12px] tabular-nums text-[hsl(var(--muted))]">
+                    <b className="font-display text-[13.5px] font-semibold text-[hsl(var(--text))]">{senderName}</b>
+                    <span className="text-[12px] text-[hsl(var(--muted))]">
                       {formatTimestamp(item.timestamp, i18n.language)}
                       {showDeliveryInHeader && (
                         <> · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}</>
@@ -526,7 +526,7 @@ export function TransfersPage() {
                       {item.data.text}
                     </div>
                     {showDeliveryInline && (
-                      <div className="mt-0.5 text-[11.5px] tabular-nums text-[hsl(var(--muted))]">
+                      <div className="mt-0.5 text-[11.5px] text-[hsl(var(--muted))]">
                         {formatTimestamp(item.timestamp, i18n.language)} · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}
                       </div>
                     )}
@@ -628,7 +628,7 @@ export function TransfersPage() {
             isDragging ? 'scale-100' : 'scale-[0.97]',
           )}
         >
-          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
+          <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">
             {selectedDevice ? t('transfers.dropToDevice', { name: selectedDevice.name }) : t('transfers.errorSelectDevice')}
           </b>
           <span className="mt-0.5 block text-[12.5px] text-[hsl(var(--muted))]">

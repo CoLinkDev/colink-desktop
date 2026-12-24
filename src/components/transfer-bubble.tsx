@@ -188,7 +188,7 @@ export function TransferBubbleCard({
           )}
 
           {showTimestamp && (
-            <span className="shrink-0 tabular-nums opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
+            <span className="shrink-0 opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
           )}
         </div>
       </div>

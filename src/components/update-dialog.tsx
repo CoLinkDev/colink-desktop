@@ -209,7 +209,7 @@ export function UpdateDialog({ update, required, onClose }: UpdateDialogProps) {
                 )}
               </div>
               <div className="min-w-0">
-                <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+                <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
                   {t('updates.available', { version: update.version })}
                 </h3>
                 <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">

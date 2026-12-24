@@ -1094,13 +1094,13 @@ export function CameraPage() {
       {!selectedDevice ? (
         <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
           <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('camera.selectDevice')}</b>
+          <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">{t('camera.selectDevice')}</b>
           <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('camera.selectDeviceDescription')}</p>
         </div>
       ) : !deviceOnline ? (
         <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
           <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
+          <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
           <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
         </div>
       ) : support === 'loading' ? (
@@ -1383,7 +1383,7 @@ function CameraSupportState({ support }: { support: RemoteCameraSupport }) {
   return (
     <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
       <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
+      <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">
         {t(unsupported ? 'camera.unsupportedTitle' : 'camera.versionUnknownTitle')}
       </b>
       <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">

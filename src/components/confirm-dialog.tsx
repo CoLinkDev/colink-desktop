@@ -25,7 +25,7 @@ export function ConfirmDialog({ title, description, confirmLabel, destructive = 
       onClose={onCancel}
       open
     >
-      <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
+      <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
       <p className="mt-1.5 whitespace-pre-line text-[13px] text-[hsl(var(--text-secondary))]">{description}</p>
       <div className="mt-5 flex items-center justify-end gap-2">
         <Button onClick={onCancel} size="sm" variant="secondary">{t('common.cancel')}</Button>

@@ -5,16 +5,20 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'CoLink UI Sans';
+  src: local('Segoe UI Variable Text'), local('SegoeUIVariable-Text'), local('Segoe-UI-Variable-Text');
+  font-weight: 300 700;
+  font-style: normal;
+}
+
 @layer base {
   :root {
     color-scheme: light;
-    --font-sans:
-      'Google Sans Flex Variable',
-      'Noto Sans SC Variable',
-      'PingFang SC',
-      'Microsoft YaHei UI',
-      system-ui,
-      sans-serif;
+    --font-cjk: 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei UI';
+    --font-sans: 'CoLink UI Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, var(--font-cjk), sans-serif;
+    --font-display: 'Google Sans Flex Variable', var(--font-cjk), sans-serif;
+    --font-mono: ui-monospace, 'Cascadia Mono', Consolas, Menlo, var(--font-cjk), monospace;
     --ease: cubic-bezier(.2,.8,.2,1);
     --ease-out: cubic-bezier(.16,1,.3,1);
     --ease-in: cubic-bezier(.4,0,1,1);
@@ -81,31 +85,15 @@
   }
 
   :root:lang(zh-TW) {
-    --font-sans:
-      'Google Sans Flex Variable',
-      'PingFang TC',
-      'Microsoft JhengHei UI',
-      system-ui,
-      sans-serif;
+    --font-cjk: 'PingFang TC', 'Microsoft JhengHei UI';
   }
 
   :root:lang(ja) {
-    --font-sans:
-      'Google Sans Flex Variable',
-      'Hiragino Sans',
-      'Yu Gothic UI',
-      'Meiryo UI',
-      system-ui,
-      sans-serif;
+    --font-cjk: 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo UI';
   }
 
   :root:lang(ko) {
-    --font-sans:
-      'Google Sans Flex Variable',
-      'Apple SD Gothic Neo',
-      'Malgun Gothic',
-      system-ui,
-      sans-serif;
+    --font-cjk: 'Apple SD Gothic Neo', 'Malgun Gothic';
   }
 
   * {
@@ -517,6 +505,7 @@
   .rich-editor-content h2,
   .rich-editor-content h3 {
     @apply font-semibold;
+    font-family: var(--font-display);
   }
 
   .rich-editor-content h1 { font-size: 22px; line-height: 1.4; }
@@ -532,12 +521,12 @@
   }
   .rich-editor-content code {
     @apply rounded-[4px] px-[5px] py-[1px] text-[12.5px];
-    font-family: 'Cascadia Mono', 'Consolas', monospace;
+    font-family: var(--font-mono);
     background: hsl(var(--panel-2));
   }
   .rich-editor-content pre {
     @apply overflow-x-auto rounded-[6px] px-3 py-[10px] text-[12.5px] whitespace-pre-wrap;
-    font-family: 'Cascadia Mono', 'Consolas', monospace;
+    font-family: var(--font-mono);
     background: hsl(var(--panel-2));
   }
   .rich-editor-content pre code { @apply bg-transparent p-0; }

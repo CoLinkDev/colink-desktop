@@ -75,9 +75,10 @@ export function TerminalPage() {
   }, [setTerminalSessionActive])
 
   useEffect(() => {
+    const monoFont = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() || "'Cascadia Mono', Consolas, monospace"
     const terminal = new Terminal({
       cursorBlink: true,
-      fontFamily: 'Consolas, "Cascadia Mono", monospace',
+      fontFamily: monoFont,
       fontSize: 13,
       theme: { background: '#111827' },
     })
@@ -199,7 +200,7 @@ export function TerminalPage() {
       {!selectedDevice ? (
         <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
           <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('terminal.selectDevice')}</b>
+          <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">{t('terminal.selectDevice')}</b>
           <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('terminal.selectDeviceDescription')}</p>
         </div>
       ) : !isDesktop ? (
@@ -207,7 +208,7 @@ export function TerminalPage() {
       ) : !selectedDevice.online ? (
         <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
           <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
+          <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
           <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
         </div>
       ) : (
@@ -252,7 +253,7 @@ export function TerminalPage() {
               {showNotConnectedOverlay && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#111827] px-6 pb-8 text-center select-none">
                   <TerminalIcon className="mb-3 h-7 w-7 text-white/50" strokeWidth={1.4} />
-                  <b className="block text-[14px] font-semibold text-white/70">
+                  <b className="font-display block text-[14px] font-semibold text-white/70">
                     {t('terminal.notConnectedTitle')}
                   </b>
                   <p className="mt-1 text-[13px] text-white/50">
@@ -281,7 +282,7 @@ function TerminalSupportState({ support }: { support: RemoteTerminalSupport }) {
   return (
     <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
       <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
-      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
+      <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">
         {t(unsupported ? 'terminal.unsupportedTitle' : 'terminal.versionUnknownTitle')}
       </b>
       <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">

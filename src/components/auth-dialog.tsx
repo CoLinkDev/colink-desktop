@@ -205,7 +205,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
       <Dialog className="w-[400px] px-6 pb-5 pt-5" dismissible={false} open={open}>
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
+            <h3 className="font-display text-[16px] font-semibold text-[hsl(var(--text))] select-none">{t('auth.title')}</h3>
             <p className="mt-0.5 text-[12.5px] text-[hsl(var(--muted))]">{t('auth.subtitle')}</p>
           </div>
           <button
@@ -427,7 +427,7 @@ export function AuthDialog({ open, onClose }: AuthDialogProps) {
         dismissible={false}
         open={open && deviceLimitOpen}
       >
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t('auth.deviceLimitReached')}
         </h3>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">

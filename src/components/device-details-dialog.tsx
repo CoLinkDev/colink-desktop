@@ -78,7 +78,7 @@ export function DeviceDetailsDialog({ device, isLocalDevice, onClose }: DeviceDe
       open
     >
       <div className="flex shrink-0 items-center justify-between">
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t('devices.detailsTitle')}
         </h3>
         <button

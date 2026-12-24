@@ -309,7 +309,7 @@ function RoutePlane({
             {devices.map((device) => (
               <div className="flex flex-wrap items-center justify-between gap-3" key={device.deviceId}>
                 <div className="min-w-0">
-                  <div className="truncate text-[13px] font-medium text-[hsl(var(--text))]">{device.name}</div>
+                  <div className="font-display truncate text-[13px] font-medium text-[hsl(var(--text))]">{device.name}</div>
                   <div className="mt-0.5 text-[11px] text-[hsl(var(--muted))]">
                     {t('developerPage.effective', { value: t(`developer.route.${perDevice[device.deviceId] ?? globalValue}`) })}
                   </div>

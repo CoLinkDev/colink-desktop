@@ -90,7 +90,7 @@ export function DestinationDeviceDialog() {
     >
       {files.length > 0 && (
         <>
-          <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{t('systemShare.title')}</h3>
+          <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">{t('systemShare.title')}</h3>
           <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">
             {t('systemShare.fileCount', { count: files.length })}
           </div>
@@ -121,7 +121,7 @@ export function DestinationDeviceDialog() {
                 onClick={() => void handleSend(item.deviceId)}
                 type="button"
               >
-                <span className="min-w-0 truncate text-[13px] font-medium text-[hsl(var(--text))]">{item.name}</span>
+                <span className="font-display min-w-0 truncate text-[13px] font-medium text-[hsl(var(--text))]">{item.name}</span>
                 <span className="shrink-0 text-[11px] text-[hsl(var(--success))]">{t('devices.online')}</span>
               </button>
             ))}

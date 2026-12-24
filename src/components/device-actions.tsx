@@ -234,7 +234,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
       <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={Boolean(forgetTarget)}>
         {forgetTarget && (
           <>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+            <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
               {t('devices.forgetConfirmTitle')}
             </h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
@@ -255,7 +255,7 @@ export function DeviceOverflowMenu({ device }: DeviceOverflowMenuProps) {
       <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={Boolean(deleteTarget)}>
         {deleteTarget && (
           <>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+            <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
               {t('devices.unbindConfirmTitle')}
             </h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">

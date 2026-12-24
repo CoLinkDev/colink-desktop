@@ -169,7 +169,7 @@ export function DeveloperHeaderMenu() {
         <Bug aria-hidden="true" className="h-[15px] w-[15px] shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.65} />
         <span>{t('developer.title')}</span>
         {activeItems.length > 0 && (
-          <span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[hsl(var(--accent)/0.12)] px-1 text-[11px] font-semibold leading-none tabular-nums text-[hsl(var(--accent))]">
+          <span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[hsl(var(--accent)/0.12)] px-1 text-[11px] font-semibold leading-none text-[hsl(var(--accent))]">
             {activeItems.length}
           </span>
         )}

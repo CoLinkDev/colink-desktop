@@ -122,10 +122,10 @@ export function LanPairingDialog() {
               <ShieldCheck className="h-4 w-4 text-[hsl(var(--accent))]" />
             </div>
             <div>
-              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+              <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
                 {t('lanPairing.title')}
               </h3>
-              <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">
+              <div className="font-display mt-0.5 text-[12px] text-[hsl(var(--muted))]">
                 {request.name || request.deviceId}
               </div>
             </div>

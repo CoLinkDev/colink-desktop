@@ -105,7 +105,7 @@ export function FileOfferDialog() {
               <Download className="h-4 w-4 text-[hsl(var(--accent))]" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+              <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
                 {t('fileOffers.title')}
               </h3>
               <div className="mt-0.5 truncate text-[12px] text-[hsl(var(--muted))]">

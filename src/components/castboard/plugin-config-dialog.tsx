@@ -105,7 +105,7 @@ export function PluginConfigDialog({ plugin, language, onClose }: PluginConfigDi
         <div className="flex items-center gap-3">
           <Settings className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.65} />
           <div>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">
+            <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">
               {t('castboard.plugins.configTitle', { name: localizedText(plugin.name, language, plugin.id) })}
             </h3>
             <p className="mt-1 text-[12px] text-[hsl(var(--muted))]">{t('castboard.plugins.configDescription')}</p>

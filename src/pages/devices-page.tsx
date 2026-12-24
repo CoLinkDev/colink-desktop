@@ -104,7 +104,7 @@ export function DevicesPage() {
             )}
           </div>
 
-          <h2 className="text-[15px] font-semibold text-[hsl(var(--text))]">
+          <h2 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">
             {t('devices.pairQrTitle')}
           </h2>
           <p className="mb-3.5 mt-1 text-[13px] text-[hsl(var(--text-secondary))]">
@@ -169,7 +169,7 @@ export function DevicesPage() {
                   >
                     <Icon className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.6} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
+                      <div className="font-display truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
                         {candidate.name || candidate.deviceId}
                       </div>
                       <div className="truncate text-[12px] text-[hsl(var(--muted))]">

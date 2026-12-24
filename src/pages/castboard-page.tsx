@@ -361,7 +361,7 @@ export function CastBoardPage() {
       <Dialog className="w-[384px]" dismissible={false} open={Boolean(deletePlugin)}>
         {deletePlugin && (
           <>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.deleteTitle')}</h3>
+            <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.deleteTitle')}</h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
               {t('castboard.plugins.deleteDescription', { name: localizedText(deletePlugin.name, language) })}
             </p>

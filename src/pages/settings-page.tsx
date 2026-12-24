@@ -640,7 +640,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       >
         {pendingSettings && (
           <>
-            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]" id="switch-server-title">
+            <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]" id="switch-server-title">
               {t('settings.switchServerTitle')}
             </h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]" id="switch-server-message">
@@ -663,7 +663,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       <AuthDialog open={showAuthDialog} onClose={() => setShowAuthDialog(false)} />
 
       <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showLogoutConfirm}>
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</h3>
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">{t('nav.logout')}</h3>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
           {t('auth.logoutConfirmDesc')}
         </p>
@@ -691,7 +691,7 @@ function SettingsForm({ settings, onSave, onPickDownloadDirectory }: SettingsFor
       )}
 
       <Dialog className="w-[384px] px-5 pb-4 pt-5" dismissible={false} open={showRotateConfirm}>
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t('devices.rotateConfirmTitle')}
         </h3>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
@@ -732,7 +732,7 @@ function NcmHelpDialog({ open, onClose }: { open: boolean; onClose: () => void }
       open={open}
     >
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t('nowPlaying.ncmHelpTitle')}
         </h3>
         <button

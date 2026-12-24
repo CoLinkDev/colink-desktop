@@ -559,7 +559,7 @@ export function FilesPage() {
 function EmptyNotice({ title, description }: { title: string; description?: string }) {
   return (
     <div className="max-w-[440px] pt-1.5 select-none">
-      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{title}</b>
+      <b className="font-display block text-[14px] font-semibold text-[hsl(var(--text))]">{title}</b>
       {description && (
         <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{description}</p>
       )}
@@ -887,7 +887,7 @@ function FileEntryRow({
         )}
       </div>
 
-      <span className="truncate text-[12.5px] tabular-nums text-[hsl(var(--muted))]">
+      <span className="truncate text-[12.5px] text-[hsl(var(--muted))]">
         {entry.modified ? formatTimestamp(entry.modified) : '—'}
       </span>
 
@@ -907,7 +907,7 @@ function FileEntryRow({
             )}
           </div>
         ) : (
-          <span className="text-[12.5px] tabular-nums text-[hsl(var(--muted))]">
+          <span className="text-[12.5px] text-[hsl(var(--muted))]">
             {hasByteCount(entry.size) ? formatBytes(entry.size) : '—'}
           </span>
         )}

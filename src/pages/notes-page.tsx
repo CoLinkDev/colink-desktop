@@ -92,7 +92,7 @@ function NotesDialog({
         width === 'sm' ? 'max-w-[384px]' : width === 'md' ? 'max-w-[448px]' : 'max-w-[520px]',
       )}
     >
-      <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
+      <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">{title}</h3>
       {description && (
         <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
           {description}
@@ -925,7 +925,7 @@ export function NotesPage() {
                         <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
                           {note.title || t('notes.untitled')}
                         </span>
-                        <time className="shrink-0 whitespace-nowrap text-[11.5px] tabular-nums text-[hsl(var(--muted))]">
+                        <time className="shrink-0 whitespace-nowrap text-[11.5px] text-[hsl(var(--muted))]">
                           {formatTimestamp(note.updatedAt)}
                         </time>
                       </div>
@@ -1016,7 +1016,7 @@ export function NotesPage() {
                   setDraft({ ...draft, title: event.target.value })
                 }}
                 placeholder={t('notes.titlePlaceholder')}
-                className="min-w-0 flex-1 border-0 bg-transparent py-1 text-[19px] font-semibold text-[hsl(var(--text))] placeholder:text-[hsl(var(--muted))] focus:outline-none disabled:opacity-50"
+                className="font-display min-w-0 flex-1 border-0 bg-transparent py-1 text-[19px] font-semibold text-[hsl(var(--text))] placeholder:text-[hsl(var(--muted))] focus:outline-none disabled:opacity-50"
               />
               {editorStatusLabel && (
                 <span
@@ -1227,7 +1227,7 @@ export function NotesPage() {
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[hsl(var(--muted))]">
             <FileText className="h-9 w-9 opacity-60" strokeWidth={1.4} />
-            <b className="mt-1 text-[14px] font-semibold text-[hsl(var(--text))]">
+            <b className="font-display mt-1 text-[14px] font-semibold text-[hsl(var(--text))]">
               {t('notes.noNoteSelected')}
             </b>
             <Button className="mt-2" variant="primary" size="sm" onClick={startNewNote} disabled={editorBusy}>
@@ -1462,7 +1462,7 @@ export function NotesPage() {
           <>
             <div className="mb-2 flex items-center gap-2">
               <TriangleAlert className="h-[18px] w-[18px] shrink-0 text-[hsl(var(--warning))]" strokeWidth={1.7} />
-              <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">
+              <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))]">
                 {conflictNote.conflictKind === 'cloudDeleted'
                   ? t('notes.cloudDeletedTitle')
                   : conflictNote.conflictKind === 'delete'

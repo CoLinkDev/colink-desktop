@@ -443,7 +443,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             {/* Brand */}
             <div className="flex h-[46px] shrink-0 items-center gap-[9px] pl-[10px]">
               <BrandLogo />
-              <span className="text-[13.5px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
+              <span className="font-display text-[13.5px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
                 CoLink Desktop
               </span>
             </div>
@@ -541,7 +541,7 @@ export function AppLayout({ children }: PropsWithChildren) {
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span
                             className={cn(
-                              'truncate text-[13.5px] font-medium leading-[1.3] transition-colors duration-200',
+                              'font-display truncate text-[13.5px] font-medium leading-[1.3] transition-colors duration-200',
                               !status.online ? 'text-[hsl(var(--muted))]' : 'text-[hsl(var(--text))]',
                             )}
                           >
@@ -619,7 +619,7 @@ export function AppLayout({ children }: PropsWithChildren) {
           {/* Title row */}
           <header className="flex h-[46px] shrink-0 items-center gap-3 pl-6 pr-4">
             <div className="flex min-w-0 flex-1 items-center gap-[10px] select-none">
-              <h1 className="truncate text-[15px] font-semibold text-[hsl(var(--text))]">{pageTitle}</h1>
+              <h1 className="font-display truncate text-[15px] font-semibold text-[hsl(var(--text))]">{pageTitle}</h1>
               {isDeviceRoute && activeDeviceStatus && (
                 <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] text-[hsl(var(--muted))]">
                   <span
@@ -648,7 +648,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             {isDeviceRoute ? (
               peerDevices.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 pb-10 text-center">
-                  <div className="text-[14px] font-semibold text-[hsl(var(--text))]">{t('common.empty')}</div>
+                  <div className="font-display text-[14px] font-semibold text-[hsl(var(--text))]">{t('common.empty')}</div>
                   <p className="mt-1 text-[13px] text-[hsl(var(--muted))]">{t('devices.empty')}</p>
                   <Button className="mt-4" onClick={() => navigate('/devices')} variant="secondary">
                     <Plus className="h-4 w-4" />
@@ -728,7 +728,7 @@ export function AppLayout({ children }: PropsWithChildren) {
         dismissible={false}
         open={blocker.state === 'blocked' && !trafficStayBlocked}
       >
-        <h3 className="text-[15px] font-semibold text-[hsl(var(--text))] select-none">
+        <h3 className="font-display text-[15px] font-semibold text-[hsl(var(--text))] select-none">
           {t(notesRouteBlocked ? 'notes.discardChangesTitle' : terminalRouteActive ? 'terminal.leaveTitle' : 'settings.unsavedChangesTitle')}
         </h3>
         <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
@@ -855,7 +855,7 @@ function PairingCountBadge({ count }: { count: number }) {
     <span
       aria-label={label}
       className={cn(
-        'ml-auto inline-flex h-[14px] min-w-[14px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-[3px] text-[10px] font-medium leading-none tabular-nums text-[hsl(var(--accent-foreground))]',
+        'ml-auto inline-flex h-[14px] min-w-[14px] shrink-0 items-center justify-center rounded-full bg-[hsl(var(--accent))] px-[3px] text-[10px] font-medium leading-none text-[hsl(var(--accent-foreground))]',
         exiting ? 'animate-badge-out' : 'animate-badge-in',
       )}
       onAnimationEnd={(event) => {
