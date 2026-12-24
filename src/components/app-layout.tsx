@@ -17,7 +17,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { PropsWithChildren, ReactNode } from 'react'
+import type { CSSProperties, PropsWithChildren, ReactNode } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { NavLink, useBlocker, useLocation, useNavigate } from 'react-router-dom'
@@ -27,6 +27,7 @@ import { Toaster, toast } from 'sonner'
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
 import { useCastBoardStatus } from '../hooks/use-castboard-status'
 import { useLanPairingCandidates } from '../hooks/use-lan-pairing-candidates'
+import { SIDEBAR_WIDTH_VAR, useSidebarWidth } from '../hooks/use-sidebar-width'
 import {
   devicePlatformIcon,
   getCloudLabel,
@@ -41,6 +42,7 @@ import { DeveloperHeaderMenu } from './developer-header-menu'
 import { DeviceOverflowMenu } from './device-actions'
 import { sortDevices } from './device-sidebar'
 import { FileOfferDialog } from './file-offer-dialog'
+import { SidebarResizeHandle } from './sidebar-resize-handle'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
 import { WindowControls } from './window-controls'
@@ -86,6 +88,8 @@ export function AppLayout({ children }: PropsWithChildren) {
   const [discardingNavigation, setDiscardingNavigation] = useState(false)
   const [refreshingDevices, setRefreshingDevices] = useState(false)
 
+  const gridRef = useRef<HTMLDivElement>(null)
+  const [sidebarWidth, setSidebarWidth] = useSidebarWidth()
   const sideRef = useRef<HTMLElement>(null)
   const sideContentRef = useRef<HTMLDivElement>(null)
   const devlistWrapRef = useRef<HTMLDivElement>(null)
@@ -432,7 +436,11 @@ export function AppLayout({ children }: PropsWithChildren) {
 
   return (
     <>
-      <div className="grid h-screen w-screen grid-cols-[240px_minmax(0,1fr)] overflow-hidden bg-[hsl(var(--sidebar))]">
+      <div
+        className="grid h-screen w-screen grid-cols-[var(--sidebar-width)_minmax(0,1fr)] overflow-hidden bg-[hsl(var(--sidebar))]"
+        ref={gridRef}
+        style={{ [SIDEBAR_WIDTH_VAR]: `${sidebarWidth}px` } as CSSProperties}
+      >
         {/* Sidebar */}
         <aside className="relative flex min-h-0 flex-col select-none" ref={sideRef}>
           <span
@@ -613,6 +621,7 @@ export function AppLayout({ children }: PropsWithChildren) {
               </nav>
             </div>
           </div>
+          <SidebarResizeHandle gridRef={gridRef} onChange={setSidebarWidth} width={sidebarWidth} />
         </aside>
 
         {/* Right column */}

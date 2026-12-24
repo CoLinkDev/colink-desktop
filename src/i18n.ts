@@ -64,6 +64,7 @@ const resources = {
         loginHint: '登录后可连接其他网络中的设备',
         networkUnavailable: '网络不可用',
         pairingCandidates: '{{count}} 台设备可配对',
+        resize: '调整侧栏宽度',
       },
       tabs: {
         transfers: '收发',
@@ -890,6 +891,7 @@ const resources = {
         loginHint: 'Sign in to connect devices on other networks.',
         networkUnavailable: 'Network unavailable',
         pairingCandidates: '{{count}} device(s) available to pair',
+        resize: 'Resize sidebar',
       },
       tabs: {
         transfers: 'Transfers',
@@ -1719,6 +1721,7 @@ const resources = {
         loginHint: '登入後可連線至其他網路中的裝置',
         networkUnavailable: '網路無法使用',
         pairingCandidates: '{{count}} 台裝置可配對',
+        resize: '調整側欄寬度',
       },
       tabs: {
         transfers: '收發',
@@ -2545,6 +2548,7 @@ const resources = {
         loginHint: 'サインインすると他のネットワーク上のデバイスにも接続できます。',
         networkUnavailable: 'ネットワークを利用できません',
         pairingCandidates: '{{count}} 台のデバイスがペアリング可能',
+        resize: 'サイドバーの幅を調整',
       },
       tabs: {
         transfers: '送受信',
@@ -3371,6 +3375,7 @@ const resources = {
         loginHint: '로그인하면 다른 네트워크의 기기에도 연결할 수 있습니다.',
         networkUnavailable: '네트워크를 사용할 수 없음',
         pairingCandidates: '페어링 가능한 기기 {{count}}대',
+        resize: '사이드바 너비 조정',
       },
       tabs: {
         transfers: '전송',
@@ -4197,6 +4202,7 @@ const resources = {
         loginHint: 'Inicie sesión para conectar dispositivos de otras redes.',
         networkUnavailable: 'Red no disponible',
         pairingCandidates: '{{count}} dispositivo(s) disponibles para emparejar',
+        resize: 'Ajustar el ancho de la barra lateral',
       },
       tabs: {
         transfers: 'Transferencias',
@@ -5026,6 +5032,7 @@ const resources = {
         loginHint: 'Melden Sie sich an, um Geräte in anderen Netzwerken zu verbinden.',
         networkUnavailable: 'Netzwerk nicht verfügbar',
         pairingCandidates: '{{count}} Gerät(e) zum Koppeln verfügbar',
+        resize: 'Seitenleistenbreite anpassen',
       },
       tabs: {
         transfers: 'Übertragung',
@@ -5855,6 +5862,7 @@ const resources = {
         loginHint: 'Войдите, чтобы подключаться к устройствам в других сетях.',
         networkUnavailable: 'Сеть недоступна',
         pairingCandidates: 'Доступно устройств для сопряжения: {{count}}',
+        resize: 'Изменить ширину боковой панели',
       },
       tabs: {
         transfers: 'Передача',
