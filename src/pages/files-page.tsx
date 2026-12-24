@@ -6,11 +6,10 @@ import type { LucideIcon } from 'lucide-react'
 import {
   AlertCircle,
   Archive,
-  ChevronRight,
-  ChevronUp,
+  CornerLeftUp,
   Download,
-  EyeOff,
   ExternalLink,
+  EyeOff,
   File,
   FileAudio,
   FileCode2,
@@ -35,8 +34,8 @@ import {
   downloadRemoteFilesystemFile,
   listRemoteFilesystem,
   listRemoteFilesystemDownloads,
-  listRemoteFilesystemUploads,
   listRemoteFilesystemRoots,
+  listRemoteFilesystemUploads,
   openReceivedFile,
   pickFolders,
   revealReceivedFile,
@@ -48,19 +47,18 @@ import type {
   RemoteFilesystemRoot,
   RemoteFilesystemUpload,
 } from '../lib/types'
-import { cn, formatBytes, formatPlatformName, formatTimestamp } from '../lib/utils'
+import { cn, formatBytes, formatTimestamp } from '../lib/utils'
 
 const REMOTE_FILESYSTEM_DOWNLOADS_UPDATED_EVENT = 'remote-filesystem-downloads-updated'
 const REMOTE_FILESYSTEM_UPLOADS_UPDATED_EVENT = 'remote-filesystem-uploads-updated'
 const REMOTE_FILESYSTEM_UNSUPPORTED_ERROR = 'colink:filesystem.unsupported.v1'
 
+type NavDirection = 'fwd' | 'back' | 'fade'
+
 export function FilesPage() {
   const { t } = useTranslation()
-  const { transfers, setHeaderActions, pickFiles, cancelTransfer } = useAppState()
-  const {
-    selectedDeviceId,
-    selectedDevice,
-  } = useTargetDevices({
+  const { transfers, pickFiles, cancelTransfer } = useAppState()
+  const { selectedDeviceId, selectedDevice } = useTargetDevices({
     autoSelectFirst: false,
   })
   const deviceOnline = Boolean(selectedDevice?.online)
@@ -75,17 +73,23 @@ export function FilesPage() {
   const [error, setError] = useState<string | null>(null)
   const [downloads, setDownloads] = useState<RemoteFilesystemDownload[]>([])
   const [uploads, setUploads] = useState<RemoteFilesystemUpload[]>([])
+  const [navAnim, setNavAnim] = useState<{ key: number; dir: NavDirection }>({ key: 0, dir: 'fade' })
   const generationRef = useRef(0)
   const refreshedUploadSessionIds = useRef(new Set<string>())
   const selectedDeviceKey = deviceOnline && selectedDevice ? selectedDevice.deviceId : null
 
-  const loadRoots = useCallback(async () => {
+  const bumpNavAnim = useCallback((dir: NavDirection) => {
+    setNavAnim((prev) => ({ key: prev.key + 1, dir }))
+  }, [])
+
+  const loadRoots = useCallback(async (dir: NavDirection = 'fade') => {
     if (!selectedDeviceId) {
       return
     }
 
     const generation = generationRef.current + 1
     generationRef.current = generation
+    bumpNavAnim(dir)
     setLoading(true)
     setLoadingMore(false)
     setCurrentPath(null)
@@ -116,9 +120,9 @@ export function FilesPage() {
         setLoading(false)
       }
     }
-  }, [selectedDeviceId, t])
+  }, [bumpNavAnim, selectedDeviceId, t])
 
-  const loadDirectory = useCallback(async (path: string, append = false) => {
+  const loadDirectory = useCallback(async (path: string, append = false, dir: NavDirection = 'fade') => {
     if (!selectedDeviceId) {
       return
     }
@@ -127,10 +131,10 @@ export function FilesPage() {
     const generation = append ? generationRef.current : generationRef.current + 1
     if (!append) {
       generationRef.current = generation
+      bumpNavAnim(dir)
       setLoading(true)
       setLoadingMore(false)
       setCurrentPath(path)
-      setRoots([])
       setEntries([])
       setTotal(0)
       setHasMore(false)
@@ -147,9 +151,11 @@ export function FilesPage() {
         return
       }
       setCurrentPath(result.path)
-      setEntries((current) => append ? [...current, ...result.entries] : result.entries)
+      setEntries((current) => (append ? [...current, ...result.entries] : result.entries))
       setTotal(result.total)
       setHasMore(result.hasMore)
+      setUnsupported(false)
+      setError(null)
     } catch (requestError) {
       if (generationRef.current === generation) {
         if (isRemoteFilesystemUnsupportedError(requestError)) {
@@ -168,13 +174,13 @@ export function FilesPage() {
         }
       }
     }
-  }, [entries.length, selectedDeviceId, t])
+  }, [bumpNavAnim, entries.length, selectedDeviceId, t])
 
   const refresh = useCallback(() => {
     if (currentPath) {
-      void loadDirectory(currentPath)
+      void loadDirectory(currentPath, false, 'fade')
     } else {
-      void loadRoots()
+      void loadRoots('fade')
     }
   }, [currentPath, loadDirectory, loadRoots])
 
@@ -198,7 +204,7 @@ export function FilesPage() {
         disposed = true
       }
     }
-    void Promise.resolve().then(loadRoots)
+    void Promise.resolve().then(() => loadRoots('fade'))
   }, [loadRoots, selectedDeviceKey])
 
   useEffect(() => {
@@ -292,17 +298,11 @@ export function FilesPage() {
     if (!selectedDeviceId || !currentPath) {
       return
     }
-    const path = remoteChild(currentPath, entry.name)
     try {
-      const download = await downloadRemoteFilesystemFile(selectedDeviceId, path)
+      const download = await downloadRemoteFilesystemFile(selectedDeviceId, remoteChild(currentPath, entry.name))
       setDownloads((current) => mergeDownload(current, download))
     } catch (requestError) {
-      if (isRemoteFilesystemUnsupportedError(requestError)) {
-        setUnsupported(true)
-        setError(null)
-      } else {
-        setError(remoteFilesystemErrorMessage(requestError, t))
-      }
+      setError(remoteFilesystemErrorMessage(requestError, t))
     }
   }
 
@@ -344,154 +344,225 @@ export function FilesPage() {
     })
   }, [cancelTransfer, t])
 
-  useEffect(() => {
-    setHeaderActions(
-      <div className="flex items-center gap-1">
+  const activeRoot = useMemo(() => {
+    if (!currentPath) return null
+    return roots.find((root) => {
+      const normRoot = root.path.replace(/[\\/]+$/, '').toLowerCase()
+      const normCurrent = currentPath.replace(/[\\/]+$/, '').toLowerCase()
+      if (!normRoot) return root.path === '/' && currentPath.startsWith('/')
+      return normCurrent === normRoot || normCurrent.startsWith(`${normRoot}/`) || normCurrent.startsWith(`${normRoot}\\`)
+    }) ?? null
+  }, [currentPath, roots])
+
+  const breadcrumbs = useMemo(() => {
+    if (!currentPath) return []
+    const items = remoteBreadcrumbs(currentPath)
+    if (items.length > 0 && activeRoot?.label) {
+      return [{ ...items[0], label: activeRoot.label }, ...items.slice(1)]
+    }
+    return items
+  }, [activeRoot, currentPath])
+
+  function navigateUp() {
+    const parent = currentPath ? remoteParent(currentPath) : null
+    if (parent) {
+      void loadDirectory(parent, false, 'back')
+    } else {
+      void loadRoots('back')
+    }
+  }
+
+  function navigateBreadcrumb(targetPath: string, index: number) {
+    const currentDepth = breadcrumbs.length - 1
+    const dir: NavDirection = index > currentDepth ? 'fwd' : index < currentDepth ? 'back' : 'fade'
+    void loadDirectory(targetPath, false, dir)
+  }
+
+  const navAnimClass =
+    navAnim.dir === 'fwd'
+      ? 'animate-slide-in-right'
+      : navAnim.dir === 'back'
+        ? 'animate-slide-in-left'
+        : 'animate-fade-in'
+
+  if (!selectedDevice) {
+    return (
+      <div className="flex h-full min-h-0 flex-col px-6 py-5">
+        <EmptyNotice
+          description={t('files.selectDeviceDescription')}
+          title={t('files.selectDevice')}
+        />
+      </div>
+    )
+  }
+
+  if (!deviceOnline) {
+    return (
+      <div className="flex h-full min-h-0 flex-col px-6 py-5">
+        <EmptyNotice
+          description={t('devices.offlineUnavailable')}
+          title={t('devices.offline')}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      {/* Toolbar (.fbar) */}
+      <div className="flex shrink-0 items-center gap-1.5 pb-2 pl-3.5 pr-4 pt-2.5">
         <button
-          aria-label={t('common.send')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
-          disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
-          onClick={() => void requestUpload()}
-          title={t('common.send')}
+          aria-label={t('files.up')}
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-45"
+          disabled={!currentPath || loading || loadingMore || unsupported}
+          onClick={navigateUp}
+          title={t('files.up')}
           type="button"
         >
-          <Upload className="h-4 w-4" />
+          <CornerLeftUp className="h-4 w-4" strokeWidth={1.6} />
         </button>
+
+        <nav
+          aria-label={t('files.currentFolder')}
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap"
+        >
+          <button
+            className={cn(
+              'rounded-[5px] px-1.5 py-[3px] text-[13.5px] transition-colors hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
+              currentPath === null ? 'font-semibold text-[hsl(var(--text))]' : 'text-[hsl(var(--text-secondary))]',
+            )}
+            onClick={() => void loadRoots('back')}
+            type="button"
+          >
+            {t('files.rootsTitle')}
+          </button>
+
+          {breadcrumbs.map((item, index) => (
+            <span className="inline-flex min-w-0 items-center gap-0.5" key={item.path}>
+              <span className="text-[hsl(var(--muted))]">/</span>
+              <button
+                className={cn(
+                  'truncate rounded-[5px] px-1.5 py-[3px] text-[13.5px] transition-colors hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))]',
+                  index === breadcrumbs.length - 1
+                    ? 'font-semibold text-[hsl(var(--text))]'
+                    : 'text-[hsl(var(--text-secondary))]',
+                )}
+                onClick={() => navigateBreadcrumb(item.path, index)}
+                title={item.path}
+                type="button"
+              >
+                {item.label}
+              </button>
+            </span>
+          ))}
+        </nav>
+
+        {activeRoot && hasByteCount(activeRoot.totalBytes) && hasByteCount(activeRoot.freeBytes) && (
+          <span className="mr-1.5 shrink-0 whitespace-nowrap text-[12px] text-[hsl(var(--muted))]">
+            {t('files.storageAvailable', {
+              free: formatBytes(activeRoot.freeBytes),
+              total: formatBytes(activeRoot.totalBytes),
+            })}
+          </span>
+        )}
+
+        <Button
+          disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
+          onClick={() => void requestUpload()}
+          size="sm"
+          title={t('common.send')}
+          variant="secondary"
+        >
+          <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span>{t('common.send')}</span>
+        </Button>
+
         <button
           aria-label={t('transfers.selectFolderBtn')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-45"
           disabled={!selectedDevice || !deviceOnline || !currentPath || loading || loadingMore || unsupported}
           onClick={() => void requestFolderUpload()}
           title={t('transfers.selectFolderBtn')}
           type="button"
         >
-          <FolderUp className="h-4 w-4" />
+          <FolderUp className="h-4 w-4" strokeWidth={1.6} />
         </button>
+
         <button
           aria-label={t('common.refresh')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))] disabled:opacity-40"
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94] disabled:pointer-events-none disabled:opacity-45"
           disabled={!selectedDevice || !deviceOnline || loading || loadingMore || unsupported}
           onClick={refresh}
           title={t('common.refresh')}
           type="button"
         >
-          <RefreshCw className={cn('h-4 w-4', (loading || loadingMore) && 'animate-spin')} />
+          <RefreshCw className={cn('h-4 w-4', (loading || loadingMore) && 'animate-spin')} strokeWidth={1.6} />
         </button>
-      </div>,
-    )
-    return () => setHeaderActions(null)
-  }, [currentPath, deviceOnline, loading, loadingMore, refresh, requestFolderUpload, requestUpload, selectedDevice, setHeaderActions, t, unsupported])
+      </div>
 
-  function navigateUp() {
-    const parent = currentPath ? remoteParent(currentPath) : null
-    if (parent) {
-      void loadDirectory(parent)
-    } else {
-      void loadRoots()
-    }
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
-        {!selectedDevice ? (
-          <EmptySelection />
-        ) : !deviceOnline ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-              <FolderOpen className="h-6 w-6" />
+      {/* Main content area (.ftable) */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        {error && (
+          <div className="mb-3 flex items-center gap-3 rounded-[8px] border border-[hsl(var(--danger)/0.22)] bg-[hsl(var(--danger)/0.08)] px-3 py-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[hsl(var(--danger))]" />
+            <div className="min-w-0 flex-1">
+              <b className="block text-[13px] font-medium text-[hsl(var(--text))]">{t('files.errorTitle')}</b>
+              <span className="block break-words text-[12px] text-[hsl(var(--text-secondary))]">{error}</span>
             </div>
-            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
-            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
+            <Button onClick={refresh} size="sm" variant="secondary">
+              {t('files.retry')}
+            </Button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex min-h-[240px] items-center justify-center">
+            <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
+          </div>
+        ) : unsupported ? (
+          <div className="px-2 pt-3">
+            <EmptyNotice
+              description={t('files.unsupportedDescription')}
+              title={t('files.unsupportedTitle')}
+            />
+          </div>
+        ) : currentPath === null ? (
+          <div className={navAnimClass} key={`roots:${navAnim.key}`}>
+            <RootsView
+              onOpen={(path) => void loadDirectory(path, false, 'fwd')}
+              roots={roots}
+            />
           </div>
         ) : (
-          <div className="mx-auto flex min-h-full max-w-6xl flex-col">
-            <div className="mb-5 flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))]">
-                <HardDrive className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[15px] font-semibold text-[hsl(var(--text))]">{selectedDevice.name}</div>
-                <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">{formatPlatformName(selectedDevice.type, t)}</div>
-              </div>
-            </div>
-
-            {error && (
-              <div className="mb-5 flex items-start gap-3 rounded-xl border border-[hsl(var(--danger)/0.22)] bg-[hsl(var(--danger)/0.08)] px-4 py-3 text-[13px] text-[hsl(var(--danger))]">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium">{t('files.errorTitle')}</div>
-                  <div className="mt-0.5 break-words text-[12px] opacity-90">{error}</div>
-                </div>
-                <Button onClick={refresh} size="sm" variant="secondary">
-                  {t('files.retry')}
-                </Button>
-              </div>
-            )}
-
-            {loading ? (
-              <LoadingState />
-            ) : unsupported ? (
-              <UnsupportedState />
-            ) : currentPath === null ? (
-              <RootsView roots={roots} onOpen={(path) => void loadDirectory(path)} />
-            ) : (
-                <DirectoryView
-                  currentPath={currentPath}
-                  downloadsByPath={downloadsByPath}
-                  entries={entries}
-                hasMore={hasMore}
-                loadingMore={loadingMore}
-                onDownload={requestDownload}
-                onLoadMore={() => void loadDirectory(currentPath, true)}
-                onNavigate={(
-                  path,
-                ) => void loadDirectory(path)}
-                onNavigateUp={navigateUp}
-                  onOpenDirectory={(entry) => void loadDirectory(remoteChild(currentPath, entry.name))}
-                  onCancelUpload={requestUploadCancel}
-                  total={total}
-                  transfers={transfers}
-                  uploadsByPath={uploadsByPath}
-              />
-            )}
-          </div>
+          <DirectoryView
+            animClass={navAnimClass}
+            animKey={navAnim.key}
+            currentPath={currentPath}
+            downloadsByPath={downloadsByPath}
+            entries={entries}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            onCancelUpload={requestUploadCancel}
+            onDownload={requestDownload}
+            onLoadMore={() => void loadDirectory(currentPath, true, 'fade')}
+            onOpenDirectory={(entry) => void loadDirectory(remoteChild(currentPath, entry.name), false, 'fwd')}
+            total={total}
+            transfers={transfers}
+            uploadsByPath={uploadsByPath}
+          />
         )}
       </div>
     </div>
   )
 }
 
-function EmptySelection() {
-  const { t } = useTranslation()
+function EmptyNotice({ title, description }: { title: string; description?: string }) {
   return (
-    <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-        <FolderOpen className="h-6 w-6" />
-      </div>
-      <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('files.selectDevice')}</div>
-      <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('files.selectDeviceDescription')}</p>
-    </div>
-  )
-}
-
-function LoadingState() {
-  return (
-    <div className="flex min-h-[300px] items-center justify-center">
-      <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
-    </div>
-  )
-}
-
-function UnsupportedState() {
-  const { t } = useTranslation()
-  return (
-    <div className="flex min-h-[300px] flex-col items-center justify-center text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-        <HardDrive className="h-6 w-6" />
-      </div>
-      <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('files.unsupportedTitle')}</div>
-      <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('files.unsupportedDescription')}</p>
+    <div className="max-w-[440px] pt-1.5 select-none">
+      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{title}</b>
+      {description && (
+        <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{description}</p>
+      )}
     </div>
   )
 }
@@ -499,42 +570,48 @@ function UnsupportedState() {
 function RootsView({ roots, onOpen }: { roots: RemoteFilesystemRoot[]; onOpen: (path: string) => void }) {
   const { t } = useTranslation()
   if (roots.length === 0) {
-    return <EmptyContent message={t('files.locationsEmpty')} />
+    return (
+      <div className="px-2 pt-3">
+        <EmptyNotice title={t('files.locationsEmpty')} />
+      </div>
+    )
   }
 
   return (
-    <section>
-      <div className="mb-3 text-[12px] font-semibold uppercase tracking-widest text-[hsl(var(--muted))]">{t('files.rootsTitle')}</div>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {roots.map((root) => (
-          <button
-            className="group rounded-xl border bg-[hsl(var(--panel))] p-4 text-left transition-colors hover:bg-[hsl(var(--panel-2)/0.45)]"
-            key={root.path}
-            onClick={() => onOpen(root.path)}
-            type="button"
-          >
-            <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))] group-hover:text-[hsl(var(--text))]">
-                <FolderOpen className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-[hsl(var(--text))]">{root.label || root.path}</div>
-                <div className="mt-1 truncate font-mono text-[11px] text-[hsl(var(--muted))]">{root.path}</div>
-                {hasByteCount(root.totalBytes) && hasByteCount(root.freeBytes) && (
-                  <div className="mt-2 text-[11px] text-[hsl(var(--text-secondary))]">
-                    {t('files.storageAvailable', { free: formatBytes(root.freeBytes), total: formatBytes(root.totalBytes) })}
-                  </div>
-                )}
-              </div>
+    <div className="grid grid-cols-1 gap-2.5 pt-1 md:grid-cols-2 xl:grid-cols-3">
+      {roots.map((root) => (
+        <button
+          className="flex items-start gap-3 rounded-[10px] border border-[hsl(var(--border))] px-4 py-3.5 text-left transition-colors duration-150 hover:bg-[hsl(var(--hover-2))]"
+          key={root.path}
+          onClick={() => onOpen(root.path)}
+          type="button"
+        >
+          <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.6} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
+              {root.label || root.path}
             </div>
-          </button>
-        ))}
-      </div>
-    </section>
+            <div className="mt-0.5 truncate font-mono text-[12px] text-[hsl(var(--muted))]">
+              {root.path}
+            </div>
+            {hasByteCount(root.totalBytes) && hasByteCount(root.freeBytes) && (
+              <div className="mt-1.5 text-[12px] text-[hsl(var(--text-secondary))]">
+                {t('files.storageAvailable', {
+                  free: formatBytes(root.freeBytes),
+                  total: formatBytes(root.totalBytes),
+                })}
+              </div>
+            )}
+          </div>
+        </button>
+      ))}
+    </div>
   )
 }
 
 interface DirectoryViewProps {
+  animClass: string
+  animKey: number
   currentPath: string
   downloadsByPath: Map<string, RemoteFilesystemDownload>
   uploadsByPath: Map<string, RemoteFilesystemUpload>
@@ -543,8 +620,6 @@ interface DirectoryViewProps {
   loadingMore: boolean
   onDownload: (entry: RemoteFilesystemEntry) => Promise<void>
   onLoadMore: () => void
-  onNavigate: (path: string) => void
-  onNavigateUp: () => void
   onOpenDirectory: (entry: RemoteFilesystemEntry) => void
   onCancelUpload: (fileId: string) => void
   total: number
@@ -552,6 +627,8 @@ interface DirectoryViewProps {
 }
 
 function DirectoryView({
+  animClass,
+  animKey,
   currentPath,
   downloadsByPath,
   uploadsByPath,
@@ -560,112 +637,80 @@ function DirectoryView({
   loadingMore,
   onDownload,
   onLoadMore,
-  onNavigate,
-  onNavigateUp,
   onOpenDirectory,
   onCancelUpload,
   total,
   transfers,
 }: DirectoryViewProps) {
   const { t } = useTranslation()
-  const breadcrumbs = remoteBreadcrumbs(currentPath)
-  const pendingUploads = [...uploadsByPath.values()].filter((upload) =>
-    remoteParent(upload.remotePath) === currentPath
+  const pendingUploads = [...uploadsByPath.values()].filter(
+    (upload) =>
+      remoteParent(upload.remotePath) === currentPath
       && !entries.some((entry) => remoteChild(currentPath, entry.name) === upload.remotePath)
       && uploadTransferStatus(upload, transfers) !== 'completed',
   )
 
+  if (entries.length === 0 && pendingUploads.length === 0) {
+    return (
+      <div className={cn('px-2 pt-3', animClass)} key={`empty:${animKey}`}>
+        <EmptyNotice title={t('files.directoryEmpty')} />
+      </div>
+    )
+  }
+
   return (
-    <section className="overflow-hidden rounded-xl border bg-[hsl(var(--panel))]">
-      <div className="border-b bg-[hsl(var(--panel-2)/0.2)] px-5 py-3.5">
-        <div className="flex items-center gap-3">
-          <button
-            aria-label={t('files.up')}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel))] hover:text-[hsl(var(--text))]"
-            onClick={onNavigateUp}
-            title={t('files.up')}
-            type="button"
-          >
-            <ChevronUp className="h-4 w-4" />
-          </button>
-          <nav className="min-w-0 flex flex-1 items-center overflow-x-auto whitespace-nowrap scrollbar-none" aria-label={t('files.currentFolder')}>
-            {breadcrumbs.map((item, index) => (
-              <div className="flex min-w-0 items-center" key={item.path}>
-                {index > 0 && <ChevronRight className="mx-1 h-3.5 w-3.5 shrink-0 text-[hsl(var(--muted))]" />}
-                <button
-                  className={cn(
-                    'truncate rounded px-1.5 py-1 text-[12px] transition-colors hover:bg-[hsl(var(--panel))]',
-                    index === breadcrumbs.length - 1 ? 'font-medium text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
-                  )}
-                  onClick={() => onNavigate(item.path)}
-                  title={item.path}
-                  type="button"
-                >
-                  {item.label}
-                </button>
-              </div>
-            ))}
-          </nav>
-          <div className="shrink-0 text-[11px] text-[hsl(var(--muted))]">{t('files.itemCount', { count: total })}</div>
-        </div>
+    <div>
+      {/* Sticky table header (.fhead.fgrid) */}
+      <div className="colink-fgrid sticky top-0 z-[1] h-[30px] bg-[hsl(var(--panel))] pl-2 pr-1 text-[12px] text-[hsl(var(--muted))]">
+        <span />
+        <span>{t('files.columns.name')}</span>
+        <span>{t('files.columns.modified')}</span>
+        <span className="pr-2.5 text-right">{t('files.columns.size')}</span>
+        <span className="pr-1.5 text-right">{t('files.columns.actions')}</span>
       </div>
 
-      {entries.length === 0 && pendingUploads.length === 0 ? (
-        <EmptyContent message={t('files.directoryEmpty')} />
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] table-fixed text-left">
-            <thead className="border-b text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted))]">
-              <tr>
-                <th className="w-[48%] px-5 py-3 font-semibold">{t('files.columns.name')}</th>
-                <th className="w-[19%] px-4 py-3 font-semibold">{t('files.columns.modified')}</th>
-                <th className="w-[15%] px-4 py-3 text-right font-semibold">{t('files.columns.size')}</th>
-                <th className="w-[18%] px-5 py-3 text-right font-semibold">{t('files.columns.actions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {entries.map((entry) => {
-                const path = remoteChild(currentPath, entry.name)
-                const upload = uploadsByPath.get(path)
-                return (
-                  <FileEntryRow
-                    download={downloadsByPath.get(path)}
-                    entry={entry}
-                    key={`${entry.kind}:${entry.name}`}
-                    onCancelUpload={onCancelUpload}
-                    onDownload={() => void onDownload(entry)}
-                    onOpenDirectory={() => onOpenDirectory(entry)}
-                    transfers={transfers}
-                    upload={uploadTransferStatus(upload, transfers) === 'completed' ? undefined : upload}
-                  />
-                )
-              })}
-              {pendingUploads.map((upload) => (
-                <FileEntryRow
-                  download={undefined}
-                  entry={remoteUploadEntry(upload)}
-                  key={`upload:${upload.requestId}`}
-                  onCancelUpload={onCancelUpload}
-                  onDownload={() => undefined}
-                  onOpenDirectory={() => undefined}
-                  transfers={transfers}
-                  upload={upload}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {/* Rows */}
+      <div className={animClass} key={`rows:${animKey}`}>
+        {entries.map((entry) => {
+          const path = remoteChild(currentPath, entry.name)
+          const upload = uploadsByPath.get(path)
+          return (
+            <FileEntryRow
+              download={downloadsByPath.get(path)}
+              entry={entry}
+              key={`${entry.kind}:${entry.name}`}
+              onCancelUpload={onCancelUpload}
+              onDownload={() => void onDownload(entry)}
+              onOpenDirectory={() => onOpenDirectory(entry)}
+              transfers={transfers}
+              upload={uploadTransferStatus(upload, transfers) === 'completed' ? undefined : upload}
+            />
+          )
+        })}
+        {pendingUploads.map((upload) => (
+          <FileEntryRow
+            download={undefined}
+            entry={remoteUploadEntry(upload)}
+            key={`upload:${upload.requestId}`}
+            onCancelUpload={onCancelUpload}
+            onDownload={() => undefined}
+            onOpenDirectory={() => undefined}
+            transfers={transfers}
+            upload={upload}
+          />
+        ))}
+      </div>
 
-      {hasMore && (
-        <div className="border-t p-4 text-center">
-          <Button disabled={loadingMore} onClick={onLoadMore} variant="secondary">
+      <div className="mt-3 flex items-center justify-between px-2 pb-1 text-[12px] text-[hsl(var(--muted))]">
+        <span>{t('files.itemCount', { count: total })}</span>
+        {hasMore && (
+          <Button disabled={loadingMore} onClick={onLoadMore} size="sm" variant="secondary">
             {loadingMore && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
             {t('files.loadMore')}
           </Button>
-        </div>
-      )}
-    </section>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -697,6 +742,7 @@ function FileEntryRow({
   const waitingForOffer = Boolean(download) && !sessionId && !hasDownloadError
   const waitingForApproval = Boolean(sessionId) && !transfer && !hasDownloadError
   const active = Boolean(transfer) && !failed && !terminal
+
   const uploadSessionId = upload?.sessionId
   const uploadTransfer = uploadSessionId ? transfers.find((item) => item.fileId === uploadSessionId) : undefined
   const uploadStatus = uploadTransfer?.status
@@ -710,11 +756,20 @@ function FileEntryRow({
   const uploadProgress = uploadTransfer && uploadTransfer.fileSize > 0
     ? Math.min(1, Math.max(0, uploadTransfer.transferredBytes / uploadTransfer.fileSize))
     : 0
+  const downloadProgress = transfer && transfer.fileSize > 0
+    ? Math.min(1, Math.max(0, transfer.transferredBytes / transfer.fileSize))
+    : 0
+
   const status = upload
     ? remoteUploadStatus(upload, uploadStatus, uploadTransfer?.transferredBytes, uploadTransfer?.fileSize, t)
     : downloadStatus(download, transfer?.status, t)
   const statusError = upload ? upload.error : download?.error
   const statusFailed = upload ? uploadFailed : failed
+  const showInlineProgress = upload
+    ? (uploadActive || uploadWaitingForOffer || uploadWaitingForApproval)
+    : (active || waitingForOffer || waitingForApproval)
+  const inlineProgress = upload ? uploadProgress : downloadProgress
+  const inlineActive = upload ? uploadActive : active
 
   function openDirectoryFromRow() {
     if (isDirectory) {
@@ -723,10 +778,10 @@ function FileEntryRow({
   }
 
   return (
-    <tr
+    <div
       className={cn(
-        'transition-colors hover:bg-[hsl(var(--panel-2)/0.45)]',
-        isDirectory && 'cursor-pointer focus-visible:bg-[hsl(var(--panel-2)/0.45)] focus-visible:outline-none',
+        'colink-fgrid group/frow min-h-[38px] rounded-[6px] py-0.5 pl-2 pr-1 transition-colors duration-100 hover:bg-[hsl(var(--hover-2))]',
+        isDirectory && 'cursor-pointer focus-visible:bg-[hsl(var(--hover-2))] focus-visible:outline-none',
       )}
       onClick={isDirectory ? openDirectoryFromRow : undefined}
       onKeyDown={(event) => {
@@ -739,86 +794,144 @@ function FileEntryRow({
       role={isDirectory ? 'button' : undefined}
       tabIndex={isDirectory ? 0 : undefined}
     >
-      <td className="px-5 py-3.5">
-        <div className="flex min-w-0 max-w-full items-center gap-3 text-left">
-          <div className={cn(
-            'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
-            isDirectory ? 'bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))]' : 'bg-[hsl(var(--panel-2)/0.65)] text-[hsl(var(--muted))]',
-          )}>
-            <EntryIcon entry={entry} />
-          </div>
-          <div className="min-w-0">
-            <div className={cn('truncate text-[13px] text-[hsl(var(--text))]', isDirectory && 'font-medium')} title={entry.name}>
-              {entry.name}
+      <span className="text-[hsl(var(--muted))]">
+        <EntryIcon entry={entry} />
+      </span>
+
+      <div className="flex min-w-0 items-center gap-1.5 pr-3">
+        <span
+          className={cn(
+            'truncate text-[13.5px] text-[hsl(var(--text))]',
+            isDirectory && 'font-medium',
+          )}
+          title={entry.name}
+        >
+          {entry.name}
+        </span>
+        {entry.readonly && (
+          <LockKeyhole aria-label={t('files.readonly')} className="h-3 w-3 shrink-0 text-[hsl(var(--muted))]" />
+        )}
+        {entry.hidden && (
+          <EyeOff aria-label={t('files.hidden')} className="h-3 w-3 shrink-0 text-[hsl(var(--muted))]" />
+        )}
+        {status && statusFailed && (
+          <span
+            className="truncate text-[11.5px] text-[hsl(var(--danger))]"
+            title={statusError ? remoteFilesystemErrorMessage(statusError, t) : undefined}
+          >
+            {status}
+          </span>
+        )}
+      </div>
+
+      <span className="truncate text-[12.5px] text-[hsl(var(--muted))]">
+        {entry.modified ? formatTimestamp(entry.modified) : '—'}
+      </span>
+
+      <div className="pr-2.5 text-right">
+        {showInlineProgress ? (
+          <div className="flex flex-col items-end gap-[3px]" title={status || undefined}>
+            <div className="h-[3px] w-[88px] overflow-hidden rounded-[2px] bg-[hsl(var(--border))]">
+              <div
+                className="h-full rounded-[2px] bg-[hsl(var(--success))] transition-[width] duration-[250ms] ease-linear"
+                style={{ width: `${inlineActive ? Math.max(4, inlineProgress * 100) : 0}%` }}
+              />
             </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[hsl(var(--muted))]">
-              {entry.readonly && <LockKeyhole className="h-3 w-3" aria-label={t('files.readonly')} />}
-              {entry.hidden && <EyeOff className="h-3 w-3" aria-label={t('files.hidden')} />}
-              {status && <span className={cn(statusFailed && 'text-[hsl(var(--danger))]', !statusFailed && 'text-[hsl(var(--text-secondary))]')} title={statusError ? remoteFilesystemErrorMessage(statusError, t) : undefined}>{status}</span>}
-            </div>
-          </div>
-        </div>
-      </td>
-      <td className="px-4 py-3.5 text-[12px] text-[hsl(var(--muted))]">{entry.modified ? formatTimestamp(entry.modified) : '—'}</td>
-      <td className="px-4 py-3.5 text-right text-[12px] text-[hsl(var(--muted))]">{hasByteCount(entry.size) ? formatBytes(entry.size) : '—'}</td>
-      <td className="px-5 py-3.5" onClick={(event) => event.stopPropagation()}>
-        <div className="flex justify-end gap-1.5">
-            {upload ? (
-              <>
-                {(uploadActive || uploadWaitingForOffer || uploadWaitingForApproval) && (
-                  <TransferProgressIndicator progress={uploadProgress} title={status || undefined} />
-                )}
-                {uploadCancellable && uploadTransfer && (
-                  <ActionButton icon={X} label={t('transfers.cancelTitle')} onClick={() => onCancelUpload(uploadTransfer.fileId)} />
-                )}
-              </>
-            ) : completed && transfer ? (
-              <>
-                <ActionButton icon={ExternalLink} label={t('files.open')} onClick={() => void openReceivedFile(transfer.fileId)} />
-                <ActionButton icon={FolderOpen} label={t('files.showInFolder')} onClick={() => void revealReceivedFile(transfer.fileId)} />
-              </>
-            ) : active || waitingForOffer || waitingForApproval ? (
-              <span className="inline-flex h-8 w-8 items-center justify-center text-[hsl(var(--muted))]" title={status || undefined}>
-                <LoaderCircle className="h-4 w-4 animate-spin" />
+            {status && (
+              <span className="max-w-full truncate text-[11.5px] text-[hsl(var(--muted))]">
+                {status}
               </span>
-            ) : (
-              <ActionButton icon={Download} label={t('files.download')} onClick={onDownload} />
             )}
           </div>
-      </td>
-    </tr>
+        ) : (
+          <span className="text-[12.5px] text-[hsl(var(--muted))]">
+            {hasByteCount(entry.size) ? formatBytes(entry.size) : '—'}
+          </span>
+        )}
+      </div>
+
+      <div className="flex justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
+        {upload ? (
+          <>
+            {(uploadActive || uploadWaitingForOffer || uploadWaitingForApproval) && !uploadCancellable && (
+              <span className="grid h-7 w-7 place-items-center text-[hsl(var(--muted))]" title={status || undefined}>
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              </span>
+            )}
+            {uploadCancellable && uploadTransfer && (
+              <ActionButton icon={X} label={t('transfers.cancelTitle')} onClick={() => onCancelUpload(uploadTransfer.fileId)} />
+            )}
+          </>
+        ) : completed && transfer ? (
+          <>
+            <ActionButton
+              className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+              icon={ExternalLink}
+              label={t('files.open')}
+              onClick={() => void openReceivedFile(transfer.fileId)}
+            />
+            <ActionButton
+              className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+              icon={FolderOpen}
+              label={t('files.showInFolder')}
+              onClick={() => void revealReceivedFile(transfer.fileId)}
+            />
+          </>
+        ) : active || waitingForOffer || waitingForApproval ? (
+          <span className="grid h-7 w-7 place-items-center text-[hsl(var(--muted))]" title={status || undefined}>
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+          </span>
+        ) : (
+          <ActionButton
+            className="opacity-0 focus-visible:opacity-100 group-hover/frow:opacity-100"
+            icon={Download}
+            label={t('files.download')}
+            onClick={onDownload}
+          />
+        )}
+      </div>
+    </div>
   )
 }
 
-function ActionButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) {
+function ActionButton({
+  className,
+  icon: Icon,
+  label,
+  onClick,
+}: {
+  className?: string
+  icon: LucideIcon
+  label: string
+  onClick: () => void
+}) {
   return (
     <button
       aria-label={label}
-      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border text-[hsl(var(--muted))] transition-colors hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]"
+      className={cn(
+        'grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[opacity,background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94]',
+        className,
+      )}
       onClick={onClick}
       title={label}
       type="button"
     >
-      <Icon className="h-3.5 w-3.5" />
+      <Icon className="h-3.5 w-3.5" strokeWidth={1.6} />
     </button>
   )
 }
 
 function EntryIcon({ entry }: { entry: RemoteFilesystemEntry }) {
   const className = 'h-4 w-4'
-  if (entry.kind === 'directory') return <Folder className={className} />
+  if (entry.kind === 'directory') return <Folder className={className} strokeWidth={1.6} />
   const extension = entry.name.split('.').pop()?.toLowerCase() ?? ''
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) return <FileImage className={className} />
-  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', '3gp'].includes(extension)) return <FileVideo className={className} />
-  if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'wma'].includes(extension)) return <FileAudio className={className} />
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(extension)) return <Archive className={className} />
-  if (['kt', 'java', 'py', 'js', 'ts', 'tsx', 'html', 'css', 'json', 'xml', 'cpp', 'c', 'sh', 'bat'].includes(extension)) return <FileCode2 className={className} />
-  if (['pdf', 'doc', 'docx', 'txt', 'rtf', 'odt', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'odp'].includes(extension)) return <FileText className={className} />
-  return <File className={className} />
-}
-
-function EmptyContent({ message }: { message: string }) {
-  return <div className="py-20 text-center text-[13px] text-[hsl(var(--muted))]">{message}</div>
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) return <FileImage className={className} strokeWidth={1.6} />
+  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', '3gp'].includes(extension)) return <FileVideo className={className} strokeWidth={1.6} />
+  if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'wma'].includes(extension)) return <FileAudio className={className} strokeWidth={1.6} />
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(extension)) return <Archive className={className} strokeWidth={1.6} />
+  if (['kt', 'java', 'py', 'js', 'ts', 'tsx', 'html', 'css', 'json', 'xml', 'cpp', 'c', 'sh', 'bat'].includes(extension)) return <FileCode2 className={className} strokeWidth={1.6} />
+  if (['pdf', 'doc', 'docx', 'txt', 'rtf', 'odt', 'xls', 'xlsx', 'csv', 'ods', 'ppt', 'pptx', 'odp'].includes(extension)) return <FileText className={className} strokeWidth={1.6} />
+  return <File className={className} strokeWidth={1.6} />
 }
 
 function downloadStatus(
@@ -866,30 +979,6 @@ function remoteUploadEntry(upload: RemoteFilesystemUpload): RemoteFilesystemEntr
     readonly: false,
     hidden: false,
   }
-}
-
-function TransferProgressIndicator({ progress, title }: { progress: number; title?: string }) {
-  const radius = 8
-  const circumference = 2 * Math.PI * radius
-  const offset = circumference * (1 - progress)
-  return (
-    <span className="inline-flex h-8 w-8 items-center justify-center text-[hsl(var(--primary))]" title={title}>
-      <svg aria-hidden="true" className="h-4 w-4 -rotate-90" viewBox="0 0 20 20">
-        <circle className="text-[hsl(var(--panel-2))]" cx="10" cy="10" fill="none" r={radius} stroke="currentColor" strokeWidth="2" />
-        <circle
-          cx="10"
-          cy="10"
-          fill="none"
-          r={radius}
-          stroke="currentColor"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          strokeWidth="2"
-        />
-      </svg>
-    </span>
-  )
 }
 
 function mergeDownload(current: RemoteFilesystemDownload[], next: RemoteFilesystemDownload) {
