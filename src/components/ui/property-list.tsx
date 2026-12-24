@@ -59,7 +59,7 @@ export function PropertyRow({
   return (
     <div
       className={cn(
-        "group/prow relative grid gap-1 px-[14px] py-[10px] before:absolute before:inset-x-[14px] before:top-0 before:h-px before:bg-[hsl(var(--border))] before:content-[''] first:before:hidden",
+        "group/prow relative grid gap-1 px-[14px] py-[10px] before:absolute before:inset-x-[14px] before:top-0 before:border-t before:border-[hsl(var(--border))] before:content-[''] first:before:hidden",
         layout === 'inline' && 'sm:grid-cols-[132px_minmax(0,1fr)] sm:items-start sm:gap-3',
         className,
       )}

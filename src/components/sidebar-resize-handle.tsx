@@ -107,7 +107,7 @@ export function SidebarResizeHandle({
       {/* Sits over the main surface's 1px left border; starts below its rounded corner. */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 left-[2px] top-[8px] w-[2px] bg-[hsl(var(--border-strong))] opacity-0 transition-opacity duration-150 group-hover/resize:opacity-100 group-hover/resize:delay-150 group-focus-visible/resize:opacity-100 group-data-[dragging=true]/resize:opacity-100 group-data-[dragging=true]/resize:delay-0"
+        className="pointer-events-none absolute bottom-0 left-[2px] top-[8px] border-l-2 border-[hsl(var(--border-strong))] opacity-0 transition-opacity duration-150 group-hover/resize:opacity-100 group-hover/resize:delay-150 group-focus-visible/resize:opacity-100 group-data-[dragging=true]/resize:opacity-100 group-data-[dragging=true]/resize:delay-0"
       />
     </div>
   )

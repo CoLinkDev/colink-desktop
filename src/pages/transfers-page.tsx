@@ -507,9 +507,9 @@ export function TransfersPage() {
               >
                 {showDate && (
                   <div className="mb-4 mt-1 flex items-center gap-3 text-[12px] text-[hsl(var(--muted))] select-none">
-                    <span className="h-px flex-1 bg-[hsl(var(--border))]" />
+                    <span className="flex-1 border-t border-[hsl(var(--border))]" />
                     <span>{formatDayLabel(item.timestamp, i18n.language)}</span>
-                    <span className="h-px flex-1 bg-[hsl(var(--border))]" />
+                    <span className="flex-1 border-t border-[hsl(var(--border))]" />
                   </div>
                 )}
 

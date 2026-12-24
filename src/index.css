@@ -484,8 +484,8 @@
   }
 
   .rich-editor-separator {
-    @apply mx-[6px] h-4 w-px shrink-0;
-    background: hsl(var(--border));
+    @apply mx-[6px] h-4 shrink-0;
+    border-left: 1px solid hsl(var(--border));
   }
 
   .rich-editor-content {

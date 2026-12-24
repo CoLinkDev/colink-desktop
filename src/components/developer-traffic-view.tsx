@@ -404,7 +404,7 @@ export function TrafficMonitorView({ mode, onBack, onClose }: TrafficMonitorView
                     role="separator"
                     title={t('developerPage.resizeColumn')}
                   >
-                    <span className="h-3.5 w-px bg-[hsl(var(--border))] transition-colors group-hover:w-0.5 group-hover:bg-[hsl(var(--accent))]" />
+                    <span className="h-3.5 border-l border-[hsl(var(--border))] transition-colors group-hover:border-l-2 group-hover:border-[hsl(var(--accent))]" />
                   </div>
                 </th>
               ))}
@@ -610,7 +610,7 @@ function HeaderBlock({ headers, label, onCopy }: { headers: Record<string, strin
           <div className="px-3 py-1.5 text-[hsl(var(--muted))]">—</div>
         ) : entries.map(([name, value]) => (
           <div
-            className="relative grid grid-cols-[minmax(110px,38%)_1fr] gap-x-3 px-3 py-1.5 before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-[hsl(var(--border))] before:content-[''] first:before:hidden"
+            className="relative grid grid-cols-[minmax(110px,38%)_1fr] gap-x-3 px-3 py-1.5 before:absolute before:inset-x-3 before:top-0 before:border-t before:border-[hsl(var(--border))] before:content-[''] first:before:hidden"
             key={name}
           >
             <dt className="break-all text-[hsl(var(--muted))]">{name}</dt>

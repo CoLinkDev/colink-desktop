@@ -513,7 +513,7 @@ export function AppLayout({ children }: PropsWithChildren) {
             <div className="group/devlist relative flex min-h-0 flex-shrink flex-col" ref={devlistWrapRef}>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-px bg-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-top=true]/devlist:opacity-100"
+                className="pointer-events-none absolute inset-x-0 top-0 z-[2] border-t border-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-top=true]/devlist:opacity-100"
               />
               <div
                 className="colink-sidebar-scroll -mr-[10px] min-h-0 overflow-y-auto"
@@ -582,7 +582,7 @@ export function AppLayout({ children }: PropsWithChildren) {
               </div>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-px bg-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-bottom=true]/devlist:opacity-100"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] border-t border-[hsl(var(--border))] opacity-0 transition-opacity duration-150 group-data-[edge-bottom=true]/devlist:opacity-100"
               />
             </div>
 
