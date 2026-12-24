@@ -169,7 +169,7 @@ fn load_transfer(state: &AppState, id: &str) -> Result<FileTransferRecord, Contr
         .ok_or_else(|| ControlError::new(ErrorCode::NotFound, format!("no transfer with id {id}")))
 }
 
-fn device_names(state: &AppState) -> Result<HashMap<String, String>, ControlError> {
+pub(super) fn device_names(state: &AppState) -> Result<HashMap<String, String>, ControlError> {
     Ok(state
         .database
         .load_cached_devices()

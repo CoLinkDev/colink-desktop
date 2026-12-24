@@ -7,8 +7,10 @@
 //! control is off. The file is removed when the app exits. The wire contract lives in the
 //! `colink-control` crate.
 
+mod filesystem;
 mod messaging;
 mod methods;
+mod notes;
 mod server;
 
 use std::{

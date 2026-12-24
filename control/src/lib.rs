@@ -50,6 +50,26 @@ pub mod methods {
     pub const OFFERS_LIST: &str = "offers.list";
     /// Params: [`crate::OffersRespondParams`]. Result: empty object.
     pub const OFFERS_RESPOND: &str = "offers.respond";
+    /// Params: [`crate::DeviceParams`]. Result: `Vec<`[`crate::FsRoot`]`>`.
+    pub const FS_ROOTS: &str = "fs.roots";
+    /// Params: [`crate::FsListParams`]. Result: [`crate::FsListing`].
+    pub const FS_LIST: &str = "fs.list";
+    /// Params: [`crate::FsDownloadParams`]. Result: [`crate::FsRequest`].
+    pub const FS_DOWNLOAD: &str = "fs.download";
+    /// Params: [`crate::FsUploadParams`]. Result: [`crate::FsRequest`].
+    pub const FS_UPLOAD: &str = "fs.upload";
+    /// Params: [`crate::IdParams`]. Result: [`crate::FsRequest`].
+    pub const FS_REQUESTS_GET: &str = "fs.requests.get";
+    /// Params: [`crate::NotesListParams`]. Result: `Vec<`[`crate::NoteSummary`]`>`, newest updated first.
+    pub const NOTES_LIST: &str = "notes.list";
+    /// Params: [`crate::IdParams`]. Result: [`crate::Note`].
+    pub const NOTES_GET: &str = "notes.get";
+    /// Params: [`crate::NotesCreateParams`]. Result: [`crate::Note`].
+    pub const NOTES_CREATE: &str = "notes.create";
+    /// Params: [`crate::NotesUpdateParams`]. Result: [`crate::Note`].
+    pub const NOTES_UPDATE: &str = "notes.update";
+    /// Params: none. Result: `Vec<`[`crate::NoteTag`]`>`.
+    pub const NOTES_TAGS_LIST: &str = "notes.tags.list";
 }
 
 /// Transfer statuses after which a transfer no longer changes.
@@ -336,6 +356,162 @@ pub struct Offer {
     pub purpose: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceParams {
+    pub device: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FsListParams {
+    pub device: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FsDownloadParams {
+    pub device: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FsUploadParams {
+    pub device: String,
+    /// Absolute path on the computer that runs CoLink Desktop.
+    pub source: String,
+    /// Full destination path on the remote device (must not exist yet).
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsRoot {
+    pub path: String,
+    pub label: Option<String>,
+    pub total_bytes: Option<i64>,
+    pub free_bytes: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsEntry {
+    pub name: String,
+    /// `file`, `directory`, `symlink`, or `other`.
+    pub kind: String,
+    pub size: Option<i64>,
+    /// Unix milliseconds.
+    pub modified: Option<i64>,
+    /// Unix milliseconds.
+    pub created: Option<i64>,
+    pub readonly: bool,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsListing {
+    pub path: String,
+    pub entries: Vec<FsEntry>,
+    pub total: i64,
+    pub offset: i64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FsRequestKind {
+    Download,
+    Upload,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsRequest {
+    pub id: String,
+    pub kind: FsRequestKind,
+    pub device_id: String,
+    pub device_name: Option<String>,
+    pub remote_path: String,
+    /// Unix milliseconds.
+    pub requested_at: i64,
+    /// Transfer id once the remote device starts sending or accepting the transfer.
+    pub transfer_id: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotesListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotesCreateParams {
+    pub title: String,
+    pub markdown: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotesUpdateParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteSummary {
+    pub id: String,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub sync_state: String,
+    pub conflict: bool,
+    /// Unix milliseconds.
+    pub created_at: i64,
+    /// Unix milliseconds.
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub markdown: String,
+    pub tags: Vec<String>,
+    pub attachment_count: usize,
+    pub revision: i64,
+    pub sync_state: String,
+    pub conflict: bool,
+    /// Unix milliseconds.
+    pub created_at: i64,
+    /// Unix milliseconds.
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteTag {
+    pub id: String,
+    pub name: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +601,75 @@ mod tests {
         for status in ["offered", "pending", "waiting", "sending", "receiving", "transferring", "serving", "publishing"] {
             assert!(!is_terminal_transfer_status(status), "{status}");
         }
+    }
+
+    #[test]
+    fn fs_and_notes_params_reject_unknown_fields() {
+        assert!(serde_json::from_value::<DeviceParams>(json!({"device": "d1", "extra": 1})).is_err());
+        assert!(serde_json::from_value::<FsListParams>(json!({"device": "d1", "path": "/", "limit": 10})).is_err());
+        assert!(serde_json::from_value::<FsDownloadParams>(json!({"device": "d1", "path": "/a", "x": true})).is_err());
+        assert!(serde_json::from_value::<FsUploadParams>(json!({"device": "d1", "source": "/a", "path": "/b", "x": 1})).is_err());
+        assert!(serde_json::from_value::<NotesListParams>(json!({"tag": "work", "q": "hi"})).is_err());
+        assert!(serde_json::from_value::<NotesCreateParams>(json!({"title": "t", "markdown": "m", "tagIds": []})).is_err());
+        assert!(serde_json::from_value::<NotesUpdateParams>(json!({"id": "n1", "body": "m"})).is_err());
+        assert_eq!(serde_json::to_value(NotesListParams::default()).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn fs_request_and_note_use_camel_case_wire_names() {
+        let request = FsRequest {
+            id: "r1".into(),
+            kind: FsRequestKind::Download,
+            device_id: "d1".into(),
+            device_name: Some("Pad".into()),
+            remote_path: "/tmp/a.txt".into(),
+            requested_at: 100,
+            transfer_id: Some("t1".into()),
+            error: None,
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "id": "r1",
+                "kind": "download",
+                "deviceId": "d1",
+                "deviceName": "Pad",
+                "remotePath": "/tmp/a.txt",
+                "requestedAt": 100,
+                "transferId": "t1",
+                "error": null,
+            })
+        );
+        assert_eq!(serde_json::to_value(FsRequestKind::Upload).unwrap(), "upload");
+
+        let note = Note {
+            id: "n1".into(),
+            title: "Hello".into(),
+            markdown: "Body".into(),
+            tags: vec!["work".into()],
+            attachment_count: 2,
+            revision: 3,
+            sync_state: "synced".into(),
+            conflict: false,
+            created_at: 10,
+            updated_at: 20,
+        };
+        let value = serde_json::to_value(&note).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "id": "n1",
+                "title": "Hello",
+                "markdown": "Body",
+                "tags": ["work"],
+                "attachmentCount": 2,
+                "revision": 3,
+                "syncState": "synced",
+                "conflict": false,
+                "createdAt": 10,
+                "updatedAt": 20,
+            })
+        );
     }
 }

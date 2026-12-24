@@ -11,7 +11,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    messaging,
+    filesystem, messaging, notes,
     server::{ControlError, Dispatch},
 };
 use crate::{error::AppError, models::DeviceInfo, service, state::AppState};
@@ -71,6 +71,23 @@ impl Dispatch for AppDispatcher {
             methods::OFFERS_RESPOND => {
                 messaging::respond_offer(state, parse_params(params)?).await?;
                 Ok(empty())
+            }
+            methods::FS_ROOTS => to_json(filesystem::roots(state, parse_params(params)?).await),
+            methods::FS_LIST => to_json(filesystem::list(state, parse_params(params)?).await),
+            methods::FS_DOWNLOAD => {
+                to_json(filesystem::download(state, parse_params(params)?).await)
+            }
+            methods::FS_UPLOAD => to_json(filesystem::upload(state, parse_params(params)?)),
+            methods::FS_REQUESTS_GET => {
+                to_json(filesystem::get_request(state, parse_params(params)?))
+            }
+            methods::NOTES_LIST => to_json(notes::list(state, parse_params(params)?)),
+            methods::NOTES_GET => to_json(notes::get(state, parse_params(params)?)),
+            methods::NOTES_CREATE => to_json(notes::create(state, parse_params(params)?)),
+            methods::NOTES_UPDATE => to_json(notes::update(state, parse_params(params)?)),
+            methods::NOTES_TAGS_LIST => {
+                parse_params::<NoParams>(params)?;
+                to_json(notes::list_tags(state))
             }
             _ => Err(ControlError::new(
                 ErrorCode::UnknownMethod,
