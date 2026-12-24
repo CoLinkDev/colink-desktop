@@ -15,6 +15,10 @@ pub enum CliError {
     Incompatible { app: u32 },
     /// The app answered with an error.
     App { code: ErrorCode, message: String },
+    /// A transfer ended in a status other than `completed`.
+    TransferEnded { id: String, status: String, error: Option<String> },
+    /// `--timeout` passed before the transfer ended.
+    Timeout { id: String, status: String },
     Internal(String),
 }
 
@@ -27,7 +31,7 @@ impl CliError {
                 code: ErrorCode::Unauthorized | ErrorCode::Forbidden,
                 ..
             } => EXIT_REFUSED,
-            Self::App { .. } => EXIT_FAILED,
+            Self::App { .. } | Self::TransferEnded { .. } | Self::Timeout { .. } => EXIT_FAILED,
             Self::Incompatible { .. } | Self::Internal(_) => EXIT_OTHER,
         }
     }
@@ -43,8 +47,11 @@ impl CliError {
                 ErrorCode::Forbidden => "forbidden",
                 ErrorCode::UnknownMethod => "unknown_method",
                 ErrorCode::BadRequest => "bad_request",
+                ErrorCode::NotFound => "not_found",
                 ErrorCode::Failed => "failed",
             },
+            Self::TransferEnded { .. } => "transfer_not_completed",
+            Self::Timeout { .. } => "timeout",
             Self::Internal(_) => "internal",
         }
     }
@@ -58,6 +65,13 @@ impl CliError {
                 "CoLink Desktop uses control API version {app}, but this colink supports version {API_VERSION}. Install matching versions."
             ),
             Self::App { message, .. } | Self::Internal(message) => message.clone(),
+            Self::TransferEnded { id, status, error } => match error {
+                Some(error) => format!("transfer {id} ended as {status}: {error}"),
+                None => format!("transfer {id} ended as {status}"),
+            },
+            Self::Timeout { id, status } => {
+                format!("timed out waiting for transfer {id}, which is still {status}")
+            }
         }
     }
 }
@@ -77,6 +91,10 @@ mod tests {
         assert_eq!(app(ErrorCode::Failed).exit_code(), 5);
         assert_eq!(app(ErrorCode::BadRequest).exit_code(), 5);
         assert_eq!(app(ErrorCode::UnknownMethod).exit_code(), 5);
+        assert_eq!(app(ErrorCode::NotFound).exit_code(), 5);
+        let ended = CliError::TransferEnded { id: "f".into(), status: "failed".into(), error: None };
+        assert_eq!(ended.exit_code(), 5);
+        assert_eq!(CliError::Timeout { id: "f".into(), status: "sending".into() }.exit_code(), 5);
         assert_eq!(CliError::Incompatible { app: 2 }.exit_code(), 1);
         assert_eq!(CliError::Internal(String::new()).exit_code(), 1);
     }
@@ -88,6 +106,7 @@ mod tests {
             ErrorCode::Forbidden,
             ErrorCode::UnknownMethod,
             ErrorCode::BadRequest,
+            ErrorCode::NotFound,
             ErrorCode::Failed,
         ] {
             let wire = serde_json::to_value(code).unwrap();
