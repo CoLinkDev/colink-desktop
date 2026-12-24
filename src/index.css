@@ -286,9 +286,19 @@
   align-items: start;
 }
 
+.colink-grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 28px;
+  align-items: start;
+}
+
 @container (min-width: 860px) {
   .colink-add-grid {
     grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .colink-grid2 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 

@@ -11,7 +11,6 @@ import {
   Info,
   Plus,
   RefreshCw,
-  Save,
   Settings2,
   SquarePen,
   Terminal,
@@ -554,17 +553,6 @@ export function AppLayout({ children }: PropsWithChildren) {
 
             <div className="flex shrink-0 items-center gap-2">
               {headerActions}
-              {isSettingsRoute && (
-                <Button
-                  disabled={!settingsDirty}
-                  form="settings-form"
-                  size="sm"
-                  type="submit"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {t('common.save')}
-                </Button>
-              )}
             </div>
           </header>
 
