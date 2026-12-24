@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { listen } from '@tauri-apps/api/event'
-import { Monitor, Play, Puzzle, RefreshCw, Settings, Square, Trash2, Upload } from 'lucide-react'
+import { Play, Puzzle, RefreshCw, Settings, Square, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 
 import {
   deleteCastBoardPlugin,
-  getCastBoardStatus,
   listCastBoardMonitors,
   listCastBoardPlugins,
   openCastBoardOnMonitor,
@@ -15,18 +12,14 @@ import {
   stopCastBoard,
   toggleCastBoardPlugin,
 } from '../lib/api'
-import type { CastBoardMonitor, CastBoardPlugin, CastBoardStatus } from '../lib/types'
+import type { CastBoardMonitor, CastBoardPlugin } from '../lib/types'
 import { Button } from '../components/ui/button'
+import { Dialog } from '../components/ui/dialog'
 import { Switch } from '../components/ui/switch'
 import { PluginConfigDialog } from '../components/castboard/plugin-config-dialog'
 import { cn } from '../lib/utils'
-import { readErrorMessage, useAppState } from '../hooks/use-app-state'
-
-const initialCastBoardStatus: CastBoardStatus = {
-  state: 'closed',
-  monitor: null,
-  message: null,
-}
+import { readErrorMessage } from '../hooks/use-app-state'
+import { useCastBoardStatus } from '../hooks/use-castboard-status'
 
 const pluginErrorKeys: Record<string, string> = {
   castboard_plugin_invalid_archive: 'castboard.plugins.errors.invalidArchive',
@@ -48,13 +41,11 @@ function localizedText(values: Record<string, string> | null, language: string):
 
 export function CastBoardPage() {
   const { t, i18n } = useTranslation()
-  const { setHeaderActions } = useAppState()
   const [monitors, setMonitors] = useState<CastBoardMonitor[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [status, setStatus] = useState<CastBoardStatus>(initialCastBoardStatus)
   const [plugins, setPlugins] = useState<CastBoardPlugin[]>([])
   const [pluginsLoading, setPluginsLoading] = useState(true)
   const [importing, setImporting] = useState(false)
@@ -62,6 +53,11 @@ export function CastBoardPage() {
   const [deletePlugin, setDeletePlugin] = useState<CastBoardPlugin | null>(null)
   const [configPlugin, setConfigPlugin] = useState<CastBoardPlugin | null>(null)
   const pluginsBusy = importing || actingPluginId !== null
+
+  const handleStatusError = useCallback((error: unknown) => {
+    toast.error(readErrorMessage(error))
+  }, [])
+  const status = useCastBoardStatus(handleStatusError)
 
   const selectedMonitor = useMemo(
     () => monitors.find((monitor) => monitor.id === selectedId) ?? null,
@@ -168,209 +164,220 @@ export function CastBoardPage() {
   }
 
   useEffect(() => {
-    let disposed = false
-    let unlisten: (() => void) | null = null
-    void (async () => {
-      try {
-        const current = await getCastBoardStatus()
-        if (!disposed) setStatus(current)
-        unlisten = await listen<CastBoardStatus>('castboard-status', (event) => {
-          if (!disposed) setStatus(event.payload)
-        })
-      } catch (error) {
-        if (!disposed) toast.error(readErrorMessage(error))
-      }
-    })()
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [])
-
-  useEffect(() => {
     void refreshMonitors()
     void refreshPlugins()
   }, [refreshMonitors, refreshPlugins])
 
-  useEffect(() => {
-    setHeaderActions(
-      <Button disabled={loading} onClick={refreshMonitors} size="sm" variant="secondary">
-        <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-        {t('castboard.refreshDisplays')}
-      </Button>,
-    )
-    return () => setHeaderActions(null)
-  }, [loading, refreshMonitors, setHeaderActions, t])
+  const isStarting = opening || status.state === 'opening'
+  const isStopping = stopping || status.state === 'closing'
+  const showStop = status.state === 'open' || status.state === 'closing'
 
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
-      <div className="rounded-xl border bg-[hsl(var(--panel))] px-4 py-3">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-[13px] font-medium text-[hsl(var(--text))]">{t(`castboard.status.${status.state}`)}</div>
-            <div className="mt-1 truncate text-[12px] text-[hsl(var(--muted))]">
-              {status.monitor ? t('castboard.statusMonitor', { name: status.monitor.name }) : t('castboard.statusNoMonitor')}
-            </div>
-          </div>
-          <div className={cn(
-            'h-2.5 w-2.5 shrink-0 rounded-full',
-            status.state === 'open' && 'bg-[hsl(var(--success))]',
-            (status.state === 'opening' || status.state === 'closing') && 'bg-[hsl(var(--accent))]',
-            status.state === 'failed' && 'bg-[hsl(var(--danger))]',
-            status.state === 'closed' && 'bg-[hsl(var(--muted))]',
-          )} />
-        </div>
-        {status.state === 'failed' && status.message && (
-          <div className="mt-3 rounded-lg border border-[hsl(var(--danger)/0.2)] bg-[hsl(var(--danger)/0.08)] px-3 py-2 text-[12px] text-[hsl(var(--danger))]">
-            {t('castboard.startFailed')}
-          </div>
-        )}
-      </div>
-
-      <div className="grid gap-3 md:grid-cols-2">
-        {monitors.map((monitor) => {
-          const active = monitor.id === selectedId
-          return (
-            <button
-              className={cn(
-                'flex min-h-[110px] items-start gap-3 rounded-lg border bg-[hsl(var(--panel))] p-4 text-left transition-colors hover:bg-[hsl(var(--panel-2))]',
-                active && 'border-[hsl(var(--accent))] bg-[hsl(var(--panel-2))]',
-              )}
-              key={monitor.id}
-              onClick={() => setSelectedId(monitor.id)}
-              type="button"
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-                <Monitor className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[14px] font-medium text-[hsl(var(--text))]">{monitor.name}</div>
-                <div className="mt-2 text-[12px] text-[hsl(var(--muted))]">{monitor.width} x {monitor.height}</div>
-                <div className="mt-1 text-[12px] text-[hsl(var(--muted))]">{t('castboard.position', { x: monitor.x, y: monitor.y })}</div>
-              </div>
-            </button>
-          )
-        })}
-      </div>
-
-      {!loading && monitors.length === 0 && (
-        <div className="rounded-lg border bg-[hsl(var(--panel))] py-12 text-center text-[13px] text-[hsl(var(--muted))]">
-          {t('castboard.empty')}
-        </div>
-      )}
-
-      <div className="flex justify-start gap-2">
-        <Button disabled={!selectedMonitor || opening || status.state === 'opening'} onClick={handleOpen}>
-          <Play className="h-4 w-4" />
-          {opening || status.state === 'opening' ? t('castboard.starting') : t('castboard.start')}
-        </Button>
-        {(status.state === 'open' || status.state === 'closing') && (
-          <Button disabled={stopping || status.state === 'closing'} onClick={handleStop} variant="secondary">
-            <Square className="h-4 w-4" />
-            {stopping || status.state === 'closing' ? t('castboard.stopping') : t('castboard.stop')}
-          </Button>
-        )}
-      </div>
-
-      <section className="mt-2 rounded-xl border bg-[hsl(var(--panel))] p-4">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-[14px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.title')}</h2>
-            <p className="mt-1 text-[12px] text-[hsl(var(--muted))]">{t('castboard.plugins.description')}</p>
-          </div>
-          <Button disabled={pluginsBusy} onClick={handleImportPlugin} size="sm" variant="secondary">
-            <Upload className="h-3.5 w-3.5" />
-            {importing ? t('castboard.plugins.importing') : t('castboard.plugins.import')}
-          </Button>
-        </div>
-
-        <div className="mt-4 flex flex-col gap-2">
-          {plugins.map((plugin) => {
-            const name = localizedText(plugin.name, language)
-            const description = localizedText(plugin.description, language)
-            return (
-              <div className="flex items-center gap-3 rounded-lg border bg-[hsl(var(--panel-2))] p-3" key={plugin.id}>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-                  <Puzzle className="h-5 w-5" />
+    <div className="colink-page-container">
+      <div className="colink-grid2" style={{ rowGap: 24 }}>
+        {/* Left column: status + displays */}
+        <div className="space-y-6">
+          <section className="rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel))] px-4 py-3.5">
+            <div className="flex flex-wrap items-center gap-3.5">
+              <span
+                className={cn(
+                  'h-[8px] w-[8px] shrink-0 rounded-full transition-colors duration-300',
+                  status.state === 'open' && 'bg-[hsl(var(--success))] animate-pulse-soft',
+                  (status.state === 'opening' || status.state === 'closing') && 'bg-[hsl(var(--accent))] animate-pulse-soft',
+                  status.state === 'failed' && 'bg-[hsl(var(--danger))]',
+                  status.state === 'closed' && 'bg-[hsl(var(--gray-dot))]',
+                )}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13.5px] font-semibold text-[hsl(var(--text))]">
+                  {t(`castboard.status.${status.state}`)}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-[13px] font-medium text-[hsl(var(--text))]">{name}</span>
-                    <span className="rounded-full bg-[hsl(var(--accent)/0.12)] px-2 py-0.5 text-[10px] text-[hsl(var(--accent))]">
-                      {t(`castboard.plugins.types.${plugin.type}`)}
-                    </span>
-                    <span className="text-[11px] text-[hsl(var(--muted))]">v{plugin.version}</span>
-                  </div>
-                  {description && <p className="mt-1 line-clamp-2 text-[12px] text-[hsl(var(--muted))]">{description}</p>}
+                <div className="mt-0.5 truncate text-[12.5px] text-[hsl(var(--muted))]">
+                  {status.monitor ? t('castboard.statusMonitor', { name: status.monitor.name }) : t('castboard.statusNoMonitor')}
                 </div>
-                {plugin.configSchema && (
-                  <Button
-                    aria-label={t('castboard.plugins.configure', { name })}
-                    className="h-8 w-8 p-0"
-                    disabled={pluginsBusy}
-                    onClick={() => setConfigPlugin(plugin)}
-                    title={t('castboard.plugins.configure', { name })}
-                    variant="ghost"
-                  >
-                    <Settings className="h-4 w-4" />
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {showStop && (
+                  <Button disabled={isStopping} onClick={() => { void handleStop() }} size="sm" variant="secondary">
+                    {isStopping ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" strokeWidth={1.7} />}
+                    {isStopping ? t('castboard.stopping') : t('castboard.stop')}
                   </Button>
                 )}
-                <Switch
-                  aria-label={t('castboard.plugins.toggle', { name })}
-                  checked={plugin.enabled}
-                  disabled={pluginsBusy}
-                  onChange={(event) => { void handleTogglePlugin(plugin, event.target.checked) }}
-                />
-                <Button
-                  aria-label={t('castboard.plugins.delete')}
-                  className="h-8 w-8 p-0"
-                  disabled={pluginsBusy}
-                  onClick={() => setDeletePlugin(plugin)}
-                  title={t('castboard.plugins.delete')}
-                  variant="ghost"
-                >
-                  <Trash2 className="h-4 w-4 text-[hsl(var(--danger))]" />
+                <Button disabled={!selectedMonitor || isStarting} onClick={() => { void handleOpen() }} size="sm" variant="primary">
+                  {isStarting ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" strokeWidth={1.7} />}
+                  {isStarting ? t('castboard.starting') : t('castboard.start')}
                 </Button>
               </div>
-            )
-          })}
-          {!pluginsLoading && plugins.length === 0 && (
-            <div className="rounded-lg border border-dashed py-8 text-center text-[12px] text-[hsl(var(--muted))]">
-              {t('castboard.plugins.empty')}
             </div>
-          )}
-          {pluginsLoading && (
-            <div className="py-8 text-center text-[12px] text-[hsl(var(--muted))]">{t('common.loading')}</div>
-          )}
-        </div>
-      </section>
+            {status.state === 'failed' && status.message && (
+              <div className="mt-3 rounded-[8px] border border-[hsl(var(--danger)/0.25)] bg-[hsl(var(--danger)/0.08)] px-3 py-2 text-[12px] text-[hsl(var(--danger))]">
+                {t('castboard.startFailed')}
+              </div>
+            )}
+          </section>
 
-      {deletePlugin && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm animate-fade-in">
-          <div aria-modal="true" className="w-full max-w-sm rounded-xl border bg-[hsl(var(--panel))] p-6 shadow-xl animate-scale-in" role="dialog">
-            <div className="text-[16px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.deleteTitle')}</div>
-            <p className="mt-2 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
+          <section>
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h2 className="text-[13px] font-semibold text-[hsl(var(--text))]">{t('castboard.displays')}</h2>
+              <Button disabled={loading} onClick={() => { void refreshMonitors() }} size="sm" variant="secondary">
+                <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} strokeWidth={1.7} />
+                {t('castboard.refreshDisplays')}
+              </Button>
+            </div>
+            <div className="divide-y divide-[hsl(var(--border))] overflow-hidden rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel))]">
+              {monitors.map((monitor) => {
+                const active = monitor.id === selectedId
+                return (
+                  <button
+                    className={cn(
+                      'flex min-h-[56px] w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-150',
+                      active ? 'bg-[hsl(var(--selected)/0.45)]' : 'hover:bg-[hsl(var(--hover-2))]',
+                    )}
+                    key={monitor.id}
+                    onClick={() => setSelectedId(monitor.id)}
+                    type="button"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors duration-200',
+                        active ? 'border-[hsl(var(--text))]' : 'border-[hsl(var(--border-strong))]',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full bg-[hsl(var(--text))] transition-transform duration-200 ease-[var(--ease-out)]',
+                          active ? 'scale-100' : 'scale-0',
+                        )}
+                      />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">{monitor.name}</div>
+                      <div className="mt-0.5 truncate text-[12px] text-[hsl(var(--muted))]">
+                        {monitor.width} × {monitor.height} · {t('castboard.position', { x: monitor.x, y: monitor.y })}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+              {!loading && monitors.length === 0 && (
+                <div className="flex min-h-[96px] items-center justify-center px-4 text-[13px] text-[hsl(var(--muted))]">
+                  {t('castboard.empty')}
+                </div>
+              )}
+              {loading && monitors.length === 0 && (
+                <div className="flex min-h-[96px] items-center justify-center px-4 text-[12.5px] text-[hsl(var(--muted))]">
+                  {t('common.loading')}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* Right column: plugin management */}
+        <section>
+          <div className="mb-2 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[13px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.title')}</h2>
+              <p className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">{t('castboard.plugins.description')}</p>
+            </div>
+            <Button className="shrink-0" disabled={pluginsBusy} onClick={() => { void handleImportPlugin() }} size="sm" variant="secondary">
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
+              {importing ? t('castboard.plugins.importing') : t('castboard.plugins.import')}
+            </Button>
+          </div>
+
+          <div className="divide-y divide-[hsl(var(--border))] overflow-hidden rounded-[10px] border border-[hsl(var(--border))] bg-[hsl(var(--panel))]">
+            {plugins.map((plugin) => {
+              const name = localizedText(plugin.name, language)
+              const description = localizedText(plugin.description, language)
+              return (
+                <div className="flex items-center gap-3 px-4 py-3" key={plugin.id}>
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))]">
+                    <Puzzle className="h-4 w-4" strokeWidth={1.65} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">{name}</span>
+                      <span className="rounded-[5px] border border-[hsl(var(--border))] bg-[hsl(var(--panel-2))] px-1.5 py-[1px] text-[10.5px] font-medium text-[hsl(var(--text-secondary))]">
+                        {t(`castboard.plugins.types.${plugin.type}`)}
+                      </span>
+                      <span className="text-[11.5px] text-[hsl(var(--muted))]">v{plugin.version}</span>
+                    </div>
+                    {description && <p className="mt-0.5 line-clamp-2 text-[12px] text-[hsl(var(--muted))]">{description}</p>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {plugin.configSchema && (
+                      <button
+                        aria-label={t('castboard.plugins.configure', { name })}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] disabled:pointer-events-none disabled:opacity-35"
+                        disabled={pluginsBusy}
+                        onClick={() => setConfigPlugin(plugin)}
+                        title={t('castboard.plugins.configure', { name })}
+                        type="button"
+                      >
+                        <Settings className="h-4 w-4" strokeWidth={1.65} />
+                      </button>
+                    )}
+                    <Switch
+                      aria-label={t('castboard.plugins.toggle', { name })}
+                      checked={plugin.enabled}
+                      disabled={pluginsBusy}
+                      onChange={(event) => { void handleTogglePlugin(plugin, event.target.checked) }}
+                    />
+                    <button
+                      aria-label={t('castboard.plugins.delete')}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[hsl(var(--muted))] transition-colors duration-150 hover:bg-[hsl(var(--danger)/0.1)] hover:text-[hsl(var(--danger))] disabled:pointer-events-none disabled:opacity-35"
+                      disabled={pluginsBusy}
+                      onClick={() => setDeletePlugin(plugin)}
+                      title={t('castboard.plugins.delete')}
+                      type="button"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.65} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+            {!pluginsLoading && plugins.length === 0 && (
+              <div className="flex min-h-[96px] items-center justify-center px-4 text-[13px] text-[hsl(var(--muted))]">
+                {t('castboard.plugins.empty')}
+              </div>
+            )}
+            {pluginsLoading && (
+              <div className="flex min-h-[96px] items-center justify-center px-4 text-[12.5px] text-[hsl(var(--muted))]">
+                {t('common.loading')}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <Dialog className="w-[384px]" dismissible={false} open={Boolean(deletePlugin)}>
+        {deletePlugin && (
+          <>
+            <h3 className="text-[15px] font-semibold text-[hsl(var(--text))]">{t('castboard.plugins.deleteTitle')}</h3>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[hsl(var(--text-secondary))]">
               {t('castboard.plugins.deleteDescription', { name: localizedText(deletePlugin.name, language) })}
             </p>
-            <div className="mt-6 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <Button disabled={actingPluginId === deletePlugin.id} onClick={() => setDeletePlugin(null)} variant="secondary">
                 {t('common.cancel')}
               </Button>
-              <Button disabled={actingPluginId === deletePlugin.id} onClick={handleDeletePlugin} variant="danger">
+              <Button disabled={actingPluginId === deletePlugin.id} onClick={() => { void handleDeletePlugin() }} variant="danger">
                 {t('castboard.plugins.delete')}
               </Button>
             </div>
-          </div>
-        </div>,
-        document.body,
-      )}
-      {configPlugin && (
-        <PluginConfigDialog
-          language={language}
-          onClose={() => setConfigPlugin(null)}
-          plugin={configPlugin}
-        />
-      )}
+          </>
+        )}
+      </Dialog>
+
+      <PluginConfigDialog
+        language={language}
+        onClose={() => setConfigPlugin(null)}
+        open={Boolean(configPlugin)}
+        plugin={configPlugin}
+      />
     </div>
   )
 }

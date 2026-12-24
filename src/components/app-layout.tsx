@@ -17,7 +17,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { PropsWithChildren } from 'react'
+import type { PropsWithChildren, ReactNode } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { NavLink, useBlocker, useLocation, useNavigate } from 'react-router-dom'
@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 
 import { readErrorMessage, useAppState } from '../hooks/use-app-state'
+import { useCastBoardStatus } from '../hooks/use-castboard-status'
 import {
   devicePlatformIcon,
   getCloudLabel,
@@ -75,6 +76,7 @@ export function AppLayout({ children }: PropsWithChildren) {
     refreshDevices,
   } = useAppState()
   const { t } = useTranslation()
+  const castBoardStatus = useCastBoardStatus()
 
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [showAuthDialog, setShowAuthDialog] = useState(false)
@@ -401,7 +403,17 @@ export function AppLayout({ children }: PropsWithChildren) {
             {/* Primary items */}
             <nav className="flex flex-col gap-0.5">
               <SidebarNavItem icon={SquarePen} label={t('nav.notes')} to="/notes" />
-              <SidebarNavItem icon={Cast} label={t('nav.castboard')} to="/castboard" />
+              <SidebarNavItem
+                icon={Cast}
+                label={t('nav.castboard')}
+                to="/castboard"
+                trailing={castBoardStatus.state === 'open' ? (
+                  <span className="ml-auto flex shrink-0 items-center gap-[5px] text-[11.5px] font-medium text-[hsl(var(--success))]">
+                    <span className="h-[6px] w-[6px] rounded-full bg-[hsl(var(--success))] animate-pulse-soft" />
+                    {t('castboard.running')}
+                  </span>
+                ) : undefined}
+              />
             </nav>
 
             {/* Devices group header */}
@@ -731,9 +743,10 @@ interface SidebarNavItemProps {
   label: string
   to: string
   className?: string
+  trailing?: ReactNode
 }
 
-function SidebarNavItem({ icon: Icon, label, to, className }: SidebarNavItemProps) {
+function SidebarNavItem({ icon: Icon, label, to, className, trailing }: SidebarNavItemProps) {
   return (
     <NavLink
       className={({ isActive }) =>
@@ -759,7 +772,8 @@ function SidebarNavItem({ icon: Icon, label, to, className }: SidebarNavItemProp
             )}
             strokeWidth={1.6}
           />
-          <span className="truncate">{label}</span>
+          <span className="min-w-0 truncate">{label}</span>
+          {trailing}
         </span>
       )}
     </NavLink>

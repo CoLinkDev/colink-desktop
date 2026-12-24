@@ -557,6 +557,8 @@ const resources = {
         position: '位置 {{x}}, {{y}}',
         statusMonitor: '显示器：{{name}}',
         statusNoMonitor: '请选择一个显示器后，点击“启动Castboard”按钮',
+        displays: '显示器',
+        running: '运行中',
         startFailed: 'CastBoard 启动失败，请重试。',
         status: {
           closed: 'CastBoard 未启动',
@@ -1407,6 +1409,8 @@ const resources = {
         position: 'Position {{x}}, {{y}}',
         statusMonitor: 'Display: {{name}}',
         statusNoMonitor: 'Select a display, then click Start CastBoard',
+        displays: 'Displays',
+        running: 'Running',
         startFailed: 'CastBoard could not be started. Please try again.',
         status: {
           closed: 'CastBoard is not running',
@@ -2254,6 +2258,8 @@ const resources = {
         position: '位置 {{x}}, {{y}}',
         statusMonitor: '顯示器：{{name}}',
         statusNoMonitor: '請選擇一個顯示器後，點擊「啟動 CastBoard」按鈕',
+        displays: '顯示器',
+        running: '執行中',
         startFailed: '無法啟動 CastBoard，請再試一次。',
         status: {
           closed: 'CastBoard 未啟動',
@@ -3101,6 +3107,8 @@ const resources = {
         position: '位置 {{x}}, {{y}}',
         statusMonitor: 'ディスプレイ: {{name}}',
         statusNoMonitor: 'ディスプレイを選択してから「CastBoard を起動」をクリック',
+        displays: 'ディスプレイ',
+        running: '実行中',
         startFailed: 'CastBoard を起動できませんでした。もう一度お試しください。',
         status: {
           closed: 'CastBoard は起動していません',
@@ -3948,6 +3956,8 @@ const resources = {
         position: '위치 {{x}}, {{y}}',
         statusMonitor: '디스플레이: {{name}}',
         statusNoMonitor: '디스플레이를 선택한 다음 CastBoard 시작 버튼을 클릭하세요',
+        displays: '디스플레이',
+        running: '실행 중',
         startFailed: 'CastBoard를 시작하지 못했습니다. 다시 시도하세요.',
         status: {
           closed: 'CastBoard가 실행 중이 아닙니다',
@@ -4798,6 +4808,8 @@ const resources = {
         position: 'Posición {{x}}, {{y}}',
         statusMonitor: 'Pantalla: {{name}}',
         statusNoMonitor: 'Seleccione una pantalla y haga clic en Iniciar CastBoard',
+        displays: 'Pantallas',
+        running: 'En ejecución',
         startFailed: 'No se pudo iniciar CastBoard. Inténtelo de nuevo.',
         status: {
           closed: 'CastBoard no está en ejecución',
@@ -5648,6 +5660,8 @@ const resources = {
         position: 'Position {{x}}, {{y}}',
         statusMonitor: 'Bildschirm: {{name}}',
         statusNoMonitor: 'Wählen Sie einen Bildschirm aus und klicken Sie auf CastBoard starten',
+        displays: 'Bildschirme',
+        running: 'Läuft',
         startFailed: 'CastBoard konnte nicht gestartet werden. Versuchen Sie es erneut.',
         status: {
           closed: 'CastBoard läuft nicht',
@@ -6504,6 +6518,8 @@ const resources = {
         position: 'Позиция {{x}}, {{y}}',
         statusMonitor: 'Экран: {{name}}',
         statusNoMonitor: 'Выберите экран и нажмите «Запустить CastBoard»',
+        displays: 'Экраны',
+        running: 'Работает',
         startFailed: 'Не удалось запустить CastBoard. Повторите попытку.',
         status: {
           closed: 'CastBoard не запущен',
