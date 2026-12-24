@@ -19,7 +19,7 @@ import { Switch } from '../components/ui/switch'
 import { PluginConfigDialog } from '../components/castboard/plugin-config-dialog'
 import { cn } from '../lib/utils'
 import { readErrorMessage } from '../hooks/use-app-state'
-import { useCastBoardStatus } from '../hooks/use-castboard-status'
+import { refreshCastBoardStatus, useCastBoardStatus } from '../hooks/use-castboard-status'
 
 const pluginErrorKeys: Record<string, string> = {
   castboard_plugin_invalid_archive: 'castboard.plugins.errors.invalidArchive',
@@ -54,10 +54,7 @@ export function CastBoardPage() {
   const [configPlugin, setConfigPlugin] = useState<CastBoardPlugin | null>(null)
   const pluginsBusy = importing || actingPluginId !== null
 
-  const handleStatusError = useCallback((error: unknown) => {
-    toast.error(readErrorMessage(error))
-  }, [])
-  const status = useCastBoardStatus(handleStatusError)
+  const status = useCastBoardStatus()
 
   const selectedMonitor = useMemo(
     () => monitors.find((monitor) => monitor.id === selectedId) ?? null,
@@ -162,6 +159,14 @@ export function CastBoardPage() {
       setActingPluginId(null)
     }
   }
+
+  useEffect(() => {
+    let disposed = false
+    refreshCastBoardStatus().catch((error) => {
+      if (!disposed) toast.error(readErrorMessage(error))
+    })
+    return () => { disposed = true }
+  }, [])
 
   useEffect(() => {
     void refreshMonitors()
@@ -372,12 +377,13 @@ export function CastBoardPage() {
         )}
       </Dialog>
 
-      <PluginConfigDialog
-        language={language}
-        onClose={() => setConfigPlugin(null)}
-        open={Boolean(configPlugin)}
-        plugin={configPlugin}
-      />
+      {configPlugin && (
+        <PluginConfigDialog
+          language={language}
+          onClose={() => setConfigPlugin(null)}
+          plugin={configPlugin}
+        />
+      )}
     </div>
   )
 }

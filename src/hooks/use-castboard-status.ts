@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { listen } from '@tauri-apps/api/event'
 
 import { getCastBoardStatus } from '../lib/api'
@@ -11,13 +11,12 @@ const initialCastBoardStatus: CastBoardStatus = {
 }
 
 type StatusListener = () => void
-type ErrorListener = (error: unknown) => void
 
 let sharedStatus: CastBoardStatus = initialCastBoardStatus
 let activeGeneration = 0
+let eventSeq = 0
 let unlistenFn: (() => void) | null = null
 const statusListeners = new Set<StatusListener>()
-const errorListeners = new Set<ErrorListener>()
 
 function getSnapshot(): CastBoardStatus {
   return sharedStatus
@@ -30,15 +29,20 @@ function setSharedStatus(next: CastBoardStatus) {
   }
 }
 
+export async function refreshCastBoardStatus(generation = activeGeneration): Promise<void> {
+  const seq = eventSeq
+  const current = await getCastBoardStatus()
+  if (generation !== activeGeneration || eventSeq !== seq) return
+  setSharedStatus(current)
+}
+
 function startSubscription() {
   const generation = ++activeGeneration
   void (async () => {
     try {
-      const current = await getCastBoardStatus()
-      if (generation !== activeGeneration) return
-      setSharedStatus(current)
       const unlisten = await listen<CastBoardStatus>('castboard-status', (event) => {
         if (generation !== activeGeneration) return
+        eventSeq += 1
         setSharedStatus(event.payload)
       })
       if (generation !== activeGeneration) {
@@ -46,11 +50,15 @@ function startSubscription() {
         return
       }
       unlistenFn = unlisten
-    } catch (error) {
-      if (generation !== activeGeneration) return
-      for (const listener of errorListeners) {
-        listener(error)
-      }
+    } catch {
+      // Listener registration failure must not block fetching the current status.
+    }
+
+    if (generation !== activeGeneration) return
+    try {
+      await refreshCastBoardStatus(generation)
+    } catch {
+      // Silent on startup subscription; CastBoardPage surfaces fetch errors via refreshCastBoardStatus().
     }
   })()
 }
@@ -74,24 +82,6 @@ function subscribe(listener: StatusListener): () => void {
   }
 }
 
-export function useCastBoardStatus(onError?: ErrorListener): CastBoardStatus {
-  const onErrorRef = useRef(onError)
-  const hasOnError = Boolean(onError)
-
-  useEffect(() => {
-    onErrorRef.current = onError
-  }, [onError])
-
-  useEffect(() => {
-    if (!hasOnError) return
-    const handler: ErrorListener = (error) => {
-      onErrorRef.current?.(error)
-    }
-    errorListeners.add(handler)
-    return () => {
-      errorListeners.delete(handler)
-    }
-  }, [hasOnError])
-
+export function useCastBoardStatus(): CastBoardStatus {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
