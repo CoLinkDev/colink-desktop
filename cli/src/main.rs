@@ -18,7 +18,8 @@ use colink_control::{
     DeviceParams, DevicesListParams, FsDownloadParams, FsListParams, FsListing, FsRequest, FsRoot,
     FsUploadParams, IdParams, Message, MessagesListParams, MessagesSendParams, Note, NoteSummary,
     NoteTag, NotesCreateParams, NotesListParams, NotesUpdateParams, Offer, OffersRespondParams,
-    StatusResult, Transfer, TransfersListParams, TransfersSendParams, UpdateInfo,
+    Settings, SettingsSetParams, StatusResult, Transfer, TransfersListParams, TransfersSendParams,
+    UpdateInfo,
 };
 use serde::{de::IgnoredAny, Serialize};
 
@@ -104,6 +105,11 @@ enum Command {
         #[command(subcommand)]
         action: Option<UpdateAction>,
     },
+    /// View or change CoLink Desktop settings.
+    Settings {
+        #[command(subcommand)]
+        action: Option<SettingsAction>,
+    },
     /// List the account's other devices and how each one can be reached.
     Devices {
         /// Probe the local network and fetch the cloud list first, like the app's refresh button.
@@ -168,6 +174,15 @@ enum Command {
 enum UpdateAction {
     /// Download and install the available update in the background.
     Install,
+}
+
+#[derive(Debug, Subcommand)]
+enum SettingsAction {
+    /// Set one or more settings using key=value pairs.
+    Set {
+        #[arg(required = true, num_args = 1..)]
+        pairs: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -373,11 +388,19 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
         }
         Command::Account => {
             let status: StatusResult = client.call(methods::STATUS, &serde_json::json!({}))?;
+            let settings: Settings = client.call(methods::SETTINGS_GET, &serde_json::json!({}))?;
             let text = match &status.account {
-                Some(account) => format!("Signed in as {} ({}).\n", account.username, account.user_id),
-                None => "Not signed in.\n".to_string(),
+                Some(account) => format!(
+                    "Signed in as {} ({}).\nServer   {}\n",
+                    account.username, account.user_id, settings.server_url
+                ),
+                None => format!("Not signed in.\nServer   {}\n", settings.server_url),
             };
-            render(json, &status.account, text)
+            render(
+                json,
+                &serde_json::json!({ "account": status.account, "serverUrl": settings.server_url }),
+                text,
+            )
         }
         Command::Login { user, server, password_stdin } => {
             let password = read_password_input(*password_stdin, false)?;
@@ -418,6 +441,15 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
                 &result,
                 format!("Installing {version}; CoLink Desktop will restart when it finishes.\n"),
             )
+        }
+        Command::Settings { action: None } => {
+            let settings: Settings = client.call(methods::SETTINGS_GET, &serde_json::json!({}))?;
+            render(json, &settings, format::settings(&settings))
+        }
+        Command::Settings { action: Some(SettingsAction::Set { pairs }) } => {
+            let values = parse_settings_pairs(pairs)?;
+            let settings: Settings = client.call(methods::SETTINGS_SET, &SettingsSetParams { values })?;
+            render(json, &settings, format::settings(&settings))
         }
         Command::Devices { refresh } => {
             let params = DevicesListParams { refresh: *refresh };
@@ -593,6 +625,57 @@ fn absolute_path(path: &PathBuf) -> Result<String, CliError> {
 
 fn absolute_paths(paths: &[PathBuf]) -> Result<Vec<String>, CliError> {
     paths.iter().map(absolute_path).collect()
+}
+
+fn parse_setting_pair(pair: &str) -> Result<(String, serde_json::Value), CliError> {
+    let Some((key, raw)) = pair.split_once('=') else {
+        return Err(CliError::Internal(format!(
+            "invalid setting `{pair}`; expected key=value"
+        )));
+    };
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(CliError::Internal(format!(
+            "invalid setting `{pair}`; key must not be empty"
+        )));
+    }
+    let bool_keys = [
+        "autoStart",
+        "startMinimized",
+        "autoAcceptFileOffers",
+        "developerEnabled",
+        "recordTraffic",
+        "cliControlEnabled",
+        "cliControlAllowBrowser",
+        "cliControlAllowRemote",
+    ];
+    let value = if bool_keys.contains(&key) {
+        match raw {
+            "true" => serde_json::Value::Bool(true),
+            "false" => serde_json::Value::Bool(false),
+            other => {
+                return Err(CliError::Internal(format!(
+                    "setting `{key}` must be true or false, got `{other}`"
+                )));
+            }
+        }
+    } else if key == "downloadPath" {
+        serde_json::Value::String(absolute_path(&PathBuf::from(raw))?)
+    } else {
+        serde_json::Value::String(raw.to_string())
+    };
+    Ok((key.to_string(), value))
+}
+
+fn parse_settings_pairs(
+    pairs: &[String],
+) -> Result<serde_json::Map<String, serde_json::Value>, CliError> {
+    let mut map = serde_json::Map::new();
+    for pair in pairs {
+        let (key, value) = parse_setting_pair(pair)?;
+        map.insert(key, value);
+    }
+    Ok(map)
 }
 
 fn read_password_from_reader(mut reader: impl BufRead) -> Result<String, CliError> {
@@ -937,6 +1020,24 @@ mod tests {
         assert!(Cli::try_parse_from(["colink", "logout"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "update"]).is_ok());
         assert!(Cli::try_parse_from(["colink", "update", "install"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "settings"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "settings", "set", "language=en", "recordTraffic=true"]).is_ok());
+        assert!(Cli::try_parse_from(["colink", "settings", "set"]).is_err());
+    }
+
+    #[test]
+    fn parses_setting_assignments() {
+        assert_eq!(
+            parse_setting_pair("recordTraffic=true").unwrap(),
+            ("recordTraffic".into(), serde_json::json!(true))
+        );
+        assert_eq!(
+            parse_setting_pair("language=zh-CN").unwrap(),
+            ("language".into(), serde_json::json!("zh-CN"))
+        );
+        assert!(parse_setting_pair("no_equals").is_err());
+        assert!(parse_setting_pair("=value").is_err());
+        assert!(parse_setting_pair("autoAcceptFileOffers=maybe").is_err());
     }
 
     #[test]

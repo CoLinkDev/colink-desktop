@@ -115,7 +115,7 @@ fn system_language() -> Option<&'static str> {
         .and_then(normalize_locale)
 }
 
-fn normalize_locale(raw: &str) -> Option<&'static str> {
+pub(crate) fn normalize_locale(raw: &str) -> Option<&'static str> {
     let value = raw.trim().replace('_', "-").to_ascii_lowercase();
     if value.is_empty() {
         return None;

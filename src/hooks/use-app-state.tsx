@@ -457,6 +457,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     let unlistenDevices: (() => void) | null = null
     let unlistenAuth: (() => void) | null = null
     let unlistenAuthChanged: (() => void) | null = null
+    let unlistenSettingsUpdated: (() => void) | null = null
     let unlistenMessages: (() => void) | null = null
     let unlistenTransfers: (() => void) | null = null
     let unlistenTransferProgress: (() => void) | null = null
@@ -489,6 +490,19 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           if (!disposed) {
             void refreshBootstrap()
           }
+        })
+
+        unlistenSettingsUpdated = await listen<AppSettings>('settings-updated', (event) => {
+          if (disposed) return
+          const language = resolveLanguage(event.payload.language)
+          if (i18n.language !== language) {
+            void i18n.changeLanguage(language)
+          }
+          setSettings({ ...event.payload, language })
+          if (!event.payload.developerEnabled) {
+            setDeveloper(defaultDeveloperSnapshot)
+          }
+          void refreshBootstrap()
         })
 
         unlistenMessages = await listen<TextMessageRecord[]>('messages-updated', (event) => {
@@ -531,6 +545,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       unlistenDevices?.()
       unlistenAuth?.()
       unlistenAuthChanged?.()
+      unlistenSettingsUpdated?.()
       unlistenMessages?.()
       unlistenTransfers?.()
       unlistenTransferProgress?.()

@@ -44,6 +44,10 @@ pub mod methods {
     pub const UPDATE_CHECK: &str = "update.check";
     /// Params: none. Result: `{version, started: true}`.
     pub const UPDATE_INSTALL: &str = "update.install";
+    /// Params: none. Result: [`crate::Settings`].
+    pub const SETTINGS_GET: &str = "settings.get";
+    /// Params: [`crate::SettingsSetParams`]. Result: [`crate::Settings`].
+    pub const SETTINGS_SET: &str = "settings.set";
     /// Params: [`crate::MessagesSendParams`]. Result: [`crate::Message`].
     pub const MESSAGES_SEND: &str = "messages.send";
     /// Params: [`crate::MessagesListParams`]. Result: `Vec<`[`crate::Message`]`>`, oldest first.
@@ -301,6 +305,28 @@ pub struct UpdateInfo {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<UpdateRelease>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub server_url: String,
+    pub auto_start: bool,
+    pub start_minimized: bool,
+    pub download_path: String,
+    pub auto_accept_file_offers: bool,
+    pub developer_enabled: bool,
+    pub record_traffic: bool,
+    pub language: String,
+    pub cli_control_enabled: bool,
+    pub cli_control_allow_browser: bool,
+    pub cli_control_allow_remote: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingsSetParams {
+    pub values: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -814,5 +840,30 @@ mod tests {
         assert_eq!(value["latest"]["releaseNotes"], "notes");
         assert_eq!(value["latest"]["automaticInstall"], false);
         assert_eq!(value["latest"]["assets"][0]["downloadUrl"], "https://example.com/setup.exe");
+    }
+
+    #[test]
+    fn settings_params_reject_unknown_fields_and_use_camel_case() {
+        assert!(serde_json::from_value::<SettingsSetParams>(json!({
+            "values": {"language": "en"},
+            "extra": true
+        }))
+        .is_err());
+        let settings = Settings {
+            server_url: "https://example.com".into(),
+            auto_start: false,
+            start_minimized: false,
+            download_path: "/tmp".into(),
+            auto_accept_file_offers: false,
+            developer_enabled: false,
+            record_traffic: false,
+            language: "en".into(),
+            cli_control_enabled: true,
+            cli_control_allow_browser: false,
+            cli_control_allow_remote: false,
+        };
+        let value = serde_json::to_value(&settings).unwrap();
+        assert_eq!(value["serverUrl"], "https://example.com");
+        assert_eq!(value["cliControlAllowRemote"], false);
     }
 }

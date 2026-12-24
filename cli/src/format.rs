@@ -3,7 +3,7 @@
 use chrono::{Local, TimeZone};
 use colink_control::{
     BuildVariant, Device, FsEntry, FsListing, FsRoot, Message, Note, NoteSummary, NoteTag, Offer,
-    StatusResult, Transfer, UpdateInfo,
+    Settings, StatusResult, Transfer, UpdateInfo,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -265,6 +265,23 @@ pub fn update_info(info: &UpdateInfo) -> String {
     }
     lines.push(String::new());
     lines.join("\n")
+}
+
+pub fn settings(settings: &Settings) -> String {
+    let rows: Vec<[String; 2]> = vec![
+        ["serverUrl".into(), settings.server_url.clone()],
+        ["autoStart".into(), settings.auto_start.to_string()],
+        ["startMinimized".into(), settings.start_minimized.to_string()],
+        ["downloadPath".into(), settings.download_path.clone()],
+        ["autoAcceptFileOffers".into(), settings.auto_accept_file_offers.to_string()],
+        ["developerEnabled".into(), settings.developer_enabled.to_string()],
+        ["recordTraffic".into(), settings.record_traffic.to_string()],
+        ["language".into(), settings.language.clone()],
+        ["cliControlEnabled (read-only)".into(), settings.cli_control_enabled.to_string()],
+        ["cliControlAllowBrowser (read-only)".into(), settings.cli_control_allow_browser.to_string()],
+        ["cliControlAllowRemote (read-only)".into(), settings.cli_control_allow_remote.to_string()],
+    ];
+    table(&["KEY", "VALUE"], &rows)
 }
 
 /// One-line progress for `--wait`, written over itself on a terminal.
@@ -568,5 +585,25 @@ mod tests {
             updated_at: 0,
         }]);
         assert!(text.contains("conflict"), "{text}");
+    }
+
+    #[test]
+    fn settings_table_marks_readonly_keys() {
+        let output = settings(&Settings {
+            server_url: "https://example.com".into(),
+            auto_start: false,
+            start_minimized: false,
+            download_path: "/tmp".into(),
+            auto_accept_file_offers: false,
+            developer_enabled: false,
+            record_traffic: true,
+            language: "en".into(),
+            cli_control_enabled: true,
+            cli_control_allow_browser: false,
+            cli_control_allow_remote: false,
+        });
+        assert!(output.contains("cliControlEnabled (read-only)"), "{output}");
+        assert!(output.contains("cliControlAllowBrowser (read-only)"), "{output}");
+        assert!(output.contains("cliControlAllowRemote (read-only)"), "{output}");
     }
 }

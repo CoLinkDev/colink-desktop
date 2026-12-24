@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use super::{
     account, filesystem, messaging, notes,
     server::{CallContext, ControlError, Dispatch},
-    update,
+    settings, update,
 };
 use crate::{error::AppError, models::DeviceInfo, service, state::AppState};
 
@@ -59,6 +59,13 @@ impl Dispatch for AppDispatcher {
             methods::ACCOUNT_LOGOUT => to_json(account::logout(&self.app, state).await),
             methods::UPDATE_CHECK => to_json(update::check(&self.app, state).await),
             methods::UPDATE_INSTALL => to_json(update::install(&self.app, state).await),
+            methods::SETTINGS_GET => {
+                parse_params::<NoParams>(params)?;
+                to_json(settings::get(state))
+            }
+            methods::SETTINGS_SET => {
+                to_json(settings::set(&self.app, state, parse_params(params)?))
+            }
             methods::MESSAGES_SEND => {
                 to_json(messaging::send_message(state, parse_params(params)?).await)
             }
