@@ -1168,7 +1168,7 @@ export function CameraPage() {
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3CC985]" />
                     <span>{debugStats.codec.toUpperCase()} · {debugStats.transport.toUpperCase()}</span>
                     <span className="text-white/40">·</span>
-                    <span>{debugStats.width} × {debugStats.height} @ {debugStats.fps} FPS</span>
+                    <span className="tabular-nums">{debugStats.width} × {debugStats.height} @ {debugStats.fps} FPS</span>
                   </div>
                 )}
               </div>

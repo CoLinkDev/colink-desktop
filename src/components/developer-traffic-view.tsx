@@ -417,15 +417,15 @@ export function TrafficMonitorView({ mode, onBack, onClose }: TrafficMonitorView
                 key={event.id}
                 onClick={() => setSelected(event)}
               >
-                <td className="truncate whitespace-nowrap px-3 py-1.5 font-mono" title={new Date(event.createdAt).toLocaleString()}>{formatTime(event.createdAt)}</td>
+                <td className="truncate whitespace-nowrap px-3 py-1.5 font-mono tabular-nums" title={new Date(event.createdAt).toLocaleString()}>{formatTime(event.createdAt)}</td>
                 <td className="truncate whitespace-nowrap px-3 py-1.5 font-medium" title={t(event.direction === 'out' ? 'developerPage.dirOut' : 'developerPage.dirIn')}>
                   {t(event.direction === 'out' ? 'developerPage.dirOutShort' : 'developerPage.dirInShort')}
                 </td>
                 <td className="truncate whitespace-nowrap px-3 py-1.5">{t(`developerPage.cat_${event.category}`, { defaultValue: event.category })}</td>
                 <td className="truncate px-3 py-1.5" title={deviceLabel(event)}>{deviceLabel(event)}</td>
                 <td className="truncate px-3 py-1.5 font-mono" title={event.kind}>{event.kind}</td>
-                <td className="truncate whitespace-nowrap px-3 py-1.5 text-right">{event.sizeBytes ? formatBytes(event.sizeBytes) : '—'}</td>
-                <td className="truncate whitespace-nowrap px-3 py-1.5 text-right">{formatDuration(event.durationMs)}</td>
+                <td className="truncate whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{event.sizeBytes ? formatBytes(event.sizeBytes) : '—'}</td>
+                <td className="truncate whitespace-nowrap px-3 py-1.5 text-right tabular-nums">{formatDuration(event.durationMs)}</td>
                 <td className="truncate px-3 py-1.5"><StatusBadge event={event} /></td>
                 <td aria-hidden="true" className="p-0" />
               </tr>

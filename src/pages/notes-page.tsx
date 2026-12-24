@@ -925,7 +925,7 @@ export function NotesPage() {
                         <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
                           {note.title || t('notes.untitled')}
                         </span>
-                        <time className="shrink-0 whitespace-nowrap text-[11.5px] text-[hsl(var(--muted))]">
+                        <time className="shrink-0 whitespace-nowrap text-[11.5px] tabular-nums text-[hsl(var(--muted))]">
                           {formatTimestamp(note.updatedAt)}
                         </time>
                       </div>

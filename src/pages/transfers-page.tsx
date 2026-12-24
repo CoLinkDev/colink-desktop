@@ -511,7 +511,7 @@ export function TransfersPage() {
                 {showHeader && (
                   <div className="mb-0.5 flex items-baseline gap-2">
                     <b className="text-[13.5px] font-semibold text-[hsl(var(--text))]">{senderName}</b>
-                    <span className="text-[12px] text-[hsl(var(--muted))]">
+                    <span className="text-[12px] tabular-nums text-[hsl(var(--muted))]">
                       {formatTimestamp(item.timestamp, i18n.language)}
                       {showDeliveryInHeader && (
                         <> · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}</>
@@ -526,7 +526,7 @@ export function TransfersPage() {
                       {item.data.text}
                     </div>
                     {showDeliveryInline && (
-                      <div className="mt-0.5 text-[11.5px] text-[hsl(var(--muted))]">
+                      <div className="mt-0.5 text-[11.5px] tabular-nums text-[hsl(var(--muted))]">
                         {formatTimestamp(item.timestamp, i18n.language)} · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}
                       </div>
                     )}

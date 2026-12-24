@@ -6561,15 +6561,26 @@ const resources = {
   },
 }
 
+function syncDocumentLanguage(language: string) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = resolveLanguage(language)
+  }
+}
+
+const initialLanguage = resolveLanguage()
+
 void i18n
   .use(initReactI18next)
   .init({
     resources,
-    lng: resolveLanguage(),
+    lng: initialLanguage,
     fallbackLng: 'en',
     interpolation: {
       escapeValue: false, // React already escapes values
     },
   })
+
+syncDocumentLanguage(i18n.resolvedLanguage ?? i18n.language ?? initialLanguage)
+i18n.on('languageChanged', syncDocumentLanguage)
 
 export default i18n

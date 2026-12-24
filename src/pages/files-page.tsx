@@ -824,7 +824,7 @@ function FileEntryRow({
         )}
       </div>
 
-      <span className="truncate text-[12.5px] text-[hsl(var(--muted))]">
+      <span className="truncate text-[12.5px] tabular-nums text-[hsl(var(--muted))]">
         {entry.modified ? formatTimestamp(entry.modified) : '—'}
       </span>
 
@@ -844,7 +844,7 @@ function FileEntryRow({
             )}
           </div>
         ) : (
-          <span className="text-[12.5px] text-[hsl(var(--muted))]">
+          <span className="text-[12.5px] tabular-nums text-[hsl(var(--muted))]">
             {hasByteCount(entry.size) ? formatBytes(entry.size) : '—'}
           </span>
         )}

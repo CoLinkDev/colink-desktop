@@ -142,7 +142,7 @@ export function TransferBubbleCard({
         )}
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[hsl(var(--muted))]">
-          <span className="inline-flex shrink-0 items-center gap-1">
+          <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
             {transfer.direction === 'outbound' ? (
               <ArrowUp className="h-3 w-3" />
             ) : (
@@ -154,7 +154,7 @@ export function TransferBubbleCard({
           </span>
 
           {active && inFlight && speed !== null && speed !== undefined && (
-            <span className="shrink-0">{formatBytes(Math.max(0, speed))}/s</span>
+            <span className="shrink-0 tabular-nums">{formatBytes(Math.max(0, speed))}/s</span>
           )}
 
           {showTransferRoute(transfer) && (
@@ -188,7 +188,7 @@ export function TransferBubbleCard({
           )}
 
           {showTimestamp && (
-            <span className="shrink-0 opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
+            <span className="shrink-0 tabular-nums opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
           )}
         </div>
       </div>

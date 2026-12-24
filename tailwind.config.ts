@@ -6,13 +6,7 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          '"Google Sans Flex Variable"',
-          '"Microsoft YaHei UI"',
-          '"PingFang SC"',
-          'system-ui',
-          'sans-serif',
-        ],
+        sans: ['var(--font-sans)'],
       },
     },
   },
