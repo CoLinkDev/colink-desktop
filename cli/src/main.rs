@@ -22,7 +22,13 @@ Exit codes:
   2  invalid command line
   3  CoLink Desktop is not running
   4  refused: command-line control is off, or the request was rejected
-  5  CoLink Desktop could not complete the operation";
+  5  CoLink Desktop could not complete the operation
+
+Environment:
+  COLINK_INSTANCE      default for --instance
+  COLINK_CONTROL_FILE  path of the discovery file, instead of the instance's default
+  COLINK_CONTROL_HOST  address to connect to instead of 127.0.0.1; needs \"Allow access
+                       from other addresses\" in CoLink Desktop settings";
 
 #[derive(Debug, Parser)]
 #[command(name = "colink", version, about = "Control CoLink Desktop from the command line", after_help = AFTER_HELP)]
@@ -71,7 +77,7 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<String, CliError> {
-    let client = Client::connect(&client::discovery_path(cli.instance)?)?;
+    let client = Client::connect(&client::discovery_path(cli.instance)?, client::control_host())?;
     match &cli.command {
         Command::Status => {
             let status: StatusResult = client.call(methods::STATUS, &serde_json::json!({}))?;

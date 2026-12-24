@@ -4,7 +4,7 @@
 
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpStream},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -44,12 +44,23 @@ pub fn discovery_path(instance: Instance) -> Result<PathBuf, CliError> {
 }
 
 pub struct Client {
+    host: String,
     port: u16,
     token: String,
 }
 
+/// Address to connect to: `COLINK_CONTROL_HOST`, or loopback. Another address only works
+/// while the app allows access from other addresses.
+pub fn control_host() -> String {
+    std::env::var("COLINK_CONTROL_HOST")
+        .ok()
+        .map(|host| host.trim().to_string())
+        .filter(|host| !host.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
 impl Client {
-    pub fn connect(discovery_path: &Path) -> Result<Self, CliError> {
+    pub fn connect(discovery_path: &Path, host: String) -> Result<Self, CliError> {
         let bytes = match std::fs::read(discovery_path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -74,7 +85,7 @@ impl Client {
             return Err(CliError::Disabled);
         }
         match (discovery.port, discovery.token) {
-            (Some(port), Some(token)) => Ok(Self { port, token }),
+            (Some(port), Some(token)) => Ok(Self { host, port, token }),
             _ => Err(CliError::Internal(format!(
                 "{} is missing the port or token",
                 discovery_path.display()
@@ -102,8 +113,7 @@ impl Client {
     }
 
     fn post(&self, method: &str, body: &[u8]) -> Result<(u16, Vec<u8>), CliError> {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
-        let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|error| {
+        let mut stream = connect(&resolve(&self.host, self.port)?).map_err(|error| {
             match error.kind() {
                 // The app wrote the file but is gone: it crashed or was killed.
                 io::ErrorKind::ConnectionRefused => CliError::NotRunning,
@@ -114,7 +124,8 @@ impl Client {
             .set_read_timeout(Some(RESPONSE_TIMEOUT))
             .map_err(|error| CliError::Internal(error.to_string()))?;
         let head = format!(
-            "POST {API_PATH_PREFIX}{method} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n",
+            "POST {API_PATH_PREFIX}{method} HTTP/1.1\r\nHost: {host}:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n",
+            host = host_header(&self.host),
             port = self.port,
             token = self.token,
             length = body.len(),
@@ -132,6 +143,38 @@ impl Client {
                 _ => CliError::Internal(format!("connection to CoLink Desktop failed: {error}")),
             })?;
         parse_response(&response)
+    }
+}
+
+fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, CliError> {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    (bare, port)
+        .to_socket_addrs()
+        .ok()
+        .map(Iterator::collect::<Vec<_>>)
+        .filter(|addresses| !addresses.is_empty())
+        .ok_or_else(|| CliError::Internal(format!("cannot resolve COLINK_CONTROL_HOST `{host}`")))
+}
+
+/// Tries each address in turn: `localhost` resolves to `::1` before `127.0.0.1` on some
+/// systems, while the app listens on IPv4.
+fn connect(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+    let mut last_error = io::Error::new(io::ErrorKind::AddrNotAvailable, "no address");
+    for address in addresses {
+        match TcpStream::connect_timeout(address, CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+/// IPv6 literals need brackets in a Host header.
+fn host_header(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
     }
 }
 
@@ -191,7 +234,18 @@ fn decode_chunked(mut body: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::TcpListener, thread};
+    use std::{
+        net::{Ipv4Addr, TcpListener},
+        thread,
+    };
+
+    #[test]
+    fn ipv6_hosts_get_brackets() {
+        assert_eq!(host_header("::1"), "[::1]");
+        assert_eq!(host_header("[::1]"), "[::1]");
+        assert_eq!(host_header("192.168.1.2"), "192.168.1.2");
+        assert!(resolve("[::1]", 80).unwrap()[0].is_ipv6());
+    }
 
     #[test]
     fn parses_fixed_length_response() {
@@ -227,7 +281,7 @@ mod tests {
     #[test]
     fn missing_file_means_not_running() {
         let directory = tempfile::tempdir().unwrap();
-        let error = Client::connect(&directory.path().join(DISCOVERY_FILE_NAME)).err().unwrap();
+        let error = Client::connect(&directory.path().join(DISCOVERY_FILE_NAME), "127.0.0.1".into()).err().unwrap();
         assert!(matches!(error, CliError::NoDiscovery));
     }
 
@@ -235,7 +289,7 @@ mod tests {
     fn disabled_file_means_disabled() {
         let directory = tempfile::tempdir().unwrap();
         let path = write_discovery(directory.path(), &Discovery::disabled(1));
-        assert!(matches!(Client::connect(&path).err().unwrap(), CliError::Disabled));
+        assert!(matches!(Client::connect(&path, "127.0.0.1".into()).err().unwrap(), CliError::Disabled));
     }
 
     #[test]
@@ -245,7 +299,7 @@ mod tests {
         discovery.api_version = API_VERSION + 1;
         let path = write_discovery(directory.path(), &discovery);
         assert!(matches!(
-            Client::connect(&path).err().unwrap(),
+            Client::connect(&path, "127.0.0.1".into()).err().unwrap(),
             CliError::Incompatible { app } if app == API_VERSION + 1
         ));
     }
@@ -258,7 +312,7 @@ mod tests {
         };
         let directory = tempfile::tempdir().unwrap();
         let path = write_discovery(directory.path(), &Discovery::enabled(1, port, "t".into()));
-        let client = Client::connect(&path).unwrap();
+        let client = Client::connect(&path, "127.0.0.1".into()).unwrap();
         let error = client.call::<_, serde_json::Value>("status", &serde_json::json!({})).err().unwrap();
         assert!(matches!(error, CliError::NotRunning));
     }
@@ -297,7 +351,7 @@ mod tests {
         let (port, server) = serve_once(
             b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\n\r\n{\"ok\":true}",
         );
-        let client = Client { port, token: "secret".into() };
+        let client = Client { host: "127.0.0.1".into(), port, token: "secret".into() };
         let result: serde_json::Value = client
             .call("devices.list", &serde_json::json!({"refresh": true}))
             .unwrap();
@@ -318,7 +372,7 @@ mod tests {
                 .into_boxed_slice(),
         );
         let (port, server) = serve_once(response);
-        let client = Client { port, token: "wrong".into() };
+        let client = Client { host: "localhost".into(), port, token: "wrong".into() };
         let error = client.call::<_, serde_json::Value>("status", &serde_json::json!({})).err().unwrap();
         server.join().unwrap();
         match error {
