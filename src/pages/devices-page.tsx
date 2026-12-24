@@ -180,7 +180,6 @@ export function DevicesPage() {
                 const subtitle = [
                   formatPlatformName(candidate.type, t),
                   `${candidate.ip}:${candidate.port}`,
-                  candidate.state,
                 ].filter(Boolean).join(' · ')
                 return (
                   <div
