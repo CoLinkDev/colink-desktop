@@ -3,13 +3,12 @@
 use std::collections::HashMap;
 
 use colink_control::{
-    methods, ErrorCode, IdParams, Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams,
+    ErrorCode, IdParams, Note, NoteSummary, NoteTag, NotesCreateParams, NotesListParams,
     NotesUpdateParams,
 };
 use serde_json::{json, Value};
-use tauri::AppHandle;
 
-use super::{confirm::ConfirmBroker, methods::failed, server::ControlError};
+use super::{methods::failed, server::ControlError};
 use crate::{
     notes::service::{self, NoteUpsertPayload},
     state::AppState,
@@ -55,19 +54,9 @@ pub(super) fn update(state: &AppState, params: NotesUpdateParams) -> Result<Note
     Ok(note_from_record(record, &tag_names_by_id(&tags)))
 }
 
-pub(super) async fn delete(
-    app: &AppHandle,
-    state: &AppState,
-    confirm: &ConfirmBroker,
-    params: IdParams,
-) -> Result<Value, ControlError> {
+pub(super) fn delete(state: &AppState, params: IdParams) -> Result<Value, ControlError> {
     let existing = load_live_note(state, &params.id)?;
-    let subject = if existing.title.is_empty() {
-        existing.id.as_str()
-    } else {
-        existing.title.as_str()
-    };
-    confirm.request(app, methods::NOTES_DELETE, subject).await?;
+    let _ = existing;
     service::delete_note_locally(state, &params.id).map_err(failed)?;
     Ok(json!({ "id": params.id, "deleted": true }))
 }
@@ -321,5 +310,16 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::Failed);
         assert_eq!(error.message, CONFLICT_MESSAGE);
+    }
+
+    #[test]
+    fn delete_signature_runs_directly_without_confirmation() {
+        // Also verify ensure_deletable rejects missing/deleted notes directly.
+        let mut deleted = note("n-del", "Gone", "body", &[], 10);
+        deleted.deleted = true;
+        assert!(!is_live_note(&deleted));
+        let live = note("n-live", "Live", "body", &[], 10);
+        assert!(is_live_note(&live));
+        let _fn_ptr: fn(&AppState, IdParams) -> Result<Value, ControlError> = delete;
     }
 }

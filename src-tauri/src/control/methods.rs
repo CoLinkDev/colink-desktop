@@ -1,8 +1,6 @@
 //! Control methods. Each one calls the same service functions as the Tauri commands and
 //! maps the result onto the stable wire types in `colink-control`.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use colink_control::{
     methods, Account, AppInfo, BuildVariant, CloudInfo, Device, DevicesListParams, ErrorCode,
@@ -13,7 +11,6 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    confirm::ConfirmBroker,
     filesystem, messaging, notes,
     server::{ControlError, Dispatch},
 };
@@ -21,12 +18,11 @@ use crate::{error::AppError, models::DeviceInfo, service, state::AppState};
 
 pub(crate) struct AppDispatcher {
     app: AppHandle,
-    confirm: Arc<ConfirmBroker>,
 }
 
 impl AppDispatcher {
-    pub fn new(app: AppHandle, confirm: Arc<ConfirmBroker>) -> Self {
-        Self { app, confirm }
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
     }
 }
 
@@ -89,9 +85,7 @@ impl Dispatch for AppDispatcher {
             methods::NOTES_GET => to_json(notes::get(state, parse_params(params)?)),
             methods::NOTES_CREATE => to_json(notes::create(state, parse_params(params)?)),
             methods::NOTES_UPDATE => to_json(notes::update(state, parse_params(params)?)),
-            methods::NOTES_DELETE => {
-                to_json(notes::delete(&self.app, state, &self.confirm, parse_params(params)?).await)
-            }
+            methods::NOTES_DELETE => to_json(notes::delete(state, parse_params(params)?)),
             methods::NOTES_TAGS_LIST => {
                 parse_params::<NoParams>(params)?;
                 to_json(notes::list_tags(state))

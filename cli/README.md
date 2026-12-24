@@ -60,7 +60,7 @@ Remote paths refer to the other device's filesystem; local paths refer to the co
 - `colink notes create --title <t> [--tag <name>]... (--body <text> | --body-file <path|->)` — Create a note (`--tag` requires existing tag names).
 - `colink notes update <id> [--title <t>] [--tag <name>]... [--body <text> | --body-file <path|->]` — Update one or more fields (`--tag` replaces all tags; conflicted notes are rejected).
 - `colink notes tags` — List existing tags.
-- `colink notes delete <id>` — Request note deletion; requires confirmation in the CoLink Desktop window.
+- `colink notes delete <id>` — Delete a note.
 
 ## JSON output and exit codes
 
@@ -72,7 +72,7 @@ Pass `--json` for machine-readable output on stdout. Errors go to stderr as `{"e
 | `1` | Other error (incompatible API version, internal error) |
 | `2` | Invalid command line |
 | `3` | CoLink Desktop is not running (or no discovery file) |
-| `4` | Refused: control disabled, unauthorized/forbidden, or declined in CoLink Desktop |
+| `4` | Refused: control disabled, or unauthorized/forbidden |
 | `5` | Operation failed, bad request, not found, request/transfer did not complete, or `--timeout` passed |
 
 ## Environment variables
@@ -85,5 +85,4 @@ Pass `--json` for machine-readable output on stdout. Errors go to stderr as `{"e
 
 - While enabled, the app generates a fresh 256-bit random bearer token on start and writes it to `control.json` in its user-private app data directory (`0600` on Unix).
 - Requests bind to `127.0.0.1` and reject browser origins and non-loopback `Host` headers unless explicitly enabled in Settings.
-- Destructive actions (currently `notes.delete`) cannot be approved by the CLI or token alone. They bring CoLink Desktop to the foreground and wait up to 100 seconds for a human click (otherwise returning exit code `4`, JSON code `declined`).
 - Note edits and deletes update the local database immediately, emit `notes-updated` to refresh the UI, and enter the normal cloud sync queue.

@@ -37,7 +37,6 @@ import {
 import type { DeviceInfo } from '../lib/types'
 import { cn, isWindows } from '../lib/utils'
 import { AuthDialog } from './auth-dialog'
-import { ControlConfirmDialog } from './control-confirm-dialog'
 import { DestinationDeviceDialog } from './destination-device-dialog'
 import { DeveloperHeaderMenu } from './developer-header-menu'
 import { DeviceOverflowMenu } from './device-actions'
@@ -770,7 +769,6 @@ export function AppLayout({ children }: PropsWithChildren) {
       </Dialog>
 
       <AuthDialog open={showAuthDialog} onClose={() => setShowAuthDialog(false)} />
-      <ControlConfirmDialog />
       <DestinationDeviceDialog />
       <FileOfferDialog />
 

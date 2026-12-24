@@ -94,5 +94,4 @@ commands.allow = [
   "clear_traffic_events",
   "export_traffic_events",
   "open_log_folder",
-  "control_confirm_respond",
 ]

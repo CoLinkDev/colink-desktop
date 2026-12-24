@@ -13,16 +13,13 @@ description: Control a running CoLink Desktop app from the command line to send 
 2. **Always pass `--json`:** Parse stdout as JSON and errors on stderr as `{"error":{"code","message"}}`.
 3. **Use device IDs:** Call `colink devices --json` and pass the returned `id` rather than display names (names can collide or change).
 4. **Wait for file transfers:** Use `--wait` (and `--timeout <secs>` when appropriate) on `send file`, `fs get`, and `fs put` so you know the final status and saved path.
-5. **Respect desktop confirmation:** `notes delete` prompts the user inside the CoLink Desktop window (100 s timeout). Tell the user to confirm in the app. **Do not retry** if it returns `declined`.
 
 ## Handling exit codes
 
 - `0`: Success.
 - `2`: Invalid CLI arguments — fix your command flags.
 - `3`: CoLink Desktop is not running — ask the user to start it and try again.
-- `4`: Refused — check `error.code`:
-  - `disabled` / `unauthorized` / `forbidden`: ask the user to turn on "Allow command-line control" (or the relevant access toggle) in CoLink Desktop Settings.
-  - `declined`: the user rejected the confirmation or did not answer within 100 seconds. Stop and report; do not retry automatically.
+- `4`: Refused (`disabled` / `unauthorized` / `forbidden`) — ask the user to turn on "Allow command-line control" (or the relevant access toggle) in CoLink Desktop Settings.
 - `5`: Operation failed (`bad_request`, `not_found`, `failed`, `request_failed`, `transfer_not_completed`, `timeout`) — inspect `error.message`, report it, and follow any suggested next step.
 
 ## Quick workflow hints

@@ -419,7 +419,3 @@ export function notesResolveConflict(payload: ConflictResolutionPayload) {
 export function notesStorage() {
   return invoke<NotesStorageInfo>('notes_storage')
 }
-
-export function controlConfirmRespond(id: string, accept: boolean) {
-  return invoke<void>('control_confirm_respond', { id, accept })
-}

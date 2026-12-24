@@ -30,7 +30,7 @@ impl CliError {
             Self::NoDiscovery | Self::NotRunning => EXIT_NOT_RUNNING,
             Self::Disabled
             | Self::App {
-                code: ErrorCode::Unauthorized | ErrorCode::Forbidden | ErrorCode::Declined,
+                code: ErrorCode::Unauthorized | ErrorCode::Forbidden,
                 ..
             } => EXIT_REFUSED,
             Self::App { .. }
@@ -50,7 +50,6 @@ impl CliError {
             Self::App { code, .. } => match code {
                 ErrorCode::Unauthorized => "unauthorized",
                 ErrorCode::Forbidden => "forbidden",
-                ErrorCode::Declined => "declined",
                 ErrorCode::UnknownMethod => "unknown_method",
                 ErrorCode::BadRequest => "bad_request",
                 ErrorCode::NotFound => "not_found",
@@ -96,8 +95,6 @@ mod tests {
         assert_eq!(CliError::Disabled.exit_code(), 4);
         assert_eq!(app(ErrorCode::Unauthorized).exit_code(), 4);
         assert_eq!(app(ErrorCode::Forbidden).exit_code(), 4);
-        assert_eq!(app(ErrorCode::Declined).exit_code(), 4);
-        assert_eq!(app(ErrorCode::Declined).code(), "declined");
         assert_eq!(app(ErrorCode::Failed).exit_code(), 5);
         assert_eq!(app(ErrorCode::BadRequest).exit_code(), 5);
         assert_eq!(app(ErrorCode::UnknownMethod).exit_code(), 5);
@@ -117,7 +114,6 @@ mod tests {
         for code in [
             ErrorCode::Unauthorized,
             ErrorCode::Forbidden,
-            ErrorCode::Declined,
             ErrorCode::UnknownMethod,
             ErrorCode::BadRequest,
             ErrorCode::NotFound,

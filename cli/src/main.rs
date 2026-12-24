@@ -36,8 +36,7 @@ Exit codes:
   1  other error
   2  invalid command line
   3  CoLink Desktop is not running
-  4  refused: command-line control is off, the request was rejected,
-     or the action was declined in CoLink Desktop
+  4  refused: command-line control is off, or the request was rejected
   5  CoLink Desktop could not complete the operation, a transfer did not complete,
      or --timeout passed
 
@@ -286,7 +285,7 @@ enum NotesAction {
     },
     /// List available note tags.
     Tags,
-    /// Delete a note after confirming in the CoLink Desktop window.
+    /// Delete a note.
     Delete { id: String },
 }
 
@@ -466,9 +465,6 @@ fn run(cli: &Cli) -> Result<Report, CliError> {
             render(json, &tags, format::note_tags(&tags))
         }
         Command::Notes { action: Some(NotesAction::Delete { id }), .. } => {
-            if !json && std::io::stderr().is_terminal() {
-                eprintln!("Waiting for confirmation in CoLink Desktop...");
-            }
             let result: serde_json::Value = client.call(methods::NOTES_DELETE, &IdParams { id: id.clone() })?;
             render(json, &result, format!("Deleted note {id}.\n"))
         }
