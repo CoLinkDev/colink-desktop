@@ -33,7 +33,7 @@ export function DeveloperTrafficPage() {
   }
 
   return (
-    <div className="h-full w-full max-w-6xl">
+    <div className="h-full w-full">
       <TrafficMonitorView mode="page" onBack={handleBack} />
     </div>
   )

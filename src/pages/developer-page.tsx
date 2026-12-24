@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Activity, ChevronRight, FolderOpen, Info, RotateCcw } from 'lucide-react'
+import { Activity, ChevronRight, FolderOpen, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '../components/confirm-dialog'
 import { DeveloperFaultCards } from '../components/developer-fault-cards'
 import { Button } from '../components/ui/button'
+import { Segmented } from '../components/ui/segmented'
 import { Select } from '../components/ui/select'
 import { Switch } from '../components/ui/switch'
 import { useAppState } from '../hooks/use-app-state'
@@ -130,84 +131,95 @@ export function DeveloperPage() {
   const peerDevices = filterRemotePeerDevices(devices, device?.deviceId)
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div className="flex items-center gap-2.5 rounded-xl border bg-[hsl(var(--panel))] px-4 py-3 text-[12px] leading-relaxed text-[hsl(var(--text-secondary))]">
-        <Info className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" />
-        <span>{t('developerPage.sessionHint')}</span>
+    <div className="colink-page-container">
+      <p className="mb-4 ml-0.5 text-[12.5px] text-[hsl(var(--muted))]">
+        {t('developerPage.sessionHint')}
+      </p>
+
+      <div className="colink-grid2">
+        {/* Left column: Routing / Fault Injection */}
+        <div>
+          <DeveloperSection title={t('developerPage.routing')}>
+            <RoutePlane
+              devices={peerDevices}
+              globalValue={developer.routes.messageGlobal}
+              label={t('developerPage.envelopes')}
+              onDeviceChange={(deviceId, value) => updateDeviceRoute('message', deviceId, value as MessageRouteOverride | 'inherit')}
+              onGlobalChange={(value) => { void updateRoutes({ ...developer.routes, messageGlobal: value as MessageRouteOverride }) }}
+              options={['auto', 'lanOnly', 'relayOnly']}
+              perDevice={developer.routes.messageDevices}
+              plane="message"
+            />
+            <div className="border-t border-[hsl(var(--border))] px-4 py-3.5">
+              <RoutePlane
+                devices={peerDevices}
+                globalValue={developer.routes.fileGlobal}
+                label={t('developerPage.fileData')}
+                onDeviceChange={(deviceId, value) => updateDeviceRoute('file', deviceId, value as FileRouteOverride | 'inherit')}
+                onGlobalChange={(value) => { void updateRoutes({ ...developer.routes, fileGlobal: value as FileRouteOverride }) }}
+                options={['auto', 'lanOnly', 'tunnelOnly']}
+                perDevice={developer.routes.fileDevices}
+                plane="file"
+              />
+            </div>
+          </DeveloperSection>
+
+          <DeveloperSection title={t('developer.faultInjection')}>
+            <div className="p-4">
+              <DeveloperFaultCards />
+            </div>
+          </DeveloperSection>
+        </div>
+
+        {/* Right column: Traffic Monitor / Logs & Mode */}
+        <div>
+          <DeveloperSection description={t('developerPage.trafficDesc')} id="traffic" title={t('developer.trafficMonitor')}>
+            <SwitchRow
+              checked={settings.recordTraffic}
+              label={t('developer.recordTraffic')}
+              onChange={(checked) => { void saveSettings({ ...settings, recordTraffic: checked }) }}
+              tip={
+                <>
+                  {t('developerPage.trafficRows', { count: trafficCounts.total })}
+                  {trafficCounts.dropped > 0 && (
+                    <span className="text-[hsl(var(--warning))]"> · {t('developerPage.trafficDropped', { count: trafficCounts.dropped })}</span>
+                  )}
+                  {' · '}
+                  {t('developerPage.trafficRetention')}
+                </>
+              }
+            />
+            <div className="flex min-h-[52px] items-center justify-between gap-4 border-t border-[hsl(var(--border))] px-4 py-2.5">
+              <span className="text-[12.5px] text-[hsl(var(--muted))]">{t('developerPage.trafficRetention')}</span>
+              <Button className="shrink-0" onClick={() => navigate('/developer/traffic')} size="sm" variant="secondary">
+                <Activity className="h-3.5 w-3.5" />
+                {t('developerPage.openTraffic')}
+              </Button>
+            </div>
+          </DeveloperSection>
+
+          <DeveloperSection id="logs" title={t('developerPage.logsMode')}>
+            <div className="flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-[hsl(var(--text))]">{t('developer.logs')}</div>
+                <div className="mt-0.5 text-[12px] text-[hsl(var(--muted))]">{t('developerPage.logsHint')}</div>
+              </div>
+              <Button className="shrink-0" onClick={() => { void handleOpenLogs() }} size="sm" variant="secondary">
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t('developer.openLogFolder')}
+              </Button>
+            </div>
+            <div className="border-t border-[hsl(var(--border))]">
+              <SwitchRow
+                checked
+                label={t('developer.mode')}
+                onChange={() => setConfirmDisable(true)}
+                tip={t('developerPage.modeHint')}
+              />
+            </div>
+          </DeveloperSection>
+        </div>
       </div>
-
-      <DeveloperSection title={t('developerPage.routing')}>
-        <RoutePlane
-          devices={peerDevices}
-          globalValue={developer.routes.messageGlobal}
-          label={t('developerPage.envelopes')}
-          onDeviceChange={(deviceId, value) => updateDeviceRoute('message', deviceId, value as MessageRouteOverride | 'inherit')}
-          onGlobalChange={(value) => { void updateRoutes({ ...developer.routes, messageGlobal: value as MessageRouteOverride }) }}
-          options={['auto', 'lanOnly', 'relayOnly']}
-          perDevice={developer.routes.messageDevices}
-          plane="message"
-        />
-        <div className="border-t pt-5">
-          <RoutePlane
-            devices={peerDevices}
-            globalValue={developer.routes.fileGlobal}
-            label={t('developerPage.fileData')}
-            onDeviceChange={(deviceId, value) => updateDeviceRoute('file', deviceId, value as FileRouteOverride | 'inherit')}
-            onGlobalChange={(value) => { void updateRoutes({ ...developer.routes, fileGlobal: value as FileRouteOverride }) }}
-            options={['auto', 'lanOnly', 'tunnelOnly']}
-            perDevice={developer.routes.fileDevices}
-            plane="file"
-          />
-        </div>
-      </DeveloperSection>
-
-      <DeveloperSection title={t('developer.faultInjection')}>
-        <DeveloperFaultCards />
-      </DeveloperSection>
-
-      <DeveloperSection id="traffic" title={t('developer.trafficMonitor')}>
-        <p className="text-[12px] leading-relaxed text-[hsl(var(--muted))]">
-          {t('developerPage.trafficDesc')}
-        </p>
-        <SwitchRow
-          checked={settings.recordTraffic}
-          label={t('developer.recordTraffic')}
-          onChange={(checked) => { void saveSettings({ ...settings, recordTraffic: checked }) }}
-          tip={
-            <>
-              {t('developerPage.trafficRows', { count: trafficCounts.total })}
-              {trafficCounts.dropped > 0 && (
-                <span className="text-[hsl(var(--warning))]"> · {t('developerPage.trafficDropped', { count: trafficCounts.dropped })}</span>
-              )}
-              {' · '}
-              {t('developerPage.trafficRetention')}
-            </>
-          }
-        />
-        <Button className="w-fit" onClick={() => navigate('/developer/traffic')} variant="secondary">
-          <Activity className="h-4 w-4" />
-          {t('developerPage.openTraffic')}
-        </Button>
-      </DeveloperSection>
-
-      <DeveloperSection id="logs" title={t('developerPage.logsMode')}>
-        <div className="flex items-center justify-between gap-4 py-1">
-          <div className="min-w-0">
-            <div className="text-[13px] font-medium">{t('developer.logs')}</div>
-            <div className="mt-0.5 text-[11px] text-[hsl(var(--muted))]">{t('developerPage.logsHint')}</div>
-          </div>
-          <Button className="shrink-0" onClick={() => { void handleOpenLogs() }} variant="secondary">
-            <FolderOpen className="h-4 w-4" />
-            {t('developer.openLogFolder')}
-          </Button>
-        </div>
-        <SwitchRow
-          checked
-          label={t('developer.mode')}
-          onChange={() => setConfirmDisable(true)}
-          tip={t('developerPage.modeHint')}
-        />
-      </DeveloperSection>
 
       {confirmDisable && (
         <ConfirmDialog
@@ -222,11 +234,14 @@ export function DeveloperPage() {
   )
 }
 
-function DeveloperSection({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+function DeveloperSection({ id, title, description, children }: { id?: string; title: string; description?: string; children: ReactNode }) {
   return (
-    <section className="scroll-mt-5 rounded-xl border bg-[hsl(var(--panel))] p-5" id={id}>
-      <div className="text-[11px] font-medium uppercase tracking-widest text-[hsl(var(--muted))]">{title}</div>
-      <div className="mt-5 grid gap-5">{children}</div>
+    <section className="mb-6 scroll-mt-5" id={id}>
+      <h2 className="mb-2 ml-0.5 text-[13px] font-semibold text-[hsl(var(--text-secondary))]">{title}</h2>
+      {description && (
+        <p className="-mt-1 mb-2.5 ml-0.5 max-w-[46em] text-[12px] leading-relaxed text-[hsl(var(--muted))]">{description}</p>
+      )}
+      <div className="rounded-[10px] border border-[hsl(var(--border))]">{children}</div>
     </section>
   )
 }
@@ -255,35 +270,25 @@ function RoutePlane({
   const overrideCount = Object.keys(perDevice).length
 
   return (
-    <div className="grid scroll-mt-5 gap-3" id={`routing-${plane}`}>
+    <div className={cn('grid scroll-mt-5 gap-3', plane === 'message' && 'px-4 py-3.5')} id={`routing-${plane}`}>
       <div>
-        <div className="text-[13px] font-medium text-[hsl(var(--text))]">{label}</div>
-        <p className="mt-1 text-[12px] leading-relaxed text-[hsl(var(--muted))]">
+        <div className="text-[13.5px] font-medium text-[hsl(var(--text))]">{label}</div>
+        <p className="mt-0.5 text-[12px] leading-relaxed text-[hsl(var(--muted))]">
           {t(`developerPage.${plane === 'message' ? 'envelopeDesc' : 'fileDesc'}`)}
         </p>
       </div>
 
       <div className="grid gap-2">
         <span className="text-[12px] font-medium text-[hsl(var(--text-secondary))]">{t('developerPage.default')}</span>
-        <div aria-label={t('developerPage.default')} className="grid max-w-md grid-cols-3 gap-2" role="group">
-          {options.map((option) => (
-            <button
-              aria-pressed={globalValue === option}
-              className={cn(
-                'flex items-center justify-center rounded-lg border px-3 py-2 text-[12px] font-medium transition-all',
-                globalValue === option
-                  ? 'border-[hsl(var(--text))] bg-[hsl(var(--text)/0.06)] text-[hsl(var(--text))]'
-                  : 'border-[hsl(var(--border))] text-[hsl(var(--muted))] hover:bg-[hsl(var(--panel-2))] hover:text-[hsl(var(--text))]',
-              )}
-              key={option}
-              onClick={() => onGlobalChange(option)}
-              type="button"
-            >
-              {t(`developer.route.${option}`)}
-            </button>
-          ))}
-        </div>
-        <p className="text-[11px] leading-relaxed text-[hsl(var(--muted))]">
+        <Segmented
+          ariaLabel={t('developerPage.default')}
+          className="w-fit max-w-full"
+          onChange={onGlobalChange}
+          options={options.map((option) => ({ value: option, label: t(`developer.route.${option}`) }))}
+          size="sm"
+          value={globalValue}
+        />
+        <p className="text-[12px] leading-relaxed text-[hsl(var(--muted))]">
           {t(`developerPage.${plane}${globalValue[0].toUpperCase()}${globalValue.slice(1)}`)}
         </p>
       </div>
@@ -350,10 +355,10 @@ function SwitchRow({
   onChange: (v: boolean) => void
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-1">
+    <div className="flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5">
       <div className="min-w-0">
-        <div className="text-[13px] font-medium">{label}</div>
-        {tip && <div className="mt-0.5 text-[11px] leading-relaxed text-[hsl(var(--muted))]">{tip}</div>}
+        <div className="text-[13.5px] font-medium text-[hsl(var(--text))]">{label}</div>
+        {tip && <div className="mt-0.5 text-[12px] leading-relaxed text-[hsl(var(--muted))]">{tip}</div>}
       </div>
       <Switch checked={checked} onChange={(event) => onChange(event.target.checked)} />
     </div>

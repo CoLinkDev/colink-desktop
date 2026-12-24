@@ -75,6 +75,16 @@ test('drag threshold ignores clicks and jitter but detects movement beyond 4px i
   }
 })
 
+test('bottomMargin raises the resting bottom edge and keeps dragging clamped above it', () => {
+  assert.deepEqual(popupPosition(bottomRight, viewport, bubble, 20, 88), { x: 1220, y: 672 })
+  assert.deepEqual(popupPosition(bottomRight, viewport, panel, 20, 88), { x: 876, y: 392 })
+  const dragged = dragPopup(bottomRight, { x: 0, y: 200 }, viewport, bubble, 20, 88)
+  assert.deepEqual(dragged, { x: 1, y: 1 })
+  const movedUp = dragPopup(bottomRight, { x: 0, y: -326 }, viewport, bubble, 20, 88)
+  assert.deepEqual(movedUp, { x: 1, y: 0.5 })
+  assert.deepEqual(popupPosition(movedUp, viewport, bubble, 20, 88), { x: 1220, y: 346 })
+})
+
 test('popup accessibility and recording labels exist in every supported locale without fallback', () => {
   assert.equal(supportedLanguages.length, 8)
   for (const locale of supportedLanguages) {

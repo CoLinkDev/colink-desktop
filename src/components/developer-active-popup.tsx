@@ -5,9 +5,19 @@ import { useTranslation } from 'react-i18next'
 
 import { useAppState } from '../hooks/use-app-state'
 import { restErrorLabel, tunnelOperations } from '../lib/developer-labels'
-import { dragPopup, isPopupDrag, popupPosition, type PopupPoint } from '../lib/developer-popup-position'
+import { dragPopup, isPopupDrag, popupPosition, POPUP_MARGIN, type PopupPoint } from '../lib/developer-popup-position'
 import { TrafficMonitorModal } from './developer-traffic-view'
 import { Button } from './ui/button'
+
+const DEFAULT_BOTTOM_INSET = 88
+
+function readPopupBottomMargin(): number {
+  if (typeof document === 'undefined') return DEFAULT_BOTTOM_INSET
+  const raw = document.documentElement.style.getPropertyValue('--toast-offset-bottom').trim()
+  const parsed = Number.parseFloat(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_BOTTOM_INSET
+  return Math.max(DEFAULT_BOTTOM_INSET, Math.round(parsed) + 16)
+}
 
 export function DeveloperActivePopup() {
   const navigate = useNavigate()
@@ -34,16 +44,25 @@ export function DeveloperActivePopup() {
     const popup = popupRef.current
     if (!popup) return
     const position = () => {
-      const point = popupPosition(fraction, { width: window.innerWidth, height: window.innerHeight }, popup.getBoundingClientRect())
+      const point = popupPosition(
+        fraction,
+        { width: window.innerWidth, height: window.innerHeight },
+        popup.getBoundingClientRect(),
+        POPUP_MARGIN,
+        readPopupBottomMargin(),
+      )
       popup.style.left = `${point.x}px`
       popup.style.top = `${point.y}px`
     }
     position()
     const observer = new ResizeObserver(position)
     observer.observe(popup)
+    const styleObserver = new MutationObserver(position)
+    styleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', position)
     return () => {
       observer.disconnect()
+      styleObserver.disconnect()
       window.removeEventListener('resize', position)
     }
   }, [expanded, fraction, settings.developerEnabled])
@@ -71,7 +90,8 @@ export function DeveloperActivePopup() {
     current.last = point
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const size = popup.getBoundingClientRect()
-    setFraction((previous) => dragPopup(previous, delta, viewport, size))
+    const bottomMargin = readPopupBottomMargin()
+    setFraction((previous) => dragPopup(previous, delta, viewport, size, POPUP_MARGIN, bottomMargin))
   }
 
   function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
@@ -139,7 +159,7 @@ export function DeveloperActivePopup() {
           <button
             aria-expanded={false}
             aria-label={t('developer.expand')}
-            className="relative flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--panel))] text-[hsl(var(--accent))] shadow-lg transition-colors hover:bg-[hsl(var(--panel-2))] cursor-grab active:cursor-grabbing"
+            className="relative flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--elev))] text-[hsl(var(--accent))] [box-shadow:var(--shadow-pop)] transition-colors hover:bg-[hsl(var(--hover))] cursor-grab active:cursor-grabbing"
             onClick={() => setExpanded(true)}
             onPointerDown={startDrag}
             title={t('developer.expand')}
@@ -151,7 +171,7 @@ export function DeveloperActivePopup() {
         ) : (
           <section
             aria-label={t('developer.title')}
-            className="flex max-h-[calc(100vh-40px)] w-80 max-w-[calc(100vw-40px)] flex-col overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--panel))] shadow-xl sm:w-96"
+            className="flex max-h-[calc(100vh-40px)] w-80 max-w-[calc(100vw-40px)] flex-col overflow-y-auto rounded-[12px] border border-[hsl(var(--border))] bg-[hsl(var(--elev))] [box-shadow:var(--shadow-pop)] sm:w-96"
           >
             <div className="flex shrink-0 touch-none select-none items-center gap-2 p-3 cursor-grab active:cursor-grabbing" onPointerDown={startDrag}>
               <Bug aria-hidden="true" className="h-5 w-5 shrink-0 text-[hsl(var(--accent))]" />

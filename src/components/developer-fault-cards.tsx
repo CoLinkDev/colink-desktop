@@ -127,7 +127,7 @@ function TransportCard({
 }: PropsWithChildren<{ transport: string; title: string; headerAction?: ReactNode }>) {
   const { t } = useTranslation()
   return (
-    <div className="grid scroll-mt-5 gap-4 rounded-lg border bg-[hsl(var(--panel))] p-4" id={`fault-${transport}`}>
+    <div className="grid scroll-mt-5 gap-3.5 rounded-[10px] border border-[hsl(var(--border))] p-4" id={`fault-${transport}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-[13px] font-semibold text-[hsl(var(--text))]">{title}</div>
         {headerAction}
@@ -181,12 +181,10 @@ function FaultEditor({
         <span
           aria-live="polite"
           className={cn(
-            'rounded-full border px-2.5 py-0.5 text-[11px] font-medium',
+            'rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium',
             active
-              ? 'border-[hsl(var(--accent)/0.3)] bg-[hsl(var(--accent)/0.08)] text-[hsl(var(--text))]'
-              : exhausted
-                ? 'bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]'
-                : 'text-[hsl(var(--muted))]',
+              ? 'bg-[hsl(var(--selected))] text-[hsl(var(--text))]'
+              : 'bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]',
           )}
         >
           {statusText}
