@@ -1,4 +1,17 @@
 {
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "CoLink Desktop",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 540,
+        "decorations": false
+      }
+    ]
+  },
   "bundle": {
     "createUpdaterArtifacts": "v1Compatible"
   },

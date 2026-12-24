@@ -34,7 +34,7 @@ import {
   isDesktopPlatform,
 } from '../lib/device-display'
 import type { DeviceInfo } from '../lib/types'
-import { cn } from '../lib/utils'
+import { cn, isWindows } from '../lib/utils'
 import { AuthDialog } from './auth-dialog'
 import { DestinationDeviceDialog } from './destination-device-dialog'
 import { DeveloperHeaderMenu } from './developer-header-menu'
@@ -43,6 +43,7 @@ import { sortDevices } from './device-sidebar'
 import { FileOfferDialog } from './file-offer-dialog'
 import { Button } from './ui/button'
 import { Dialog } from './ui/dialog'
+import { WindowControls } from './window-controls'
 
 const DEVICE_ROUTE_PATHS = new Set(['/transfers', '/files', '/terminal', '/camera'])
 
@@ -441,9 +442,9 @@ export function AppLayout({ children }: PropsWithChildren) {
           />
           <div className="relative z-[1] flex min-h-0 flex-1 flex-col px-[10px] pb-[10px]" ref={sideContentRef}>
             {/* Brand */}
-            <div className="flex h-[46px] shrink-0 items-center gap-[9px] pl-[10px]">
+            <div className="flex h-[46px] shrink-0 items-center gap-[9px] pl-[10px]" data-tauri-drag-region>
               <BrandLogo />
-              <span className="font-display text-[15px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
+              <span className="pointer-events-none font-display text-[15px] font-semibold tracking-[0.1px] text-[hsl(var(--text))]">
                 CoLink Desktop
               </span>
             </div>
@@ -617,11 +618,15 @@ export function AppLayout({ children }: PropsWithChildren) {
         {/* Right column */}
         <div className="flex min-h-0 min-w-0 flex-col">
           {/* Title row */}
-          <header className="flex h-[46px] shrink-0 items-center gap-3 pl-6 pr-4">
-            <div className="flex min-w-0 flex-1 items-center gap-[10px] select-none">
-              <h1 className="font-display truncate text-[15px] font-semibold text-[hsl(var(--text))]">{pageTitle}</h1>
+          {/* Doubles as the window title bar: empty areas drag the window (Windows hides the native one). */}
+          <header
+            className={cn('flex h-[46px] shrink-0 items-center gap-3 pl-6', isWindows ? 'pr-0' : 'pr-4')}
+            data-tauri-drag-region
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-[10px] select-none" data-tauri-drag-region>
+              <h1 className="pointer-events-none font-display truncate text-[15px] font-semibold text-[hsl(var(--text))]">{pageTitle}</h1>
               {isDeviceRoute && activeDeviceStatus && (
-                <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] text-[hsl(var(--muted))]">
+                <span className="pointer-events-none flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12.5px] text-[hsl(var(--muted))]">
                   <span
                     className={cn(
                       'inline-block h-[7px] w-[7px] shrink-0 rounded-full',
@@ -641,6 +646,7 @@ export function AppLayout({ children }: PropsWithChildren) {
               {headerActions}
               <DeveloperHeaderMenu />
             </div>
+            <WindowControls />
           </header>
 
           {/* Main surface layer */}
@@ -797,7 +803,7 @@ function BrandLogo() {
   return (
     <svg
       aria-hidden="true"
-      className="h-[19px] w-[19px] shrink-0 text-[hsl(var(--text))]"
+      className="pointer-events-none h-[19px] w-[19px] shrink-0 text-[hsl(var(--text))]"
       fill="none"
       viewBox="48 44 393 393"
       xmlns="http://www.w3.org/2000/svg"

@@ -6,6 +6,7 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export const isMacOS = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent)
+export const isWindows = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent)
 
 import { resolveLanguage } from '../i18n.ts'
 

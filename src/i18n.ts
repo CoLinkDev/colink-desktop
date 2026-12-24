@@ -71,6 +71,12 @@ const resources = {
         terminal: '终端',
         camera: '相机',
       },
+      windowControls: {
+        minimize: '最小化',
+        maximize: '最大化',
+        restore: '还原',
+        close: '关闭',
+      },
       nav: {
         devices: '设备',
         notes: '笔记',
@@ -890,6 +896,12 @@ const resources = {
         files: 'Files',
         terminal: 'Terminal',
         camera: 'Camera',
+      },
+      windowControls: {
+        minimize: 'Minimize',
+        maximize: 'Maximize',
+        restore: 'Restore',
+        close: 'Close',
       },
       nav: {
         devices: 'Devices',
@@ -1714,6 +1726,12 @@ const resources = {
         terminal: '終端機',
         camera: '相機',
       },
+      windowControls: {
+        minimize: '最小化',
+        maximize: '最大化',
+        restore: '還原',
+        close: '關閉',
+      },
       nav: {
         devices: '裝置',
         notes: '筆記',
@@ -2533,6 +2551,12 @@ const resources = {
         files: 'ファイル',
         terminal: 'ターミナル',
         camera: 'カメラ',
+      },
+      windowControls: {
+        minimize: '最小化',
+        maximize: '最大化',
+        restore: '元に戻す',
+        close: '閉じる',
       },
       nav: {
         devices: 'デバイス',
@@ -3354,6 +3378,12 @@ const resources = {
         terminal: '터미널',
         camera: '카메라',
       },
+      windowControls: {
+        minimize: '최소화',
+        maximize: '최대화',
+        restore: '이전 크기로 복원',
+        close: '닫기',
+      },
       nav: {
         devices: '기기',
         notes: '노트',
@@ -4173,6 +4203,12 @@ const resources = {
         files: 'Archivos',
         terminal: 'Terminal',
         camera: 'Cámara',
+      },
+      windowControls: {
+        minimize: 'Minimizar',
+        maximize: 'Maximizar',
+        restore: 'Restaurar',
+        close: 'Cerrar',
       },
       nav: {
         devices: 'Dispositivos',
@@ -4997,6 +5033,12 @@ const resources = {
         terminal: 'Terminal',
         camera: 'Kamera',
       },
+      windowControls: {
+        minimize: 'Minimieren',
+        maximize: 'Maximieren',
+        restore: 'Wiederherstellen',
+        close: 'Schließen',
+      },
       nav: {
         devices: 'Geräte',
         notes: 'Notizen',
@@ -5819,6 +5861,12 @@ const resources = {
         files: 'Файлы',
         terminal: 'Терминал',
         camera: 'Камера',
+      },
+      windowControls: {
+        minimize: 'Свернуть',
+        maximize: 'Развернуть',
+        restore: 'Восстановить',
+        close: 'Закрыть',
       },
       nav: {
         devices: 'Устройства',
