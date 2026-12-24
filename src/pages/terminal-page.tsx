@@ -11,7 +11,6 @@ import { useAppState } from '../hooks/use-app-state'
 import { closeTerminal, getRemoteTerminalSupport, openTerminal, resizeTerminal, writeTerminal } from '../lib/api'
 import { isDesktopPlatform } from '../lib/device-display'
 import type { RemoteTerminalSupport } from '../lib/types'
-import { formatPlatformName } from '../lib/utils'
 
 interface TerminalEvent {
   sessionId: string
@@ -189,43 +188,63 @@ export function TerminalPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <main className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
-        {!selectedDevice ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]"><TerminalIcon className="h-6 w-6" /></div>
-            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('terminal.selectDevice')}</div>
-            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('terminal.selectDeviceDescription')}</p>
-          </div>
-        ) : !isDesktop ? (
-          <TerminalSupportState support="unsupported" />
-        ) : !selectedDevice.online ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]"><TerminalIcon className="h-6 w-6" /></div>
-            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
-            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
-          </div>
-        ) : (
-          <div className="mx-auto flex h-full max-w-6xl flex-col">
-            <header className="mb-5 flex items-center gap-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--text-secondary))]"><TerminalIcon className="h-5 w-5" /></div>
-                <div className="min-w-0"><div className="truncate text-[15px] font-semibold text-[hsl(var(--text))]">{selectedDevice.name}</div><div className="mt-0.5 flex items-center gap-2 text-[12px] text-[hsl(var(--muted))]"><span>{formatPlatformName(selectedDevice.type, t)}</span><span>·</span>{connected ? <span className="text-[hsl(var(--success))]">{t('terminal.connected')}</span> : connecting ? <span>{t('terminal.connecting')}</span> : <><span>{t('terminal.disconnected')}</span><span>·</span><button className="text-[hsl(var(--primary))] underline underline-offset-2 disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50" disabled={support === 'loading' || support === 'unsupported'} onClick={() => void connect()} type="button">{t('terminal.reconnect')}</button></>}</div></div>
-              </div>
-            </header>
-            {support === 'loading' ? (
-              <div className="flex min-h-[300px] flex-1 items-center justify-center">
-                <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
-              </div>
-            ) : support === 'unsupported' ? (
-              <TerminalSupportState support={support} />
+      {!selectedDevice ? (
+        <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+          <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('terminal.selectDevice')}</b>
+          <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('terminal.selectDeviceDescription')}</p>
+        </div>
+      ) : !isDesktop ? (
+        <TerminalSupportState support="unsupported" />
+      ) : !selectedDevice.online ? (
+        <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+          <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
+          <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Status bar (.tstat) */}
+          <div className="flex h-[36px] shrink-0 items-center gap-2 border-b border-[hsl(var(--border))] px-6 text-[12.5px] text-[hsl(var(--muted))]">
+            {connected ? (
+              <>
+                <span className="inline-block h-[7px] w-[7px] shrink-0 rounded-full bg-[hsl(var(--success))]" />
+                <span>{t('terminal.connected')}</span>
+              </>
+            ) : connecting ? (
+              <>
+                <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                <span>{t('terminal.connecting')}</span>
+              </>
             ) : (
-              <section className="relative min-h-[360px] flex-1 overflow-hidden rounded-xl border bg-[#111827] p-3 shadow-sm">
-                <div className="h-full w-full" ref={containerRef} />
-              </section>
+              <>
+                <span className="inline-block h-[7px] w-[7px] shrink-0 rounded-full bg-[hsl(var(--gray-dot))]" />
+                <span>{t('terminal.disconnected')}</span>
+                <button
+                  className="text-[12.5px] text-[hsl(var(--text))] underline decoration-[hsl(var(--border-strong))] underline-offset-[3px] transition-colors hover:decoration-[hsl(var(--text-secondary))] disabled:cursor-not-allowed disabled:no-underline disabled:opacity-45"
+                  disabled={support === 'loading' || support === 'unsupported'}
+                  onClick={() => void connect()}
+                  type="button"
+                >
+                  {t('terminal.reconnect')}
+                </button>
+              </>
             )}
           </div>
-        )}
-      </main>
+
+          {support === 'loading' ? (
+            <div className="flex flex-1 items-center justify-center">
+              <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
+            </div>
+          ) : support === 'unsupported' ? (
+            <TerminalSupportState support={support} />
+          ) : (
+            <section className="min-h-0 flex-1 overflow-hidden bg-[#111827] px-6 py-3.5">
+              <div className="h-full w-full" ref={containerRef} />
+            </section>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -234,10 +253,14 @@ function TerminalSupportState({ support }: { support: RemoteTerminalSupport }) {
   const { t } = useTranslation()
   const unsupported = support === 'unsupported'
   return (
-    <div className="flex min-h-[300px] flex-1 flex-col items-center justify-center text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]"><TerminalIcon className="h-6 w-6" /></div>
-      <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t(unsupported ? 'terminal.unsupportedTitle' : 'terminal.versionUnknownTitle')}</div>
-      <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t(unsupported ? 'terminal.unsupportedDescription' : 'terminal.versionUnknownDescription')}</p>
+    <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+      <TerminalIcon className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
+        {t(unsupported ? 'terminal.unsupportedTitle' : 'terminal.versionUnknownTitle')}
+      </b>
+      <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">
+        {t(unsupported ? 'terminal.unsupportedDescription' : 'terminal.versionUnknownDescription')}
+      </p>
     </div>
   )
 }

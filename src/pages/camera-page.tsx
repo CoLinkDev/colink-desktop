@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { Camera, Gauge, LoaderCircle, RefreshCw, Square, Video } from 'lucide-react'
+import { Camera, LoaderCircle, PanelRight, RefreshCw, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -16,8 +16,9 @@ import {
 } from '../lib/api'
 import { isReleaseBuild } from '../lib/app-meta'
 import type { CameraEntry, CameraMode, CameraResolution, RemoteCameraSupport } from '../lib/types'
-import { cn, formatPlatformName } from '../lib/utils'
+import { cn } from '../lib/utils'
 import { Button } from '../components/ui/button'
+import { Select } from '../components/ui/select'
 
 interface CameraEvent {
   sessionId: string
@@ -282,6 +283,7 @@ export function CameraPage() {
   const [currentMode, setCurrentMode] = useState<CameraMode | null>(null)
   const [quality, setQuality] = useState('auto')
   const [configuring, setConfiguring] = useState(false)
+  const [showInfo, setShowInfo] = useState(false)
   const sessionRef = useRef<string | null>(null)
   const decoderRef = useRef<VideoDecoder | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -1088,138 +1090,157 @@ export function CameraPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <main className="min-w-0 h-full overflow-y-auto px-6 py-5 scrollbar-thin">
-        {!selectedDevice ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-              <Camera className="h-6 w-6" />
-            </div>
-            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('camera.selectDevice')}</div>
-            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('camera.selectDeviceDescription')}</p>
-          </div>
-        ) : !deviceOnline ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-              <Camera className="h-6 w-6" />
-            </div>
-            <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</div>
-            <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
-          </div>
-        ) : (
-          <div className="mx-auto flex h-full max-w-6xl flex-col">
-            <header className="mb-5 flex items-center justify-between gap-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-                  <Camera className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-[15px] font-semibold text-[hsl(var(--text))]">{selectedDevice.name}</div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[hsl(var(--muted))]">
-                    <span>{formatPlatformName(selectedDevice.type, t)}</span>
-                    {activeCamera && sessionId && (
-                      <>
-                        <span>·</span>
-                        <span className="truncate">{activeCamera.label}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
+      {!selectedDevice ? (
+        <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+          <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('camera.selectDevice')}</b>
+          <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('camera.selectDeviceDescription')}</p>
+        </div>
+      ) : !deviceOnline ? (
+        <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+          <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+          <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">{t('devices.offline')}</b>
+          <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">{t('devices.offlineUnavailable')}</p>
+        </div>
+      ) : support === 'loading' ? (
+        <div className="flex flex-1 items-center justify-center">
+          <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
+        </div>
+      ) : support === 'unsupported' ? (
+        <CameraSupportState support={support} />
+      ) : sessionId ? (
+        <div
+          className="grid min-h-0 flex-1 overflow-hidden transition-[grid-template-columns] duration-[340ms] ease-[var(--ease-out)]"
+          style={{ gridTemplateColumns: showInfo ? 'minmax(0, 1fr) 300px' : 'minmax(0, 1fr) 0px' }}
+        >
+          <div className="flex min-h-0 min-w-0 flex-col">
+            {/* Toolbar (.camtool) */}
+            <div className="flex shrink-0 flex-wrap items-center gap-3 py-2.5 pl-5 pr-4">
+              {activeCamera && (
+                <span className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">
+                  {activeCamera.label}
+                </span>
+              )}
 
-              <div className="flex shrink-0 items-center gap-2">
-                {sessionId ? (
-                  <Button onClick={closeStream} size="sm" variant="danger">
-                    <Square className="h-3.5 w-3.5" />
-                    {t('camera.closeStream')}
-                  </Button>
-                ) : support === 'supported' ? (
-                  <Button disabled={fetchingCameras} onClick={() => void fetchCameras()} size="sm" variant="secondary">
-                    <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', fetchingCameras && 'animate-spin')} />
-                    {t('camera.refresh')}
-                  </Button>
-                ) : null}
-              </div>
-            </header>
+              {streamReady && (
+                <CameraQualityPanel
+                  configuring={configuring}
+                  currentMode={currentMode}
+                  onChange={changeQuality}
+                  quality={quality}
+                  resolutions={qualityResolutions}
+                />
+              )}
 
-            {support === 'loading' ? (
-              <div className="flex min-h-[300px] flex-1 items-center justify-center">
-                <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
-              </div>
-            ) : support === 'unsupported' ? (
-              <CameraSupportState support={support} />
-            ) : sessionId ? (
-              <div className="flex flex-1 flex-col gap-5 pb-2">
-                <section className="flex min-h-[300px] flex-1 items-center justify-center">
-                  <div className="relative aspect-video w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-black shadow-lg">
-                    <div className="flex h-full w-full items-center justify-center">
-                      <canvas className={cn('h-full w-full object-contain', !hasFrame && 'hidden')} ref={canvasRef} />
-                      {!hasFrame && (
-                        <div className="flex flex-col items-center justify-center gap-2 text-white/70">
-                          <LoaderCircle className="h-6 w-6 animate-spin" />
-                          <span className="text-sm">{t('camera.waitingStream')}</span>
-                        </div>
-                      )}
-                    </div>
-                    {hasFrame && debugStats && (
-                      <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-3 py-1.5 text-[11px] font-medium text-white/85 shadow-sm backdrop-blur-md">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>{debugStats.codec.toUpperCase()} · {debugStats.transport.toUpperCase()}</span>
-                        <span className="text-white/35">·</span>
-                        <span>{debugStats.width} × {debugStats.height} @ {debugStats.fps} FPS</span>
-                      </div>
-                    )}
-                  </div>
-                </section>
-                <div className="grid shrink-0 gap-4">
-                  {streamReady && (
-                    <CameraQualityPanel
-                      configuring={configuring}
-                      currentMode={currentMode}
-                      onChange={changeQuality}
-                      quality={quality}
-                      resolutions={qualityResolutions}
-                    />
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <button
+                  aria-label={t('camera.infoTitle')}
+                  aria-pressed={showInfo}
+                  className={cn(
+                    'grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94]',
+                    showInfo ? 'bg-[hsl(var(--hover))] text-[hsl(var(--text))]' : 'text-[hsl(var(--muted))]',
                   )}
-                  <CameraInfoPanel stats={debugStats} />
-                </div>
+                  onClick={() => setShowInfo((current) => !current)}
+                  title={t('camera.infoTitle')}
+                  type="button"
+                >
+                  <PanelRight className="h-4 w-4" strokeWidth={1.6} />
+                </button>
+                <Button onClick={closeStream} size="sm" variant="danger">
+                  <Square className="h-3.5 w-3.5" />
+                  {t('camera.closeStream')}
+                </Button>
               </div>
-            ) : (
-              <section className="flex-1">
-                {fetchingCameras ? (
-                  <div className="flex min-h-[200px] items-center justify-center">
-                    <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
-                  </div>
-                ) : cameras.length === 0 ? (
-                  <div className="flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-dashed text-center">
-                    <Video className="h-8 w-8 text-[hsl(var(--muted))]" />
-                    <div className="mt-2 text-[13px] font-medium text-[hsl(var(--text))]">{t('camera.noCamerasFound')}</div>
-                  </div>
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {cameras.map((camera) => (
-                      <button
-                        className="flex items-start gap-3 rounded-xl border bg-[hsl(var(--panel))] p-4 text-left transition-all hover:border-[hsl(var(--text)/0.25)] hover:bg-[hsl(var(--panel-2))] hover:shadow-sm"
-                        disabled={loading}
-                        key={camera.cameraId}
-                        onClick={() => void openStream(camera)}
-                        type="button"
-                      >
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-                          <Camera className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-[14px] text-[hsl(var(--text))]">{camera.label}</div>
-                          <div className="mt-1 truncate text-[12px] text-[hsl(var(--muted))]">{camera.position ?? camera.cameraId}</div>
-                        </div>
-                      </button>
-                    ))}
+            </div>
+
+            {/* Stage (.stage / .feed) */}
+            <div className="flex min-h-0 flex-1 items-center justify-center px-5 pb-5">
+              <div className="relative h-full w-full overflow-hidden rounded-[10px] bg-[#14181b]">
+                <canvas className={cn('h-full w-full object-contain', !hasFrame && 'hidden')} ref={canvasRef} />
+                {!hasFrame && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-[13px] text-white/70">
+                    <LoaderCircle className="h-5 w-5 animate-spin" />
+                    <span>{t('camera.waitingStream')}</span>
                   </div>
                 )}
-              </section>
+                {hasFrame && debugStats && (
+                  <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-[7px] bg-black/50 px-2.5 py-1 text-[11.5px] font-medium text-white/90">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3CC985]" />
+                    <span>{debugStats.codec.toUpperCase()} · {debugStats.transport.toUpperCase()}</span>
+                    <span className="text-white/40">·</span>
+                    <span>{debugStats.width} × {debugStats.height} @ {debugStats.fps} FPS</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Info drawer (.caminfo / .ci-in) */}
+          <aside
+            className={cn(
+              'min-w-0 overflow-hidden border-l transition-colors duration-300',
+              showInfo ? 'border-[hsl(var(--border))]' : 'border-transparent',
+            )}
+          >
+            <div className="h-full w-[300px] overflow-y-auto px-[18px] py-4">
+              <CameraInfoPanel stats={debugStats} />
+            </div>
+          </aside>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="mb-2 ml-0.5 flex min-h-[28px] items-end gap-3">
+            <div className="min-w-0 flex-1">
+              <b className="block text-[13px] font-semibold text-[hsl(var(--text-secondary))]">
+                {t('camera.selectCamera')}
+              </b>
+              <span className="block text-[12.5px] text-[hsl(var(--muted))]">
+                {t('camera.selectCameraDescription')}
+              </span>
+            </div>
+            {support === 'supported' && (
+              <Button disabled={fetchingCameras} onClick={() => void fetchCameras()} size="sm" variant="secondary">
+                <RefreshCw className={cn('h-3.5 w-3.5', fetchingCameras && 'animate-spin')} />
+                {t('camera.refresh')}
+              </Button>
             )}
           </div>
-        )}
-      </main>
+
+          <div className="rounded-[10px] border border-[hsl(var(--border))]">
+            {fetchingCameras ? (
+              <div className="flex min-h-[120px] items-center justify-center">
+                <LoaderCircle className="h-5 w-5 animate-spin text-[hsl(var(--muted))]" />
+              </div>
+            ) : cameras.length === 0 ? (
+              <div className="flex min-h-[120px] flex-col items-center justify-center px-4 text-center">
+                <Camera className="mb-2 h-6 w-6 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+                <span className="text-[13px] font-medium text-[hsl(var(--text))]">{t('camera.noCamerasFound')}</span>
+              </div>
+            ) : (
+              cameras.map((camera, index) => (
+                <button
+                  className={cn(
+                    'flex min-h-[52px] w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors duration-150 hover:bg-[hsl(var(--hover-2))] disabled:pointer-events-none disabled:opacity-45',
+                    index > 0 && 'border-t border-[hsl(var(--border))]',
+                    index === 0 && 'rounded-t-[10px]',
+                    index === cameras.length - 1 && 'rounded-b-[10px]',
+                  )}
+                  disabled={loading}
+                  key={camera.cameraId}
+                  onClick={() => void openStream(camera)}
+                  type="button"
+                >
+                  <Camera className="h-4 w-4 shrink-0 text-[hsl(var(--muted))]" strokeWidth={1.6} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-medium text-[hsl(var(--text))]">{camera.label}</div>
+                    <div className="truncate text-[12px] text-[hsl(var(--muted))]">{camera.position ?? camera.cameraId}</div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1237,79 +1258,36 @@ function CameraQualityPanel({ configuring, currentMode, onChange, quality, resol
   const options = [
     {
       value: 'auto',
-      label: t('camera.qualityAuto'),
-      detail: null,
+      label: currentMode
+        ? `${t('camera.qualityAuto')} (${currentMode.width} × ${currentMode.height})`
+        : t('camera.qualityAuto'),
     },
     ...resolutions.map((resolution) => {
       const mode = manualModeForResolution(resolution)
       return {
         value: cameraResolutionKey(resolution),
-        label: `${resolution.width} × ${resolution.height}`,
-        detail: mode ? `${mode.fps} FPS` : null,
+        label: mode
+          ? `${resolution.width} × ${resolution.height} · ${mode.fps} FPS`
+          : `${resolution.width} × ${resolution.height}`,
       }
     }),
   ]
 
   return (
-    <section className="rounded-2xl border bg-[hsl(var(--panel))] p-5 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-          <Gauge className="h-4 w-4" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-[14px] font-semibold text-[hsl(var(--text))]">{t('camera.qualityLabel')}</h2>
-          {currentMode && (
-            <p className="mt-0.5 truncate text-[11px] text-[hsl(var(--muted))]">
-              {currentMode.width} × {currentMode.height} @ {currentMode.fps} FPS
-            </p>
-          )}
-        </div>
-      </div>
-
-      <div aria-label={t('camera.qualityLabel')} className="mt-4 grid grid-cols-2 gap-2" role="radiogroup">
-        {options.map((option) => {
-          const selected = quality === option.value
-          return (
-            <button
-              aria-checked={selected}
-              className={cn(
-                'flex min-h-[64px] items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all',
-                selected
-                  ? 'border-[hsl(var(--accent)/0.45)] bg-[hsl(var(--accent)/0.1)] shadow-sm'
-                  : 'border-transparent bg-[hsl(var(--panel-2)/0.55)] hover:border-[hsl(var(--text)/0.14)] hover:bg-[hsl(var(--panel-2))]',
-              )}
-              key={option.value}
-              onClick={() => {
-                if (!selected) onChange(option.value)
-              }}
-              role="radio"
-              type="button"
-            >
-              <span className="min-w-0">
-                <span className={cn('block truncate text-[13px]', selected ? 'font-semibold text-[hsl(var(--text))]' : 'font-medium text-[hsl(var(--text-secondary))]')}>
-                  {option.label}
-                </span>
-                {option.detail && (
-                  <span className="mt-1 block truncate text-[10px] text-[hsl(var(--muted))]">{option.detail}</span>
-                )}
-              </span>
-              {configuring && selected ? (
-                <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-[hsl(var(--accent))]" />
-              ) : (
-                <span
-                  className={cn(
-                    'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
-                    selected ? 'border-[hsl(var(--accent))]' : 'border-[hsl(var(--muted)/0.65)]',
-                  )}
-                >
-                  {selected && <span className="h-2 w-2 rounded-full bg-[hsl(var(--accent))]" />}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-    </section>
+    <div className="flex items-center gap-2 text-[12.5px] text-[hsl(var(--muted))]">
+      <span className="shrink-0">{t('camera.qualityLabel')}</span>
+      <Select
+        ariaLabel={t('camera.qualityLabel')}
+        className="min-w-[170px]"
+        disabled={configuring}
+        onValueChange={(value) => {
+          if (value !== quality) onChange(value)
+        }}
+        options={options}
+        value={quality}
+      />
+      {configuring && <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-[hsl(var(--muted))]" />}
+    </div>
   )
 }
 
@@ -1317,14 +1295,9 @@ function CameraInfoPanel({ stats }: { stats: CameraDebugSnapshot | null }) {
   const { t } = useTranslation()
   const value = stats
   return (
-    <section className="rounded-2xl border bg-[hsl(var(--panel))] p-5 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]">
-          <Video className="h-4 w-4" />
-        </div>
-        <h2 className="text-[14px] font-semibold text-[hsl(var(--text))]">{t('camera.infoTitle')}</h2>
-      </div>
-      <dl className="mt-4 divide-y rounded-xl bg-[hsl(var(--panel-2)/0.42)] px-4">
+    <section>
+      <h3 className="mb-2.5 text-[13px] font-semibold text-[hsl(var(--text))]">{t('camera.infoTitle')}</h3>
+      <dl>
         <CameraDebugRow
           label={t('camera.debugSession')}
           value={value ? t('camera.infoSessionValue', { session: value.sessionId.slice(0, 8), seconds: value.elapsedSeconds.toFixed(0) }) : t('camera.debugUnknown')}
@@ -1384,9 +1357,9 @@ function CameraInfoPanel({ stats }: { stats: CameraDebugSnapshot | null }) {
 
 function CameraDebugRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid min-w-0 gap-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4">
-      <dt className="text-[11px] font-medium text-[hsl(var(--muted))]">{label}</dt>
-      <dd className="min-w-0 break-words font-mono text-[11px] leading-relaxed text-[hsl(var(--text-secondary))]">{value}</dd>
+    <div className="border-t border-[hsl(var(--border))] py-2">
+      <dt className="text-[12px] text-[hsl(var(--muted))]">{label}</dt>
+      <dd className="break-all font-mono text-[12.5px] leading-snug text-[hsl(var(--text))]">{value}</dd>
     </div>
   )
 }
@@ -1395,14 +1368,12 @@ function CameraSupportState({ support }: { support: RemoteCameraSupport }) {
   const { t } = useTranslation()
   const unsupported = support === 'unsupported'
   return (
-    <div className="flex min-h-[300px] flex-1 flex-col items-center justify-center text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[hsl(var(--panel-2))] text-[hsl(var(--muted))]">
-        <Camera className="h-6 w-6" />
-      </div>
-      <div className="mt-4 text-[15px] font-semibold text-[hsl(var(--text))]">
+    <div className="m-auto flex max-w-[440px] flex-col items-center px-6 pb-10 text-center select-none">
+      <Camera className="mb-3 h-7 w-7 text-[hsl(var(--muted))]" strokeWidth={1.4} />
+      <b className="block text-[14px] font-semibold text-[hsl(var(--text))]">
         {t(unsupported ? 'camera.unsupportedTitle' : 'camera.versionUnknownTitle')}
-      </div>
-      <p className="mt-1 max-w-sm text-[13px] leading-relaxed text-[hsl(var(--muted))]">
+      </b>
+      <p className="mt-0.5 text-[13.5px] text-[hsl(var(--muted))]">
         {t(unsupported ? 'camera.unsupportedDescription' : 'camera.versionUnknownDescription')}
       </p>
     </div>
