@@ -25,13 +25,14 @@ import {
   revealReceivedFile,
 } from '../lib/api'
 import { localizedErrorMessage } from '../lib/command-error'
+import { computeGroupFlags } from '../lib/timeline-grouping'
 import type {
   FileOfferRequest,
   FileTransferRecord,
   TextMessageRecord,
   TransferPreparingPayload,
 } from '../lib/types'
-import { cn, formatTimestamp } from '../lib/utils'
+import { cn, formatClockTime, formatDayLabel, formatFullTimestamp } from '../lib/utils'
 
 const TRANSFER_PREPARING_EVENT = 'transfer-preparing'
 const EASE_OUT = 'cubic-bezier(.16,1,.3,1)'
@@ -53,17 +54,18 @@ type TimelineItem =
 
 interface DisplayTimelineItem {
   item: TimelineItem
+  showDate: boolean
   showHeader: boolean
   isContinuation: boolean
   signature: string
 }
 
-function itemSignature(item: TimelineItem, showHeader: boolean): string {
+function itemSignature(item: TimelineItem, showDate: boolean, showHeader: boolean): string {
   if (item.kind === 'message') {
-    return `msg|${Boolean(item.data.deliveredAt)}|${showHeader}`
+    return `msg|${showDate}|${showHeader}`
   }
   if (item.kind === 'transfer') {
-    return `tr|${item.data.status}|${showHeader}`
+    return `tr|${item.data.status}|${showDate}|${showHeader}`
   }
   return `offer|${item.data.sessionId}`
 }
@@ -290,21 +292,17 @@ export function TransfersPage() {
   // Merge headers for consecutive plain items (messages & transfers) from the same sender.
   // Pending file offers never merge headers and reset the run.
   const displayItems = useMemo<DisplayTimelineItem[]>(() => {
-    const result: DisplayTimelineItem[] = []
-    let lastPlainSender: 'inbound' | 'outbound' | null = null
-    for (const item of timelineItems) {
-      const isPlain = item.kind !== 'offer'
-      const showHeader = isPlain && lastPlainSender !== item.direction
-      const isContinuation = isPlain && !showHeader
-      lastPlainSender = isPlain ? item.direction : null
-      result.push({
+    const flags = computeGroupFlags(timelineItems)
+    return timelineItems.map((item, index) => {
+      const { showDate, showHeader, isContinuation } = flags[index]
+      return {
         item,
+        showDate,
         showHeader,
         isContinuation,
-        signature: itemSignature(item, showHeader),
-      })
-    }
-    return result
+        signature: itemSignature(item, showDate, showHeader),
+      }
+    })
   }, [timelineItems])
 
   // Timeline expand-in / height-transition animations and smart bottom auto-scroll.
@@ -495,12 +493,10 @@ export function TransfersPage() {
             </p>
           </div>
         ) : (
-          displayItems.map(({ item, showHeader, isContinuation }, index) => {
+          displayItems.map(({ item, showDate, showHeader, isContinuation }, index) => {
             const senderName = item.direction === 'outbound'
               ? t('devices.localDevice')
               : selectedDevice?.name || item.data.deviceId
-            const showDeliveryInHeader = showHeader && item.kind === 'message' && item.direction === 'outbound'
-            const showDeliveryInline = !showHeader && item.kind === 'message' && item.direction === 'outbound'
 
             return (
               <div
@@ -508,37 +504,36 @@ export function TransfersPage() {
                 data-item-id={item.id}
                 key={item.id}
               >
+                {showDate && (
+                  <div className="mb-4 mt-1 flex items-center gap-3 text-[12px] text-[hsl(var(--muted))] select-none">
+                    <span className="h-px flex-1 bg-[hsl(var(--border))]" />
+                    <span>{formatDayLabel(item.timestamp, i18n.language)}</span>
+                    <span className="h-px flex-1 bg-[hsl(var(--border))]" />
+                  </div>
+                )}
+
                 {showHeader && (
                   <div className="mb-0.5 flex items-baseline gap-2">
                     <b className="font-display text-[13.5px] font-semibold text-[hsl(var(--text))]">{senderName}</b>
-                    <span className="text-[12px] text-[hsl(var(--muted))]">
-                      {formatTimestamp(item.timestamp, i18n.language)}
-                      {showDeliveryInHeader && (
-                        <> · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}</>
-                      )}
+                    <span
+                      className="text-[12px] text-[hsl(var(--muted))]"
+                      title={formatFullTimestamp(item.timestamp, i18n.language)}
+                    >
+                      {formatClockTime(item.timestamp, i18n.language)}
                     </span>
                   </div>
                 )}
 
                 {item.kind === 'message' ? (
-                  <div>
-                    <div className="max-w-[46em] whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-[hsl(var(--text))]">
-                      {item.data.text}
-                    </div>
-                    {showDeliveryInline && (
-                      <div className="mt-0.5 text-[11.5px] text-[hsl(var(--muted))]">
-                        {formatTimestamp(item.timestamp, i18n.language)} · {t(item.data.deliveredAt ? 'messages.delivered' : 'messages.sent')}
-                      </div>
-                    )}
+                  <div className="max-w-[46em] whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-[hsl(var(--text))]">
+                    {item.data.text}
                   </div>
                 ) : item.kind === 'transfer' ? (
                   <TransferBubbleCard
-                    language={i18n.language}
                     onCancel={(fileId) => void cancelTransfer(fileId)}
                     onDetails={setDetailTransfer}
                     onOpen={(fileId) => void handleOpen(fileId)}
                     onReveal={(fileId) => void handleReveal(fileId)}
-                    showTimestamp={!showHeader}
                     speed={transferSpeeds[item.data.fileId]}
                     transfer={item.data}
                   />
@@ -549,7 +544,6 @@ export function TransfersPage() {
                     onChooseDestination={pickDownloadDirectory}
                     onRespond={(request, accepted, destination) => void handleOffer(request, accepted, destination)}
                     request={item.data}
-                    timestamp={item.timestamp}
                   />
                 )}
               </div>

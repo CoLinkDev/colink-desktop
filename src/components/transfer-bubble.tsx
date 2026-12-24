@@ -1,9 +1,6 @@
 import {
   AlertCircle,
   Archive,
-  ArrowDown,
-  ArrowUp,
-  CheckCircle2,
   ExternalLink,
   File,
   FileText,
@@ -21,9 +18,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from './ui/button'
-import { cn, formatBytes, formatTimestamp } from '../lib/utils'
+import { cn, formatBytes } from '../lib/utils'
 import {
-  showTransferRoute,
   transferDisplayName,
   transferErrorMessage,
   transferKind,
@@ -35,8 +31,6 @@ import type { FileOfferRequest, FileTransferRecord } from '../lib/types'
 interface TransferBubbleCardProps {
   transfer: FileTransferRecord
   speed?: number | null
-  language?: string
-  showTimestamp?: boolean
   onCancel: (fileId: string) => void
   onOpen: (fileId: string) => void
   onReveal: (fileId: string) => void
@@ -70,8 +64,6 @@ function parsePartialFailureCount(resultJson: string | null): number {
 export function TransferBubbleCard({
   transfer,
   speed,
-  language,
-  showTimestamp = true,
   onCancel,
   onOpen,
   onReveal,
@@ -92,29 +84,31 @@ export function TransferBubbleCard({
     'receiving',
   ].includes(transfer.status)
   const inFlight = ['transferring', 'sending', 'receiving'].includes(transfer.status)
-  const completed = ['completed', 'partial'].includes(transfer.status)
-  const failed = ['failed', 'cancelled', 'rejected'].includes(transfer.status)
+  const canOpen = transfer.direction === 'inbound'
+    && ['completed', 'partial'].includes(transfer.status)
+    && Boolean(transfer.finalPath)
+  const failed = ['failed', 'rejected'].includes(transfer.status)
+  const isCancelled = transfer.status === 'cancelled'
+  const isPartial = transfer.status === 'partial'
+  const isUnconfirmed = transfer.status === 'unconfirmed'
   const muted = ['cancelled', 'failed', 'rejected'].includes(transfer.status)
   const progress = transferProgress(transfer)
   const statusLabel = t(`transfers.status.${transfer.status}`, { defaultValue: transfer.status })
   const displayName = transferDisplayName(transfer, t)
   const transferError = transferErrorMessage(transfer.error, transfer.protocol, t)
   const routeLabel = transferRouteLabel(transfer.route, t)
-  const canOpen = transfer.direction === 'inbound' && completed && Boolean(transfer.finalPath)
-  const partialFailures = transfer.status === 'partial' ? parsePartialFailureCount(transfer.resultJson) : 0
-  const savedDir = canOpen && transfer.finalPath
-    ? transfer.finalPath.replace(/[\\/][^\\/]+$/, '') || transfer.finalPath
-    : null
-  const showProgressBytes = active || (
-    transfer.status !== 'completed'
-    && Number.isFinite(transfer.transferredBytes)
-    && transfer.transferredBytes < transfer.fileSize
-  )
+  const partialFailures = isPartial ? parsePartialFailureCount(transfer.resultJson) : 0
+  const showStatus = transfer.status !== 'completed'
+  const statusText = failed
+    ? (transferError || statusLabel)
+    : isPartial && partialFailures > 0
+      ? `${statusLabel} · ${t('transfers.failureCount', { count: partialFailures })}`
+      : statusLabel
 
   return (
     <div
       className={cn(
-        'mt-1.5 flex w-[clamp(360px,56%,640px)] max-w-full items-center gap-2.5 rounded-[10px] border border-[hsl(var(--border))] py-2.5 pl-3 pr-2 transition-colors duration-200',
+        'group/tcard mt-1.5 flex w-[clamp(360px,56%,640px)] max-w-full items-center gap-2.5 rounded-[10px] border border-[hsl(var(--border))] py-2.5 pl-3 pr-2 transition-colors duration-200',
       )}
     >
       <span className={cn('text-[hsl(var(--muted))]', muted && 'opacity-55')}>
@@ -141,14 +135,9 @@ export function TransferBubbleCard({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[hsl(var(--muted))]">
-          <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-            {transfer.direction === 'outbound' ? (
-              <ArrowUp className="h-3 w-3" />
-            ) : (
-              <ArrowDown className="h-3 w-3" />
-            )}
-            {showProgressBytes
+        <div className="flex flex-nowrap items-center gap-x-3 text-[12px] text-[hsl(var(--muted))]">
+          <span className="shrink-0 tabular-nums">
+            {active
               ? `${formatBytes(transfer.transferredBytes)} / ${formatBytes(transfer.fileSize)}`
               : formatBytes(transfer.fileSize)}
           </span>
@@ -157,38 +146,27 @@ export function TransferBubbleCard({
             <span className="shrink-0 tabular-nums">{formatBytes(Math.max(0, speed))}/s</span>
           )}
 
-          {showTransferRoute(transfer) && (
-            <span className="truncate">{routeLabel}</span>
+          {active && transfer.route !== 'pending' && (
+            <span className="shrink-0 truncate">{routeLabel}</span>
           )}
 
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {completed && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--success))]" />}
-            {failed && transfer.status !== 'cancelled' && (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--danger))]" />
-            )}
-            <span
-              className={cn(
-                'truncate',
-                failed && transfer.status !== 'cancelled' && 'text-[hsl(var(--danger))]',
+          {showStatus && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              {failed && (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--danger))]" />
               )}
-              title={failed ? (transferError || statusLabel) : statusLabel}
-            >
-              {failed ? (transferError || statusLabel) : statusLabel}
+              <span
+                className={cn(
+                  'min-w-0 truncate',
+                  failed && 'text-[hsl(var(--danger))]',
+                  (isPartial || isUnconfirmed) && 'text-[hsl(var(--warning))]',
+                  isCancelled && 'text-[hsl(var(--muted))]',
+                )}
+                title={statusText}
+              >
+                {statusText}
+              </span>
             </span>
-          </span>
-
-          {partialFailures > 0 && (
-            <span className="shrink-0">{t('transfers.failureCount', { count: partialFailures })}</span>
-          )}
-
-          {savedDir && (
-            <span className="truncate" title={transfer.finalPath ?? undefined}>
-              {t('transfers.savedTo', { path: savedDir })}
-            </span>
-          )}
-
-          {showTimestamp && (
-            <span className="shrink-0 opacity-80">{formatTimestamp(transfer.createdAt, language)}</span>
           )}
         </div>
       </div>
@@ -235,7 +213,7 @@ export function TransferBubbleCard({
 
         <button
           aria-label={t('transfers.detailsTitle')}
-          className="grid h-7 w-7 place-items-center rounded-[6px] text-[hsl(var(--muted))] transition-[background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] active:scale-[0.94]"
+          className="grid h-7 w-7 place-items-center rounded-[6px] text-[hsl(var(--muted))] opacity-0 transition-[opacity,background-color,color,transform] duration-150 hover:bg-[hsl(var(--hover))] hover:text-[hsl(var(--text))] focus-visible:opacity-100 active:scale-[0.94] group-hover/tcard:opacity-100"
           onClick={() => onDetails(transfer)}
           title={t('transfers.detailsTitle')}
           type="button"
@@ -249,7 +227,6 @@ export function TransferBubbleCard({
 
 interface FileOfferBubbleProps {
   request: FileOfferRequest
-  timestamp: number
   acting: boolean
   defaultDestination?: string
   onRespond: (request: FileOfferRequest, accepted: boolean, destination?: string) => void
@@ -258,13 +235,12 @@ interface FileOfferBubbleProps {
 
 export function FileOfferBubble({
   request,
-  timestamp,
   acting,
   defaultDestination,
   onRespond,
   onChooseDestination,
 }: FileOfferBubbleProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const [destination, setDestination] = useState<string | null>(null)
   const displayName = transferDisplayName(request, t)
   const shownDestination = destination ?? defaultDestination ?? ''
@@ -283,8 +259,6 @@ export function FileOfferBubble({
           <div className="mt-0.5 truncate text-[12px] text-[hsl(var(--muted))]" title={displayName}>
             {displayName} · {formatBytes(request.fileSize)}
             {request.itemCount > 1 ? ` · ${t('files.itemCount', { count: request.itemCount })}` : ''}
-            {' · '}
-            {formatTimestamp(timestamp, i18n.language)}
           </div>
         </div>
 
