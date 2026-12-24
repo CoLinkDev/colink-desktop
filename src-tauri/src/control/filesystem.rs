@@ -16,9 +16,82 @@ use super::{
     server::ControlError,
 };
 use crate::{
+    error::AppError,
     models::{RemoteFilesystemDownload, RemoteFilesystemUpload},
     state::AppState,
 };
+
+const FS_ERROR_DESCRIPTIONS: &[(&str, &str)] = &[
+    (
+        "colink:filesystem.unsupported.v1",
+        "the remote device does not support remote file browsing",
+    ),
+    (
+        "colink:filesystem.upload_unsupported.v1",
+        "the remote device does not support remote file uploads",
+    ),
+    (
+        "colink:fs.already_exists.v1",
+        "the destination already exists on the remote device",
+    ),
+    (
+        "colink:fs.not_found.v1",
+        "the path was not found on the remote device",
+    ),
+    (
+        "colink:fs.permission_denied.v1",
+        "permission denied on the remote device",
+    ),
+    (
+        "colink:fs.io_error.v1",
+        "an I/O error occurred on the remote device",
+    ),
+    (
+        "colink:fs.not_directory.v1",
+        "the path is not a directory on the remote device",
+    ),
+    (
+        "colink:fs.invalid_type.v1",
+        "the path is not a regular file or directory on the remote device",
+    ),
+    (
+        "colink:fs.invalid_path.v1",
+        "the path is invalid on the remote device",
+    ),
+    (
+        "colink:fs.transfer_unavailable.v1",
+        "file transfer is unavailable on the remote device",
+    ),
+    (
+        "colink:fs.general.v1",
+        "the remote file request failed",
+    ),
+    (
+        "colink:fs.generic.v1",
+        "the remote file request failed",
+    ),
+];
+
+fn describe_fs_error(message: &str) -> String {
+    for (token, description) in FS_ERROR_DESCRIPTIONS {
+        if let Some(pos) = message.find(token) {
+            let mut out = String::with_capacity(message.len() + description.len() + 3);
+            out.push_str(&message[..pos]);
+            out.push_str(description);
+            out.push_str(" (");
+            out.push_str(token);
+            out.push(')');
+            out.push_str(&message[pos + token.len()..]);
+            return out;
+        }
+    }
+    message.to_string()
+}
+
+fn fs_failed(error: AppError) -> ControlError {
+    let error = failed(error);
+    ControlError::new(error.code, describe_fs_error(&error.message))
+}
 
 pub(super) async fn roots(state: &AppState, params: DeviceParams) -> Result<Vec<FsRoot>, ControlError> {
     let device = resolve_device(state, &params.device)?;
@@ -26,7 +99,7 @@ pub(super) async fn roots(state: &AppState, params: DeviceParams) -> Result<Vec<
         .runtime
         .list_remote_filesystem_roots(&device.device_id)
         .await
-        .map_err(failed)?;
+        .map_err(fs_failed)?;
     Ok(result
         .roots
         .into_iter()
@@ -45,7 +118,7 @@ pub(super) async fn list(state: &AppState, params: FsListParams) -> Result<FsLis
         .runtime
         .list_remote_filesystem(&device.device_id, params.path, params.offset)
         .await
-        .map_err(failed)?;
+        .map_err(fs_failed)?;
     Ok(FsListing {
         path: result.path,
         entries: result
@@ -76,7 +149,7 @@ pub(super) async fn download(
         .runtime
         .download_remote_filesystem_file(&device.device_id, params.path)
         .await
-        .map_err(failed)?;
+        .map_err(fs_failed)?;
     let names = device_names(state)?;
     Ok(request_from_download(record, &names))
 }
@@ -87,7 +160,7 @@ pub(super) fn upload(state: &AppState, params: FsUploadParams) -> Result<FsReque
     let record = state
         .runtime
         .upload_remote_filesystem_file(&device.device_id, params.path, PathBuf::from(&params.source))
-        .map_err(failed)?;
+        .map_err(fs_failed)?;
     let names = device_names(state)?;
     Ok(request_from_upload(record, &names))
 }
@@ -138,7 +211,7 @@ fn request_from_download(
         remote_path: record.remote_path,
         requested_at: record.requested_at,
         transfer_id: record.session_id,
-        error: record.error,
+        error: record.error.map(|message| describe_fs_error(&message)),
     }
 }
 
@@ -154,7 +227,7 @@ fn request_from_upload(
         remote_path: record.remote_path,
         requested_at: record.requested_at,
         transfer_id: record.session_id,
-        error: record.error,
+        error: record.error.map(|message| describe_fs_error(&message)),
     }
 }
 
@@ -210,5 +283,39 @@ mod tests {
         assert!(require_absolute_source(r"C:\tmp\file.txt").is_ok());
         #[cfg(not(windows))]
         assert!(require_absolute_source("/tmp/file.txt").is_ok());
+    }
+
+    #[test]
+    fn describes_known_fs_error_tokens_and_preserves_unknown_ones() {
+        for (token, description) in FS_ERROR_DESCRIPTIONS {
+            let formatted = describe_fs_error(token);
+            assert_eq!(formatted, format!("{description} ({token})"));
+        }
+        assert_eq!(
+            describe_fs_error("prefix: colink:fs.not_found.v1"),
+            "prefix: the path was not found on the remote device (colink:fs.not_found.v1)"
+        );
+        assert_eq!(describe_fs_error("colink:fs.future_reason.v1"), "colink:fs.future_reason.v1");
+        assert_eq!(describe_fs_error("plain error"), "plain error");
+    }
+
+    #[test]
+    fn fs_request_mapping_translates_error_tokens() {
+        let names = HashMap::new();
+        let request = request_from_upload(
+            RemoteFilesystemUpload {
+                request_id: "r3".into(),
+                device_id: "d1".into(),
+                remote_path: "/private/tmp/a.txt".into(),
+                requested_at: 30,
+                session_id: None,
+                error: Some("colink:fs.already_exists.v1".into()),
+            },
+            &names,
+        );
+        assert_eq!(
+            request.error.as_deref(),
+            Some("the destination already exists on the remote device (colink:fs.already_exists.v1)")
+        );
     }
 }
