@@ -899,9 +899,9 @@ function SidebarNavItem({ icon: Icon, label, to, className, trailing }: SidebarN
     <NavLink
       className={({ isActive }) =>
         cn(
-          'flex h-[34px] w-full items-center gap-[10px] rounded-[6px] px-[10px] text-[13.5px] transition-colors duration-150',
+          'flex h-[34px] w-full items-center gap-[10px] rounded-[6px] px-[10px] font-display text-[13.5px] font-medium transition-colors duration-150',
           isActive
-            ? 'font-medium text-[hsl(var(--text))]'
+            ? 'text-[hsl(var(--text))]'
             : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--hover))]',
           !isActive && className,
         )
