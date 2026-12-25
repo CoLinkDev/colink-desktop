@@ -23,9 +23,6 @@ importers:
       '@fontsource-variable/google-sans-flex':
         specifier: 5.2.3
         version: 5.2.3
-      '@fontsource-variable/inter':
-        specifier: 5.2.8
-        version: 5.2.8
       '@fontsource-variable/noto-sans-sc':
         specifier: 5.3.2
         version: 5.3.2
@@ -338,9 +335,6 @@ packages:
 
   '@fontsource-variable/google-sans-flex@5.2.3':
     resolution: {integrity: sha512-g5z9WANJW56gZTWJvu7mIHOiHJaffkk/dhOKqEiK4Nxnsk8lnGnijvGt4vF4KD2KWzscXBOB9XR2sfvTPSi5hA==}
-
-  '@fontsource-variable/inter@5.2.8':
-    resolution: {integrity: sha512-kOfP2D+ykbcX/P3IFnokOhVRNoTozo5/JxhAIVYLpea/UBmCQ/YWPBfWIDuBImXX/15KH+eKh4xpEUyS2sQQGQ==}
 
   '@fontsource-variable/noto-sans-sc@5.3.2':
     resolution: {integrity: sha512-mb8U97YKhpQdxfVJMRQr0jVWtP5yXObNSHzKTQ4NzwOd/A20pi0cOl1UFX1ZffqQ+HkBu/WplAZtMN/yjh4P8A==}
@@ -2316,8 +2310,6 @@ snapshots:
     optional: true
 
   '@fontsource-variable/google-sans-flex@5.2.3': {}
-
-  '@fontsource-variable/inter@5.2.8': {}
 
   '@fontsource-variable/noto-sans-sc@5.3.2': {}
 
