@@ -973,153 +973,52 @@ Function CreateOrUpdateDesktopShortcut
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
 FunctionEnd
 
-!macro StripTrailingBackslash VAR
-  StrLen $3 ${VAR}
-  ${If} $3 > 3
-    StrCpy $4 ${VAR} 1 -1
-    ${If} $4 == "\"
-      StrCpy ${VAR} ${VAR} -1
-    ${EndIf}
+; Adds or removes the install directory in the user PATH through PowerShell.
+; NSIS strings stop at 1024 characters, and ReadRegStr returns an empty string for a
+; longer value, so editing the PATH in NSIS would replace a long PATH with the install
+; directory alone. The script keeps the value type and every other entry, and leaves
+; the PATH untouched when anything fails. It exits with 10 when it changed the PATH.
+!macro EditUserPath MODE
+  Push $0
+  Push $9
+  InitPluginsDir
+  FileOpen $9 "$PLUGINSDIR\colink-path.ps1" w
+  FileWrite $9 `$$ErrorActionPreference = 'Stop'$\r$\n`
+  FileWrite $9 `$$dir = $$env:COLINK_PATH_DIR.TrimEnd('\')$\r$\n`
+  FileWrite $9 `$$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')$\r$\n`
+  FileWrite $9 `$$old = $$key.GetValue('Path', $$null, 'DoNotExpandEnvironmentNames')$\r$\n`
+  FileWrite $9 `$$kind = 'ExpandString'$\r$\n`
+  FileWrite $9 `if ($$null -ne $$old) { $$kind = $$key.GetValueKind('Path') } else { $$old = '' }$\r$\n`
+  FileWrite $9 `$$entries = $$old.Split(';')$\r$\n`
+  FileWrite $9 `$$others = @($$entries | Where-Object { $$_.TrimEnd('\') -ne $$dir })$\r$\n`
+  FileWrite $9 `if ($$env:COLINK_PATH_MODE -eq 'add') {$\r$\n`
+  FileWrite $9 `  if ($$others.Count -ne $$entries.Count) { exit 0 }$\r$\n`
+  FileWrite $9 `  if ($$old -eq '') { $$new = $$dir } elseif ($$old.EndsWith(';')) { $$new = $$old + $$dir } else { $$new = $$old + ';' + $$dir }$\r$\n`
+  FileWrite $9 `} else {$\r$\n`
+  FileWrite $9 `  if ($$others.Count -eq $$entries.Count) { exit 0 }$\r$\n`
+  FileWrite $9 `  $$new = $$others -join ';'$\r$\n`
+  FileWrite $9 `}$\r$\n`
+  FileWrite $9 `$$key.SetValue('Path', $$new, $$kind)$\r$\n`
+  FileWrite $9 `exit 10$\r$\n`
+  FileClose $9
+  System::Call 'Kernel32::SetEnvironmentVariable(t "COLINK_PATH_DIR", t "$INSTDIR") i'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "COLINK_PATH_MODE", t "${MODE}") i'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "COLINK_PATH_SCRIPT", t "$PLUGINSDIR\colink-path.ps1") i'
+  ; Running the text as a script block keeps the execution policy out of the way.
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:COLINK_PATH_SCRIPT)))"`
+  Pop $0
+  ${If} $0 == 10
+    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x001A, p 0, w "Environment", i 0x0002, i 5000, *p .r0)'
   ${EndIf}
+  Delete "$PLUGINSDIR\colink-path.ps1"
+  Pop $9
+  Pop $0
 !macroend
 
 Function AddToUserPath
-  Push $0
-  Push $1
-  Push $2
-  Push $3
-  Push $4
-  Push $R0
-  Push $R1
-  Push $R3
-  Push $R4
-  Push $R6
-
-  StrCpy $1 $INSTDIR
-  !insertmacro StripTrailingBackslash $1
-
-  ClearErrors
-  ReadRegStr $R0 HKCU "Environment" "Path"
-  StrCpy $R1 $R0
-  StrCpy $R6 0
-
-  add_path_loop:
-    StrCpy $2 0
-    add_path_scan:
-      StrCpy $4 $R1 1 $2
-      StrCmp $4 "" add_path_token
-      StrCmp $4 ";" add_path_token
-      IntOp $2 $2 + 1
-      Goto add_path_scan
-    add_path_token:
-      StrCpy $R3 $R1 $2
-      StrCpy $R4 $R3
-      !insertmacro StripTrailingBackslash $R4
-      StrCmp $R4 $1 0 add_path_next
-        StrCpy $R6 1
-        Goto add_path_done
-      add_path_next:
-        StrCmp $4 "" add_path_done
-        IntOp $2 $2 + 1
-        StrCpy $R1 $R1 "" $2
-        Goto add_path_loop
-  add_path_done:
-
-  ${If} $R6 = 0
-    ${If} $R0 == ""
-      StrCpy $R0 $1
-    ${Else}
-      StrCpy $4 $R0 1 -1
-      ${If} $4 == ";"
-        StrCpy $R0 "$R0$1"
-      ${Else}
-        StrCpy $R0 "$R0;$1"
-      ${EndIf}
-    ${EndIf}
-    WriteRegExpandStr HKCU "Environment" "Path" $R0
-    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x001A, p 0, w "Environment", i 0x0002, i 5000, *p .r0)'
-  ${EndIf}
-
-  Pop $R6
-  Pop $R4
-  Pop $R3
-  Pop $R1
-  Pop $R0
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-  Pop $0
+  !insertmacro EditUserPath "add"
 FunctionEnd
 
 Function un.RemoveFromUserPath
-  Push $0
-  Push $1
-  Push $2
-  Push $3
-  Push $4
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  Push $R4
-  Push $R6
-
-  StrCpy $1 $INSTDIR
-  !insertmacro StripTrailingBackslash $1
-
-  ClearErrors
-  ReadRegStr $R0 HKCU "Environment" "Path"
-  IfErrors remove_path_exit
-  StrCpy $R1 $R0
-  StrCpy $R2 ""
-  StrCpy $R6 0
-
-  remove_path_loop:
-    StrCpy $2 0
-    remove_path_scan:
-      StrCpy $4 $R1 1 $2
-      StrCmp $4 "" remove_path_token
-      StrCmp $4 ";" remove_path_token
-      IntOp $2 $2 + 1
-      Goto remove_path_scan
-    remove_path_token:
-      StrCpy $R3 $R1 $2
-      StrCpy $R4 $R3
-      !insertmacro StripTrailingBackslash $R4
-      StrCmp $R4 $1 0 remove_path_keep
-        StrCpy $R6 1
-        Goto remove_path_next
-      remove_path_keep:
-        ${If} $R3 != ""
-          ${If} $R2 == ""
-            StrCpy $R2 $R3
-          ${Else}
-            StrCpy $R2 "$R2;$R3"
-          ${EndIf}
-        ${EndIf}
-      remove_path_next:
-        StrCmp $4 "" remove_path_done
-        IntOp $2 $2 + 1
-        StrCpy $R1 $R1 "" $2
-        Goto remove_path_loop
-  remove_path_done:
-
-  ${If} $R6 = 1
-    WriteRegExpandStr HKCU "Environment" "Path" $R2
-    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x001A, p 0, w "Environment", i 0x0002, i 5000, *p .r0)'
-  ${EndIf}
-
-  remove_path_exit:
-  Pop $R6
-  Pop $R4
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-  Pop $0
+  !insertmacro EditUserPath "remove"
 FunctionEnd
