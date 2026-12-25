@@ -61,6 +61,10 @@ Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 Do not commit the private key or its password. The local build outputs are under `src-tauri/target/release/bundle/nsis/`.
 
+## Command-line tool
+
+`colink` controls a running CoLink Desktop from scripts and AI agents through a local control service. Its source is in `cli/`, with the shared wire types in `control/`. `scripts/build-cli-sidecar.mjs` builds it before `tauri dev` and `tauri build`, and the installer ships it next to the app. See [cli/README.md](cli/README.md) for commands, exit codes, and the security model.
+
 ## Architecture
 
 | Layer | Tech | Responsibilities |
