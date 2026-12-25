@@ -338,6 +338,11 @@ impl Database {
 
     pub fn initialize(&self) -> AppResult<()> {
         let mut connection = self.open()?;
+        let journal_mode: String =
+            connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            tracing::warn!(journal_mode, "sqlite failed to enable WAL journal mode");
+        }
         run_migrations(&mut connection)?;
         validate_transfer_records(&connection)?;
         // Validate the latest strict model on every startup, without read-time repair.
@@ -4978,5 +4983,57 @@ mod tests {
 
         assert_eq!(database.load_plain_kv("a").unwrap().as_deref(), Some("1"));
         assert_eq!(database.load_plain_kv("b").unwrap().as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn initialize_enables_wal_journal_mode() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let database = Database::new(temp.path().join("colink.db"));
+        database.initialize().expect("initialize");
+
+        let connection = database.open().expect("open");
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("query journal_mode");
+        assert!(journal_mode.eq_ignore_ascii_case("wal"), "got {journal_mode}");
+    }
+
+    #[test]
+    fn writer_commits_while_reader_transaction_is_open() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let database = Database::new(temp.path().join("colink.db"));
+        database.initialize().expect("initialize");
+        database.save_plain_kv("seed", "0").expect("seed");
+
+        let reader = database.open().expect("open reader");
+        reader.execute_batch("BEGIN").expect("begin read tx");
+        let initial: String = reader
+            .query_row("SELECT value FROM kv_store WHERE key = 'seed'", [], |row| {
+                row.get(0)
+            })
+            .expect("read inside tx");
+        assert_eq!(initial, "0");
+
+        let start = std::time::Instant::now();
+        let writer = database.open().expect("open writer");
+        writer.execute_batch("BEGIN IMMEDIATE").expect("begin write tx");
+        writer
+            .execute(
+                "INSERT INTO kv_store (key, value, updated_at) VALUES ('concurrent', '1', 0)",
+                [],
+            )
+            .expect("insert while reader tx is open");
+        writer.execute_batch("COMMIT").expect("commit write tx");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "writer blocked for {:?}",
+            start.elapsed()
+        );
+
+        reader.execute_batch("COMMIT").expect("end read tx");
+        assert_eq!(
+            database.load_plain_kv("concurrent").unwrap().as_deref(),
+            Some("1")
+        );
     }
 }
