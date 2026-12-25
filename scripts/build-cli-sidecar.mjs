@@ -10,16 +10,27 @@ const hostMatch = rustcInfo.match(/^host:\s+(\S+)/m)
 if (!hostMatch) {
   throw new Error('Could not determine rustc host triple')
 }
-const triple = hostMatch[1]
+const host = hostMatch[1]
+const target = process.env.TAURI_ENV_TARGET_TRIPLE?.trim()
+const triple = target || host
+const isCrossCompile = triple !== host
 const isWindows = triple.includes('windows')
 const ext = isWindows ? '.exe' : ''
 
-execFileSync('cargo', ['build', '--release', '--manifest-path', cliManifest], {
+const cargoArgs = ['build', '--release']
+if (isCrossCompile) {
+  cargoArgs.push('--target', triple)
+}
+cargoArgs.push('--manifest-path', cliManifest)
+
+execFileSync('cargo', cargoArgs, {
   cwd: root,
   stdio: 'inherit',
 })
 
-const source = path.join(root, 'cli', 'target', 'release', `colink${ext}`)
+const source = isCrossCompile
+  ? path.join(root, 'cli', 'target', triple, 'release', `colink${ext}`)
+  : path.join(root, 'cli', 'target', 'release', `colink${ext}`)
 const binariesDir = path.join(root, 'src-tauri', 'binaries')
 const destination = path.join(binariesDir, `colink-${triple}${ext}`)
 
