@@ -83,6 +83,10 @@ pub(crate) fn spawn(listener: std::net::TcpListener, context: Arc<Context>, canc
                 Ok((stream, addr)) => (stream, addr.ip().is_loopback()),
                 Err(error) => {
                     tracing::debug!(%error, "control service accept failed");
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+                    }
                     continue;
                 }
             };

@@ -1677,6 +1677,7 @@ impl LanManager {
         #[cfg(not(target_os = "windows"))]
         let _system_resume_tx = system_resume_tx;
         let mut pending_mdns_rebuild = None;
+        let mut browse_alive = true;
         info!(generation = generation, "lan discovery loop started");
 
         loop {
@@ -1689,6 +1690,15 @@ impl LanManager {
                 }
                 accepted = listener.accept() => {
                     let Ok((stream, addr)) = accepted else {
+                        tokio::select! {
+                            changed = cancel_rx.changed() => {
+                                if changed.is_ok() && *cancel_rx.borrow() {
+                                    self.broadcast_left(&context).await;
+                                    break;
+                                }
+                            }
+                            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                        }
                         continue;
                     };
                     let manager = self.clone();
@@ -1697,12 +1707,16 @@ impl LanManager {
                         let _ = manager.handle_inbound_tcp(generation, context, stream, addr).await;
                     });
                 }
-                event = browse_rx.recv_async() => {
-                    let Ok(event) = event else {
-                        continue;
-                    };
-                    if let ServiceEvent::ServiceResolved(service) = event {
-                        self.handle_service_resolved(generation, context.clone(), *service);
+                event = browse_rx.recv_async(), if browse_alive => {
+                    match classify_mdns_recv(event) {
+                        MdnsChannelAction::Event(ServiceEvent::ServiceResolved(service)) => {
+                            self.handle_service_resolved(generation, context.clone(), *service);
+                        }
+                        MdnsChannelAction::Event(_) => {}
+                        MdnsChannelAction::DisableAndRebuild => {
+                            browse_alive = false;
+                            schedule_mdns_rebuild(&mut pending_mdns_rebuild, "browse_closed");
+                        }
                     }
                 }
                 request = discovery_refresh_rx.recv() => {
@@ -1719,8 +1733,15 @@ impl LanManager {
                         continue;
                     }
                     match mdns.browse(SERVICE_TYPE) {
-                        Ok(next_browse_rx) => browse_rx = next_browse_rx,
-                        Err(error) => warn!(%error, "mdns browse refresh start failed"),
+                        Ok(next_browse_rx) => {
+                            browse_rx = next_browse_rx;
+                            browse_alive = true;
+                        }
+                        Err(error) => {
+                            warn!(%error, "mdns browse refresh start failed");
+                            browse_alive = false;
+                            schedule_mdns_rebuild(&mut pending_mdns_rebuild, "browse_closed");
+                        }
                     }
                     if let Some(completion) = completion {
                         let _ = completion.send(());
@@ -1754,6 +1775,7 @@ impl LanManager {
                         Ok((next_mdns, next_browse_rx, next_monitor_rx)) => {
                             mdns = next_mdns;
                             browse_rx = next_browse_rx;
+                            browse_alive = true;
                             monitor_rx = next_monitor_rx;
                             info!(reason = pending.reason, generation, "mdns daemon rebuilt");
                         }
@@ -1765,8 +1787,8 @@ impl LanManager {
                     }
                 }
                 event = recv_monitor_event(&monitor_rx), if monitor_rx.is_some() => {
-                    if let Some(event) = event {
-                        match event {
+                    match classify_mdns_recv(event.ok_or(())) {
+                        MdnsChannelAction::Event(event) => match event {
                             DaemonEvent::IpAdd(ip) => {
                                 info!(%ip, "mdns network address added; scheduling daemon rebuild");
                                 schedule_mdns_rebuild(&mut pending_mdns_rebuild, "network_change");
@@ -1790,6 +1812,10 @@ impl LanManager {
                                 );
                             }
                             _ => {}
+                        },
+                        MdnsChannelAction::DisableAndRebuild => {
+                            monitor_rx = None;
+                            schedule_mdns_rebuild(&mut pending_mdns_rebuild, "monitor_closed");
                         }
                     }
                 }
@@ -5786,6 +5812,19 @@ fn is_retryable_lan_bind_error(error: &io::Error) -> bool {
         || cfg!(target_os = "windows") && error.kind() == io::ErrorKind::PermissionDenied
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum MdnsChannelAction<T> {
+    Event(T),
+    DisableAndRebuild,
+}
+
+fn classify_mdns_recv<T, E>(result: Result<T, E>) -> MdnsChannelAction<T> {
+    match result {
+        Ok(event) => MdnsChannelAction::Event(event),
+        Err(_) => MdnsChannelAction::DisableAndRebuild,
+    }
+}
+
 async fn recv_monitor_event(
     receiver: &Option<mdns_sd::Receiver<DaemonEvent>>,
 ) -> Option<DaemonEvent> {
@@ -5836,10 +5875,11 @@ fn same_lan_identity(left: &DeviceIdentity, right: &DeviceIdentity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_inbound_protocol, is_retryable_lan_bind_error, lan_port_candidates,
-        parse_certificate_fingerprint, parse_file_v3_range, validate_camera_v2_response_headers,
-        CameraFrameStreamDecoder, CameraReceiveBuffer, InboundProtocol, LanManager, MemberRecord,
-        MemberState, RANDOM_LAN_PORT_MAX, RANDOM_LAN_PORT_MIN,
+        classify_inbound_protocol, classify_mdns_recv, is_retryable_lan_bind_error,
+        lan_port_candidates, parse_certificate_fingerprint, parse_file_v3_range,
+        validate_camera_v2_response_headers, CameraFrameStreamDecoder, CameraReceiveBuffer,
+        InboundProtocol, LanManager, MdnsChannelAction, MemberRecord, MemberState,
+        RANDOM_LAN_PORT_MAX, RANDOM_LAN_PORT_MIN,
     };
     use crate::models::LAN_PORT;
     use crate::protocol::CameraDataFrame;
@@ -6109,6 +6149,18 @@ mod tests {
             100,
             false,
         ));
+    }
+
+    #[test]
+    fn mdns_channel_closed_disables_branch_and_requests_rebuild() {
+        assert_eq!(
+            classify_mdns_recv(Ok::<_, ()>(42)),
+            MdnsChannelAction::Event(42)
+        );
+        assert_eq!(
+            classify_mdns_recv(Err::<i32, _>(())),
+            MdnsChannelAction::DisableAndRebuild
+        );
     }
 
     #[test]
