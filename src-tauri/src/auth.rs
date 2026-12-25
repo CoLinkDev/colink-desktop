@@ -16,6 +16,15 @@ pub async fn refresh_session_if_needed(
         return Ok(session);
     }
 
+    force_refresh_session(database, http, settings, session).await
+}
+
+pub async fn force_refresh_session(
+    database: &Database,
+    http: &HttpClient,
+    settings: &AppSettings,
+    session: SessionRecord,
+) -> AppResult<SessionRecord> {
     let request = RefreshRequest {
         refresh_token: &session.refresh_token,
     };

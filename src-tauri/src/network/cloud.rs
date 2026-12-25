@@ -424,7 +424,7 @@ impl CloudConnectionManager {
                 Err(error) => return ContextLoad::Retryable(error.to_string()),
             };
 
-        let mut device = match self.database.load_device_identity() {
+        let device = match self.database.load_device_identity() {
             Ok(Some(device)) => device,
             Ok(None) => {
                 return ContextLoad::Retryable("current device is not registered".to_string())
@@ -432,16 +432,33 @@ impl CloudConnectionManager {
             Err(error) => return ContextLoad::Retryable(error.to_string()),
         };
 
-        match self
+        let first_sync = self
             .sync_current_device_identity(&settings, &session, &device)
-            .await
+            .await;
+        let (device, refreshed_session) = match retry_after_auth_refresh(
+            first_sync,
+            || auth::force_refresh_session(&self.database, &self.http, &settings, session.clone()),
+            |new_session| {
+                let new_session = new_session.clone();
+                let settings = &settings;
+                let device = &device;
+                async move {
+                    self.sync_current_device_identity(settings, &new_session, device)
+                        .await
+                }
+            },
+        )
+        .await
         {
-            Ok(updated) => device = updated,
-            Err(error) if is_auth_error(&error) => {
-                return ContextLoad::Invalidated(error.to_string());
+            Ok(result) => result,
+            Err(ConnectionFailure::Invalidated(message)) => {
+                return ContextLoad::Invalidated(message);
             }
-            Err(error) => return ContextLoad::Retryable(error.to_string()),
-        }
+            Err(ConnectionFailure::Retryable(message)) => {
+                return ContextLoad::Retryable(message);
+            }
+        };
+        let session = refreshed_session.unwrap_or(session);
 
         ContextLoad::Ready(Box::new(ConnectionContext {
             settings,
@@ -483,7 +500,7 @@ impl CloudConnectionManager {
     async fn connect_once(
         &self,
         generation: u64,
-        context: ConnectionContext,
+        mut context: ConnectionContext,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<ConnectionExit, ConnectionFailure> {
         let request = TicketRequest {
@@ -491,7 +508,7 @@ impl CloudConnectionManager {
         };
 
         debug!(device_id = %context.device.device_id, "requesting cloud websocket ticket");
-        let ticket: TicketResponse = self
+        let first_ticket: AppResult<TicketResponse> = self
             .http
             .post(
                 &context.settings.server_url,
@@ -499,8 +516,33 @@ impl CloudConnectionManager {
                 &request,
                 Some(&context.session.access_token),
             )
-            .await
-            .map_err(|error| classify_connect_error(error.to_string()))?;
+            .await;
+        let (ticket, refreshed_session) = retry_after_auth_refresh(
+            first_ticket,
+            || {
+                auth::force_refresh_session(
+                    &self.database,
+                    &self.http,
+                    &context.settings,
+                    context.session.clone(),
+                )
+            },
+            |new_session| {
+                let server_url = &context.settings.server_url;
+                let device_id = &context.device.device_id;
+                let access_token = new_session.access_token.clone();
+                async move {
+                    let retry_request = TicketRequest { device_id };
+                    self.http
+                        .post(server_url, WS_TICKET_PATH, &retry_request, Some(&access_token))
+                        .await
+                }
+            },
+        )
+        .await?;
+        if let Some(session) = refreshed_session {
+            context.session = session;
+        }
 
         let ws_url = build_ws_url(
             &context.settings.server_url,
@@ -1078,11 +1120,36 @@ enum ConnectionFailure {
     Retryable(String),
 }
 
-fn classify_connect_error(message: String) -> ConnectionFailure {
-    if message.to_ascii_lowercase().contains("unauthorized") {
-        ConnectionFailure::Invalidated(message)
-    } else {
-        ConnectionFailure::Retryable(message)
+async fn retry_after_auth_refresh<T, S, Refresh, RefreshFut, Retry, RetryFut>(
+    first: AppResult<T>,
+    refresh: Refresh,
+    retry: Retry,
+) -> Result<(T, Option<S>), ConnectionFailure>
+where
+    Refresh: FnOnce() -> RefreshFut,
+    RefreshFut: std::future::Future<Output = AppResult<S>>,
+    Retry: FnOnce(&S) -> RetryFut,
+    RetryFut: std::future::Future<Output = AppResult<T>>,
+{
+    match first {
+        Ok(value) => Ok((value, None)),
+        Err(error) if !is_auth_error(&error) => Err(ConnectionFailure::Retryable(error.to_string())),
+        Err(_) => {
+            let refreshed = match refresh().await {
+                Ok(session) => session,
+                Err(error) if is_auth_error(&error) => {
+                    return Err(ConnectionFailure::Invalidated(error.to_string()));
+                }
+                Err(error) => return Err(ConnectionFailure::Retryable(error.to_string())),
+            };
+            match retry(&refreshed).await {
+                Ok(value) => Ok((value, Some(refreshed))),
+                Err(error) if is_auth_error(&error) => {
+                    Err(ConnectionFailure::Invalidated(error.to_string()))
+                }
+                Err(error) => Err(ConnectionFailure::Retryable(error.to_string())),
+            }
+        }
     }
 }
 
@@ -1277,7 +1344,107 @@ mod tests {
         },
     };
 
-    use super::{backoff_delay, build_ws_url, open_websocket, CloudLiveness, WS_CONNECT_PATH};
+    use super::{
+        backoff_delay, build_ws_url, open_websocket, retry_after_auth_refresh, CloudLiveness,
+        ConnectionFailure, WS_CONNECT_PATH,
+    };
+    use crate::error::AppError;
+    use reqwest::StatusCode as ReqwestStatusCode;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[tokio::test]
+    async fn retry_after_auth_refresh_succeeds_after_refresh_and_retry() {
+        let result = retry_after_auth_refresh(
+            Err::<&str, AppError>(AppError::HttpStatus {
+                status: ReqwestStatusCode::UNAUTHORIZED,
+            }),
+            || async { Ok("new-session".to_string()) },
+            |session| {
+                let session = session.clone();
+                async move {
+                    assert_eq!(session, "new-session");
+                    Ok("ok")
+                }
+            },
+        )
+        .await;
+        match result {
+            Ok((value, session)) => {
+                assert_eq!(value, "ok");
+                assert_eq!(session.as_deref(), Some("new-session"));
+            }
+            Err(_) => panic!("expected success after refresh and retry"),
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_after_auth_refresh_invalidates_when_refresh_returns_auth_error() {
+        let result = retry_after_auth_refresh(
+            Err::<&str, AppError>(AppError::HttpStatus {
+                status: ReqwestStatusCode::UNAUTHORIZED,
+            }),
+            || async {
+                Err::<String, AppError>(AppError::HttpStatus {
+                    status: ReqwestStatusCode::UNAUTHORIZED,
+                })
+            },
+            |_| async { panic!("retry must not run when refresh fails") },
+        )
+        .await;
+        assert!(matches!(result, Err(ConnectionFailure::Invalidated(_))));
+    }
+
+    #[tokio::test]
+    async fn retry_after_auth_refresh_retries_later_when_refresh_returns_network_error() {
+        let result = retry_after_auth_refresh(
+            Err::<&str, AppError>(AppError::HttpStatus {
+                status: ReqwestStatusCode::UNAUTHORIZED,
+            }),
+            || async { Err::<String, AppError>(AppError::message("network down")) },
+            |_| async { panic!("retry must not run when refresh fails") },
+        )
+        .await;
+        assert!(matches!(result, Err(ConnectionFailure::Retryable(_))));
+    }
+
+    #[tokio::test]
+    async fn retry_after_auth_refresh_invalidates_when_retry_still_returns_auth_error() {
+        let result = retry_after_auth_refresh(
+            Err::<&str, AppError>(AppError::HttpStatus {
+                status: ReqwestStatusCode::UNAUTHORIZED,
+            }),
+            || async { Ok("new-session".to_string()) },
+            |_| async {
+                Err(AppError::HttpStatus {
+                    status: ReqwestStatusCode::UNAUTHORIZED,
+                })
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ConnectionFailure::Invalidated(_))));
+    }
+
+    #[tokio::test]
+    async fn retry_after_auth_refresh_skips_refresh_on_non_auth_error() {
+        let refreshed = Arc::new(AtomicBool::new(false));
+        let refreshed_flag = refreshed.clone();
+        let result = retry_after_auth_refresh(
+            Err::<&str, AppError>(AppError::HttpStatus {
+                status: ReqwestStatusCode::INTERNAL_SERVER_ERROR,
+            }),
+            move || async move {
+                refreshed_flag.store(true, Ordering::SeqCst);
+                Ok("new-session".to_string())
+            },
+            |_| async { panic!("retry must not run on non-auth error") },
+        )
+        .await;
+        assert!(matches!(result, Err(ConnectionFailure::Retryable(_))));
+        assert!(!refreshed.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn cloud_liveness_expires_after_inbound_timeout_and_resets_on_observe() {
