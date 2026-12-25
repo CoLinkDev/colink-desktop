@@ -1,7 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import extract from 'extract-zip'
+import { unzipSync } from 'fflate'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const target = resolve(root, 'public', 'castboard')
@@ -24,6 +24,23 @@ async function resolveLocalDist(configuredPath) {
   throw new Error(`COLINK_CASTBOARD_LOCAL_PATH must point to a CastBoard dist directory or a project with dist/index.html: ${localRoot}`)
 }
 
+async function extractArchive(archive, extractedPath) {
+  const destinationRoot = resolve(extractedPath)
+  await mkdir(destinationRoot, { recursive: true })
+  const entries = unzipSync(archive)
+  for (const [entryName, content] of Object.entries(entries)) {
+    const normalized = entryName.replaceAll('\\', '/')
+    if (!normalized || normalized.endsWith('/')) continue
+    const destination = resolve(destinationRoot, normalized)
+    const rel = relative(destinationRoot, destination)
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new Error(`Unsafe zip entry path: ${entryName}`)
+    }
+    await mkdir(dirname(destination), { recursive: true })
+    await writeFile(destination, content)
+  }
+}
+
 async function restoreRelease(version) {
   const cacheDirectory = resolve(cacheRoot, version)
   const cachedIndex = resolve(cacheDirectory, 'dist', 'index.html')
@@ -32,7 +49,6 @@ async function restoreRelease(version) {
   await rm(cacheDirectory, { recursive: true, force: true })
   await mkdir(cacheRoot, { recursive: true })
   const temporaryRoot = await mkdtemp(resolve(cacheRoot, `.tmp-${version}-`))
-  const archivePath = resolve(temporaryRoot, 'castboard-dist.zip')
   const extractedPath = resolve(temporaryRoot, 'extracted')
   const releaseUrl = `https://github.com/CoLinkDev/colink-castboard/releases/download/v${version}/castboard-dist.zip`
 
@@ -41,8 +57,8 @@ async function restoreRelease(version) {
     if (!response.ok) {
       throw new Error(`CastBoard ${version} download failed: ${response.status} ${response.statusText}`)
     }
-    await writeFile(archivePath, Buffer.from(await response.arrayBuffer()))
-    await extract(archivePath, { dir: extractedPath })
+    const archive = new Uint8Array(await response.arrayBuffer())
+    await extractArchive(archive, extractedPath)
     if (!(await isFile(resolve(extractedPath, 'dist', 'index.html')))) {
       throw new Error(`CastBoard ${version} release does not contain dist/index.html`)
     }
