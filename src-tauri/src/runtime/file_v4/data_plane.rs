@@ -348,7 +348,6 @@ impl DataPlaneRegistry {
             if !authorized {
                 return Err(StatusCode::UNAUTHORIZED);
             }
-            (session.on_activity)(0);
             if let Some(previous) = state
                 .newest_connection
                 .insert(route.session_id.clone(), connection.lifecycle.connection_id)
@@ -361,6 +360,7 @@ impl DataPlaneRegistry {
             }
             session
         };
+        (session.on_activity)(0);
         if !connection.is_current(&route.session_id) {
             return Err(StatusCode::NOT_FOUND);
         }
@@ -1286,5 +1286,45 @@ mod tests {
             .status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[test]
+    fn authorize_route_calls_on_activity_outside_registry_lock() {
+        let root = tempdir().unwrap();
+        let file = root.path().join("file.txt");
+        fs::write(&file, b"abcdefghij").unwrap();
+        let session_id = Uuid::new_v4().to_string();
+        let registry = DataPlaneRegistry::new();
+        let callback_registry = registry.clone();
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called_flag = called.clone();
+        registry.register(
+            session_id.clone(),
+            SourceSession {
+                token: "secret".to_string(),
+                source: build_manifest(&[file]).unwrap(),
+                on_activity: Arc::new(move |_| {
+                    called_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    callback_registry.deregister("nonexistent-session");
+                }),
+            },
+        );
+        let connection = registry.begin_connection();
+        let uri: hyper::Uri = format!("/transfer/v4/{session_id}/manifest")
+            .parse()
+            .unwrap();
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer secret"));
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let test_registry = registry.clone();
+        std::thread::spawn(move || {
+            let result = test_registry.authorize_route(&connection, &Method::GET, &uri, &headers);
+            let _ = done_tx.send(result.is_ok());
+        });
+        let ok = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("authorize_route deadlocked while invoking on_activity");
+        assert!(ok);
+        assert!(called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

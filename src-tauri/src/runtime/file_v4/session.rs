@@ -801,6 +801,7 @@ impl FileV4Runtime {
                 crate::network::tls::CertificateFingerprint::parse_sha256(&ready.cert_fingerprint)
                     .map_err(|_| AppError::message("invalid file.v4 certificate fingerprint"))?;
                 let tunnel_available = self.tunnel_available().await;
+                let lan_available = self.lan_available(from);
                 {
                     let mut sessions = self.inner.sessions.lock().unwrap();
                     let Some(session) = sessions.get_mut(&session_id) else {
@@ -816,7 +817,7 @@ impl FileV4Runtime {
                         RouteAvailability {
                             lan: mode != crate::developer::FileRouteOverride::TunnelOnly
                                 && session.advertised_routes.iter().any(|route| route == "lan")
-                                && self.lan_available(from),
+                                && lan_available,
                             tunnel: mode != crate::developer::FileRouteOverride::LanOnly
                                 && tunnel_available
                                 && session
@@ -2050,13 +2051,16 @@ impl FileV4Runtime {
         let abandoned_tunnel = session
             .active_tunnel_id
             .filter(|tunnel_id| session.paired_tunnel_id != Some(*tunnel_id));
-        if session.role == Side::Sender {
-            self.unregister_data_plane(&session_id.to_string());
-        } else if !session.publishing {
-            if let Some(staging) = session.staging.take() {
-                let _ = staging.cancel();
+        let unregister_data_plane = if session.role == Side::Sender {
+            Some(session_id.to_string())
+        } else {
+            if !session.publishing {
+                if let Some(staging) = session.staging.take() {
+                    let _ = staging.cancel();
+                }
             }
-        }
+            None
+        };
         session
             .engine
             .make_terminal_preserving(self.monotonic_millis(), preserve_message_type);
@@ -2083,6 +2087,9 @@ impl FileV4Runtime {
             session.role == Side::Receiver && matches!(status, "completed" | "partial" | "failed");
         let _ = self.inner.database.save_transfer(&session.record);
         drop(sessions);
+        if let Some(session_id) = unregister_data_plane {
+            self.unregister_data_plane(&session_id);
+        }
         if notify_finished {
             self.inner
                 .dependencies
