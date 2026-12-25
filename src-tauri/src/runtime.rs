@@ -531,8 +531,14 @@ impl AppRuntime {
         let runtime = self.clone();
         tauri::async_runtime::spawn(async move {
             info!("runtime event loop started");
+            let mut dispatcher = PeerDispatcher::new(move |event| {
+                let runtime = runtime.clone();
+                async move {
+                    runtime.handle_event(event).await;
+                }
+            });
             while let Some(event) = event_rx.recv().await {
-                runtime.handle_event(event).await;
+                dispatcher.dispatch(event).await;
             }
             info!("runtime event loop stopped");
         });
@@ -1873,5 +1879,195 @@ impl AppRuntime {
     pub(super) fn user_message(&self, key: TextKey, args: &[(&str, String)]) -> String {
         let language = self.current_language();
         i18n::message(&language, key, args)
+    }
+}
+
+fn peer_event_key(event: &RuntimeEvent) -> Option<&str> {
+    match event {
+        RuntimeEvent::LanMessage { from, .. } | RuntimeEvent::CloudRelay { from, .. } => {
+            Some(from.as_str())
+        }
+        _ => None,
+    }
+}
+
+struct PeerDispatcher<F> {
+    handler: F,
+    peers: HashMap<String, mpsc::UnboundedSender<RuntimeEvent>>,
+}
+
+impl<F, Fut> PeerDispatcher<F>
+where
+    F: Fn(RuntimeEvent) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    fn new(handler: F) -> Self {
+        Self {
+            handler,
+            peers: HashMap::new(),
+        }
+    }
+
+    async fn dispatch(&mut self, event: RuntimeEvent) {
+        let Some(peer_id) = peer_event_key(&event).map(str::to_string) else {
+            (self.handler)(event).await;
+            return;
+        };
+        let mut event = event;
+        if let Some(sender) = self.peers.get(&peer_id) {
+            match sender.send(event) {
+                Ok(()) => return,
+                Err(error) => {
+                    event = error.0;
+                    self.peers.remove(&peer_id);
+                }
+            }
+        }
+        let sender = self.spawn_peer(peer_id);
+        let _ = sender.send(event);
+    }
+
+    fn spawn_peer(&mut self, peer_id: String) -> mpsc::UnboundedSender<RuntimeEvent> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let handler = self.handler.clone();
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                handler(event).await;
+            }
+        });
+        self.peers.insert(peer_id, tx.clone());
+        tx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lan_message(from: &str, id: &str) -> RuntimeEvent {
+        RuntimeEvent::LanMessage {
+            from: from.to_string(),
+            envelope_id: id.to_string(),
+            correlation_id: None,
+            message: BusinessEnvelope::from_payload(TEXT_MESSAGE_TYPE, serde_json::json!({ "id": id }))
+                .unwrap(),
+        }
+    }
+
+    fn cloud_relay(from: &str, id: &str) -> RuntimeEvent {
+        RuntimeEvent::CloudRelay {
+            from: from.to_string(),
+            envelope_id: Some(id.to_string()),
+            correlation_id: None,
+            message: BusinessEnvelope::from_payload(TEXT_MESSAGE_TYPE, serde_json::json!({ "id": id }))
+                .unwrap(),
+        }
+    }
+
+    fn event_id(event: &RuntimeEvent) -> String {
+        match event {
+            RuntimeEvent::LanMessage { envelope_id, .. } => format!("lan:{envelope_id}"),
+            RuntimeEvent::CloudRelay { envelope_id, .. } => {
+                format!("cloud:{}", envelope_id.as_deref().unwrap_or_default())
+            }
+            RuntimeEvent::CloudConnected => "cloud-connected".to_string(),
+            _ => "other".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_peer_does_not_block_other_peer_or_non_peer_event() {
+        let block = Arc::new(Notify::new());
+        let block_for_handler = block.clone();
+        let (done_tx, mut done_rx) = mpsc::unbounded_channel();
+        let mut dispatcher = PeerDispatcher::new(move |event| {
+            let block = block_for_handler.clone();
+            let done_tx = done_tx.clone();
+            async move {
+                if let RuntimeEvent::LanMessage { from, .. } = &event {
+                    if from == "peer-a" {
+                        block.notified().await;
+                    }
+                }
+                let _ = done_tx.send(event_id(&event));
+            }
+        });
+
+        dispatcher.dispatch(lan_message("peer-a", "a1")).await;
+        dispatcher.dispatch(lan_message("peer-b", "b1")).await;
+        dispatcher.dispatch(RuntimeEvent::CloudConnected).await;
+
+        let mut received = Vec::new();
+        for _ in 0..2 {
+            let item = tokio::time::timeout(Duration::from_secs(1), done_rx.recv())
+                .await
+                .expect("other peer and non-peer event must finish within 1s")
+                .expect("channel open");
+            received.push(item);
+        }
+        received.sort();
+        assert_eq!(received, vec!["cloud-connected", "lan:b1"]);
+    }
+
+    #[tokio::test]
+    async fn same_peer_events_preserve_delivery_order_across_routes() {
+        let (done_tx, mut done_rx) = mpsc::unbounded_channel();
+        let mut dispatcher = PeerDispatcher::new(move |event| {
+            let done_tx = done_tx.clone();
+            async move {
+                if matches!(&event, RuntimeEvent::LanMessage { envelope_id, .. } if envelope_id == "1") {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = done_tx.send(event_id(&event));
+            }
+        });
+
+        dispatcher.dispatch(lan_message("peer-a", "1")).await;
+        dispatcher.dispatch(cloud_relay("peer-a", "2")).await;
+        dispatcher.dispatch(lan_message("peer-a", "3")).await;
+
+        let mut received = Vec::new();
+        for _ in 0..3 {
+            let item = tokio::time::timeout(Duration::from_secs(1), done_rx.recv())
+                .await
+                .expect("same-peer event timed out")
+                .expect("channel open");
+            received.push(item);
+        }
+        assert_eq!(received, vec!["lan:1", "cloud:2", "lan:3"]);
+    }
+
+    #[tokio::test]
+    async fn exited_peer_task_is_rebuilt_without_dropping_message() {
+        let (done_tx, mut done_rx) = mpsc::unbounded_channel();
+        let mut dispatcher = PeerDispatcher::new(move |event| {
+            let done_tx = done_tx.clone();
+            async move {
+                if matches!(&event, RuntimeEvent::LanMessage { envelope_id, .. } if envelope_id == "boom") {
+                    panic!("simulated peer worker exit");
+                }
+                let _ = done_tx.send(event_id(&event));
+            }
+        });
+
+        dispatcher.dispatch(lan_message("peer-a", "boom")).await;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !dispatcher
+                .peers
+                .get("peer-a")
+                .is_some_and(mpsc::UnboundedSender::is_closed)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("peer worker should exit after panic");
+
+        dispatcher.dispatch(lan_message("peer-a", "after")).await;
+        let received = tokio::time::timeout(Duration::from_secs(1), done_rx.recv())
+            .await
+            .expect("rebuilt peer worker should handle subsequent message")
+            .expect("channel open");
+        assert_eq!(received, "lan:after");
     }
 }

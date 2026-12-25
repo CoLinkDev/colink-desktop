@@ -1253,8 +1253,9 @@ impl LanManager {
         let url = Url::parse(&format!(
             "ws://{ip}:{port}/transfer/{session_id}?token={token}"
         ))?;
-        let (stream, _) = connect_async(url.as_str())
+        let (stream, _) = timeout(HANDSHAKE_TIMEOUT, connect_async(url.as_str()))
             .await
+            .map_err(|_| AppError::message("lan connect timed out"))?
             .map_err(|error| AppError::message(error.to_string()))?;
         self.attach_transfer_stream(session_id.to_string(), stream)
             .await
@@ -1557,8 +1558,9 @@ impl LanManager {
         let url = Url::parse(&format!(
             "ws://{ip}:{port}/camera-stream/{session_id}?token={token}"
         ))?;
-        let (stream, _) = connect_async(url.as_str())
+        let (stream, _) = timeout(HANDSHAKE_TIMEOUT, connect_async(url.as_str()))
             .await
+            .map_err(|_| AppError::message("lan connect timed out"))?
             .map_err(|error| AppError::message(error.to_string()))?;
         self.attach_camera_stream(session_id.to_string(), stream).await
     }
@@ -2106,8 +2108,9 @@ impl LanManager {
         let context = self.load_context().unwrap_or(context);
         let url = Url::parse(&format!("ws://{ip}:{port}/peer"))?;
         debug!(expected_device_id = %expected_device_id, %ip, port = port, "connecting outbound lan peer");
-        let (stream, _) = connect_async(url.as_str())
+        let (stream, _) = timeout(HANDSHAKE_TIMEOUT, connect_async(url.as_str()))
             .await
+            .map_err(|_| AppError::message("lan connect timed out"))?
             .map_err(|error| AppError::message(error.to_string()))?;
         let session = perform_outbound_handshake(
             self,
