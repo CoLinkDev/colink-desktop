@@ -5206,7 +5206,7 @@ where
         outbound_seq,
         &BusinessNegotiatePayload {
             supported: local_supported.clone(),
-            preferred: AES_256_GCM_SUITE.to_string(),
+            preferred: Some(AES_256_GCM_SUITE.to_string()),
         },
     )
     .await?;

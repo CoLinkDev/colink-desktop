@@ -587,11 +587,16 @@ pub struct ProtocolHelloEnvelope {
     pub payload: ProtocolHelloPayload,
 }
 
+fn empty_json_object() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtocolHelloPayload {
     pub device_id: String,
     pub protocol_version: String,
+    #[serde(default = "empty_json_object")]
     pub extensions: Value,
 }
 
@@ -667,7 +672,8 @@ pub struct LanRejectPayload {
 #[serde(rename_all = "camelCase")]
 pub struct BusinessNegotiatePayload {
     pub supported: Vec<String>,
-    pub preferred: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1754,6 +1760,51 @@ mod tests {
                     "paused": false,
                 }
             }),
+        );
+    }
+
+    #[test]
+    fn business_negotiate_payload_allows_missing_preferred() {
+        let missing: super::BusinessNegotiatePayload = serde_json::from_value(serde_json::json!({
+            "supported": ["x25519-aes-256-gcm"]
+        }))
+        .expect("parse without preferred");
+        assert_eq!(missing.preferred, None);
+
+        let present: super::BusinessNegotiatePayload = serde_json::from_value(serde_json::json!({
+            "supported": ["x25519-aes-256-gcm"],
+            "preferred": "x25519-aes-256-gcm"
+        }))
+        .expect("parse with preferred");
+        assert_eq!(present.preferred.as_deref(), Some("x25519-aes-256-gcm"));
+
+        assert_eq!(
+            serde_json::to_value(&present).expect("serialize with preferred"),
+            serde_json::json!({
+                "supported": ["x25519-aes-256-gcm"],
+                "preferred": "x25519-aes-256-gcm"
+            })
+        );
+    }
+
+    #[test]
+    fn protocol_hello_payload_defaults_missing_extensions_to_empty_object() {
+        let missing: super::ProtocolHelloPayload = serde_json::from_value(serde_json::json!({
+            "deviceId": "dev-1",
+            "protocolVersion": "1.0.0"
+        }))
+        .expect("parse without extensions");
+        assert_eq!(missing.extensions, serde_json::json!({}));
+
+        let present: super::ProtocolHelloPayload = serde_json::from_value(serde_json::json!({
+            "deviceId": "dev-1",
+            "protocolVersion": "1.0.0",
+            "extensions": { "forcePairing": true }
+        }))
+        .expect("parse with extensions");
+        assert_eq!(
+            present.extensions,
+            serde_json::json!({ "forcePairing": true })
         );
     }
 }
