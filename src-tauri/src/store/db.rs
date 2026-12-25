@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 mod traffic;
 mod credentials;
@@ -1063,7 +1063,9 @@ impl Database {
     }
 
     pub(crate) fn open(&self) -> AppResult<Connection> {
-        Ok(Connection::open(&self.path)?)
+        let connection = Connection::open(&self.path)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        Ok(connection)
     }
 
     pub(crate) fn load_plain_kv(&self, key: &str) -> AppResult<Option<String>> {
@@ -4929,5 +4931,52 @@ mod tests {
             .expect("query versions")
             .collect::<Result<Vec<_>, _>>()
             .expect("collect versions")
+    }
+
+    #[test]
+    fn open_sets_five_second_busy_timeout() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let database = Database::new(temp.path().join("colink.db"));
+        database.initialize().expect("initialize");
+
+        let connection = database.open().expect("open");
+        let timeout_ms: i64 = connection
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .expect("query busy_timeout");
+        assert_eq!(timeout_ms, 5_000);
+    }
+
+    #[test]
+    fn writer_waits_for_active_write_transaction_instead_of_returning_busy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let database = Database::new(temp.path().join("colink.db"));
+        database.initialize().expect("initialize");
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let db_holder = database.clone();
+        let holder = std::thread::spawn(move || {
+            let mut connection = db_holder.open().expect("open holder");
+            let transaction = connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .expect("begin immediate");
+            transaction
+                .execute(
+                    "INSERT INTO kv_store (key, value, updated_at) VALUES ('a', '1', 0)",
+                    [],
+                )
+                .expect("insert a");
+            locked_tx.send(()).expect("signal lock held");
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            transaction.commit().expect("commit a");
+        });
+
+        locked_rx.recv().expect("wait for lock");
+        database
+            .save_plain_kv("b", "2")
+            .expect("second writer must wait instead of failing with SQLITE_BUSY");
+        holder.join().expect("holder thread finished");
+
+        assert_eq!(database.load_plain_kv("a").unwrap().as_deref(), Some("1"));
+        assert_eq!(database.load_plain_kv("b").unwrap().as_deref(), Some("2"));
     }
 }
