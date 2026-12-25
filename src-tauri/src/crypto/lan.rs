@@ -176,11 +176,13 @@ impl LanSessionCrypto {
         )
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn encrypt(&mut self, message: &BusinessEnvelope) -> AppResult<EncryptedBusinessPayload> {
         let nonce = next_nonce(self.outbound_role, &mut self.counter);
         encrypt_with_nonce(self.suite, &self.key, nonce, message)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn decrypt(&self, payload: &EncryptedBusinessPayload) -> AppResult<BusinessEnvelope> {
         decrypt_payload(self.suite, &self.key, payload)
     }
