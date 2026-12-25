@@ -94,6 +94,33 @@ pub struct LanSessionCrypto {
     counter: u64,
 }
 
+pub struct LanSessionEncryptor {
+    suite: CipherSuite,
+    key: [u8; 32],
+    outbound_role: u8,
+    counter: u64,
+}
+
+impl LanSessionEncryptor {
+    pub fn encrypt(&mut self, message: &BusinessEnvelope) -> AppResult<EncryptedBusinessPayload> {
+        let nonce = next_nonce(self.outbound_role, &mut self.counter);
+        encrypt_with_nonce(self.suite, &self.key, nonce, message)
+    }
+}
+
+pub struct LanSessionDecryptor {
+    suite: CipherSuite,
+    key: [u8; 32],
+    #[allow(dead_code)]
+    outbound_role: u8,
+}
+
+impl LanSessionDecryptor {
+    pub fn decrypt(&self, payload: &EncryptedBusinessPayload) -> AppResult<BusinessEnvelope> {
+        decrypt_payload(self.suite, &self.key, payload)
+    }
+}
+
 impl LanSessionCrypto {
     pub fn new(
         suite: CipherSuite,
@@ -133,65 +160,98 @@ impl LanSessionCrypto {
         })
     }
 
-    pub fn encrypt(&mut self, message: &BusinessEnvelope) -> AppResult<EncryptedBusinessPayload> {
-        let plaintext = serde_json::to_vec(message)?;
-        let nonce = self.next_nonce();
-        let ciphertext = match self.suite {
-            CipherSuite::Aes256Gcm => {
-                let cipher = Aes256Gcm::new_from_slice(&self.key)
-                    .map_err(|error| AppError::Crypto(error.to_string()))?;
-                cipher
-                    .encrypt(AesNonce::from_slice(&nonce), plaintext.as_ref())
-                    .map_err(|error| AppError::Crypto(error.to_string()))?
-            }
-            CipherSuite::ChaCha20Poly1305 => {
-                let cipher = ChaCha20Poly1305::new_from_slice(&self.key)
-                    .map_err(|error| AppError::Crypto(error.to_string()))?;
-                cipher
-                    .encrypt(ChaChaNonce::from_slice(&nonce), plaintext.as_ref())
-                    .map_err(|error| AppError::Crypto(error.to_string()))?
-            }
-        };
+    pub fn into_halves(self) -> (LanSessionEncryptor, LanSessionDecryptor) {
+        (
+            LanSessionEncryptor {
+                suite: self.suite,
+                key: self.key,
+                outbound_role: self.outbound_role,
+                counter: self.counter,
+            },
+            LanSessionDecryptor {
+                suite: self.suite,
+                key: self.key,
+                outbound_role: self.outbound_role,
+            },
+        )
+    }
 
-        Ok(EncryptedBusinessPayload {
-            ciphertext: STANDARD.encode(ciphertext),
-            nonce: STANDARD.encode(nonce),
-        })
+    pub fn encrypt(&mut self, message: &BusinessEnvelope) -> AppResult<EncryptedBusinessPayload> {
+        let nonce = next_nonce(self.outbound_role, &mut self.counter);
+        encrypt_with_nonce(self.suite, &self.key, nonce, message)
     }
 
     pub fn decrypt(&self, payload: &EncryptedBusinessPayload) -> AppResult<BusinessEnvelope> {
-        let nonce = STANDARD.decode(&payload.nonce)?;
-        let nonce: [u8; 12] = nonce
-            .try_into()
-            .map_err(|_| AppError::Crypto("LAN nonce length invalid".to_string()))?;
-        let ciphertext = STANDARD.decode(&payload.ciphertext)?;
-        let plaintext = match self.suite {
-            CipherSuite::Aes256Gcm => {
-                let cipher = Aes256Gcm::new_from_slice(&self.key)
-                    .map_err(|error| AppError::Crypto(error.to_string()))?;
-                cipher
-                    .decrypt(AesNonce::from_slice(&nonce), ciphertext.as_ref())
-                    .map_err(|error| AppError::Crypto(error.to_string()))?
-            }
-            CipherSuite::ChaCha20Poly1305 => {
-                let cipher = ChaCha20Poly1305::new_from_slice(&self.key)
-                    .map_err(|error| AppError::Crypto(error.to_string()))?;
-                cipher
-                    .decrypt(ChaChaNonce::from_slice(&nonce), ciphertext.as_ref())
-                    .map_err(|error| AppError::Crypto(error.to_string()))?
-            }
-        };
-
-        Ok(serde_json::from_slice(&plaintext)?)
+        decrypt_payload(self.suite, &self.key, payload)
     }
+}
 
-    fn next_nonce(&mut self) -> [u8; 12] {
-        let mut nonce = [0_u8; 12];
-        nonce[0] = self.outbound_role;
-        nonce[4..].copy_from_slice(&self.counter.to_be_bytes());
-        self.counter = self.counter.wrapping_add(1);
-        nonce
-    }
+fn next_nonce(outbound_role: u8, counter: &mut u64) -> [u8; 12] {
+    let mut nonce = [0_u8; 12];
+    nonce[0] = outbound_role;
+    nonce[4..].copy_from_slice(&counter.to_be_bytes());
+    *counter = counter.wrapping_add(1);
+    nonce
+}
+
+fn encrypt_with_nonce(
+    suite: CipherSuite,
+    key: &[u8; 32],
+    nonce: [u8; 12],
+    message: &BusinessEnvelope,
+) -> AppResult<EncryptedBusinessPayload> {
+    let plaintext = serde_json::to_vec(message)?;
+    let ciphertext = match suite {
+        CipherSuite::Aes256Gcm => {
+            let cipher = Aes256Gcm::new_from_slice(key)
+                .map_err(|error| AppError::Crypto(error.to_string()))?;
+            cipher
+                .encrypt(AesNonce::from_slice(&nonce), plaintext.as_ref())
+                .map_err(|error| AppError::Crypto(error.to_string()))?
+        }
+        CipherSuite::ChaCha20Poly1305 => {
+            let cipher = ChaCha20Poly1305::new_from_slice(key)
+                .map_err(|error| AppError::Crypto(error.to_string()))?;
+            cipher
+                .encrypt(ChaChaNonce::from_slice(&nonce), plaintext.as_ref())
+                .map_err(|error| AppError::Crypto(error.to_string()))?
+        }
+    };
+
+    Ok(EncryptedBusinessPayload {
+        ciphertext: STANDARD.encode(ciphertext),
+        nonce: STANDARD.encode(nonce),
+    })
+}
+
+fn decrypt_payload(
+    suite: CipherSuite,
+    key: &[u8; 32],
+    payload: &EncryptedBusinessPayload,
+) -> AppResult<BusinessEnvelope> {
+    let nonce = STANDARD.decode(&payload.nonce)?;
+    let nonce: [u8; 12] = nonce
+        .try_into()
+        .map_err(|_| AppError::Crypto("LAN nonce length invalid".to_string()))?;
+    let ciphertext = STANDARD.decode(&payload.ciphertext)?;
+    let plaintext = match suite {
+        CipherSuite::Aes256Gcm => {
+            let cipher = Aes256Gcm::new_from_slice(key)
+                .map_err(|error| AppError::Crypto(error.to_string()))?;
+            cipher
+                .decrypt(AesNonce::from_slice(&nonce), ciphertext.as_ref())
+                .map_err(|error| AppError::Crypto(error.to_string()))?
+        }
+        CipherSuite::ChaCha20Poly1305 => {
+            let cipher = ChaCha20Poly1305::new_from_slice(key)
+                .map_err(|error| AppError::Crypto(error.to_string()))?;
+            cipher
+                .decrypt(ChaChaNonce::from_slice(&nonce), ciphertext.as_ref())
+                .map_err(|error| AppError::Crypto(error.to_string()))?
+        }
+    };
+
+    Ok(serde_json::from_slice(&plaintext)?)
 }
 
 pub fn pairing_code(
@@ -356,5 +416,55 @@ mod tests {
         let decrypted = second_crypto.decrypt(&encrypted).expect("decrypt");
 
         assert_eq!(decrypted.message_type, "message.v1.text");
+    }
+
+    #[test]
+    fn split_halves_match_original_encryption_sequence_and_decrypt_on_peer() {
+        let first = generate_key_pair().expect("first key");
+        let second = generate_key_pair().expect("second key");
+        let mut baseline = LanSessionCrypto::new(
+            super::CipherSuite::Aes256Gcm,
+            &first.private_key,
+            &second.public_key,
+            true,
+        )
+        .expect("baseline crypto");
+        let (mut encryptor, _) = LanSessionCrypto::new(
+            super::CipherSuite::Aes256Gcm,
+            &first.private_key,
+            &second.public_key,
+            true,
+        )
+        .expect("split sender crypto")
+        .into_halves();
+        let (_, peer_decryptor) = LanSessionCrypto::new(
+            super::CipherSuite::Aes256Gcm,
+            &second.private_key,
+            &first.public_key,
+            false,
+        )
+        .expect("split peer crypto")
+        .into_halves();
+
+        let mut nonces = Vec::new();
+        for index in 0..3 {
+            let message = BusinessEnvelope::from_payload(
+                "message.v1.text",
+                serde_json::json!({ "text": format!("msg-{index}") }),
+            )
+            .expect("message");
+            let expected = baseline.encrypt(&message).expect("baseline encrypt");
+            let actual = encryptor.encrypt(&message).expect("split encrypt");
+            assert_eq!(actual.nonce, expected.nonce);
+            assert_eq!(actual.ciphertext, expected.ciphertext);
+            nonces.push(actual.nonce.clone());
+
+            let decrypted = peer_decryptor.decrypt(&actual).expect("peer decrypt");
+            assert_eq!(decrypted.message_type, "message.v1.text");
+            assert_eq!(decrypted.payload["text"], format!("msg-{index}"));
+        }
+        assert_ne!(nonces[0], nonces[1]);
+        assert_ne!(nonces[1], nonces[2]);
+        assert_ne!(nonces[0], nonces[2]);
     }
 }

@@ -2308,9 +2308,127 @@ impl LanManager {
             .map(|context| context.device.device_id)
             .unwrap_or_default();
         tauri::async_runtime::spawn(async move {
+            enum PeerReaderEvent {
+                Ping { id: String },
+                Pong { correlation_id: Option<String> },
+                Closed { status: Option<(String, String)> },
+            }
+
             let (mut writer, mut reader) = session.stream.split();
-            let mut crypto = session.crypto;
-            let mut last_application_activity = Instant::now();
+            let (mut encryptor, decryptor) = session.crypto.into_halves();
+            let last_application_activity = Arc::new(Mutex::new(Instant::now()));
+            let (reader_event_tx, mut reader_event_rx) = mpsc::unbounded_channel::<PeerReaderEvent>();
+            let reader_activity = last_application_activity.clone();
+            let reader_manager = manager.clone();
+            let reader_peer_device_id = peer_device_id.clone();
+            let reader_local_device_id = local_device_id.clone();
+            let reader_track_traffic = crate::developer::traffic_enabled();
+            let reader_task = tokio::spawn(async move {
+                let touch_activity = || {
+                    *reader_activity.lock_unpoisoned() = Instant::now();
+                };
+                while let Some(inbound) = reader.next().await {
+                    match inbound {
+                        Ok(Message::Text(text)) => {
+                            let Ok(envelope) = serde_json::from_str::<LanEnvelope>(&text) else {
+                                continue;
+                            };
+                            if envelope.from != reader_peer_device_id
+                                || envelope.to != reader_local_device_id
+                            {
+                                continue;
+                            }
+                            match envelope.message_type.as_str() {
+                                "heartbeat.v1.ping" => {
+                                    touch_activity();
+                                    let _ = reader_event_tx
+                                        .send(PeerReaderEvent::Ping { id: envelope.id });
+                                    continue;
+                                }
+                                "heartbeat.v1.pong" => {
+                                    let _ = reader_event_tx.send(PeerReaderEvent::Pong {
+                                        correlation_id: envelope.correlation_id,
+                                    });
+                                    continue;
+                                }
+                                "business.v1.message" => {
+                                    touch_activity();
+                                }
+                                _ => {
+                                    touch_activity();
+                                    continue;
+                                }
+                            }
+                            let Ok(payload) = serde_json::from_value::<EncryptedBusinessPayload>(
+                                envelope.payload,
+                            ) else {
+                                continue;
+                            };
+                            match decryptor.decrypt(&payload) {
+                                Ok(message) => {
+                                    touch_activity();
+                                    if crate::developer::traffic_enabled() {
+                                        crate::developer::record_traffic(
+                                            crate::developer::TrafficEvent {
+                                                created_at: crate::models::unix_now_millis(),
+                                                direction: "in".into(),
+                                                category: "lan".into(),
+                                                peer_device_id: Some(
+                                                    reader_peer_device_id.clone(),
+                                                ),
+                                                route: Some("lan".into()),
+                                                kind: message.message_type.clone(),
+                                                size_bytes: text.len() as i64,
+                                                status: "ok".into(),
+                                                detail: "{}".into(),
+                                                body: serde_json::to_string(&message).ok(),
+                                                correlation_id: envelope.correlation_id.clone(),
+                                                ..Default::default()
+                                            },
+                                        );
+                                    }
+                                    let _ =
+                                        reader_manager.event_tx.send(RuntimeEvent::LanMessage {
+                                            from: reader_peer_device_id.clone(),
+                                            envelope_id: envelope.id,
+                                            correlation_id: envelope.correlation_id,
+                                            message,
+                                        });
+                                }
+                                Err(_) => continue,
+                            }
+                        }
+                        Ok(Message::Close(frame)) => {
+                            let status = reader_track_traffic.then(|| {
+                                if let Some(frame) = frame {
+                                    (
+                                        u16::from(frame.code).to_string(),
+                                        serde_json::json!({"reason": frame.reason.to_string()})
+                                            .to_string(),
+                                    )
+                                } else {
+                                    ("closed".to_string(), "{}".to_string())
+                                }
+                            });
+                            let _ = reader_event_tx.send(PeerReaderEvent::Closed { status });
+                            break;
+                        }
+                        Err(error) => {
+                            let status = reader_track_traffic.then(|| {
+                                (
+                                    "error".to_string(),
+                                    serde_json::json!({"error": error.to_string()}).to_string(),
+                                )
+                            });
+                            let _ = reader_event_tx.send(PeerReaderEvent::Closed { status });
+                            break;
+                        }
+                        Ok(_) => {}
+                    }
+                }
+            });
+
+            let write_timeout = Duration::from_secs(KEEPALIVE_TIMEOUT_SECS);
             let mut heartbeat_interval =
                 tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
             heartbeat_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -2321,9 +2439,7 @@ impl LanManager {
             let traffic_started = crate::developer::traffic_enabled().then(Instant::now);
             let mut traffic_close = traffic_started.map(|_| ("closed".to_string(), "{}".to_string()));
             loop {
-                if last_application_activity.elapsed()
-                    >= Duration::from_secs(KEEPALIVE_TIMEOUT_SECS)
-                {
+                if last_application_activity.lock_unpoisoned().elapsed() >= write_timeout {
                     break;
                 }
                 tokio::select! {
@@ -2338,7 +2454,7 @@ impl LanManager {
                         let message = outbound.message;
                         let envelope_id = outbound.envelope_id;
                         let correlation_id = outbound.correlation_id;
-                        let encrypted = match crypto.encrypt(&message) {
+                        let encrypted = match encryptor.encrypt(&message) {
                             Ok(payload) => payload,
                             Err(_) => {
                                 failed_outbound = Some(CorrelatedBusinessMessage {
@@ -2380,7 +2496,7 @@ impl LanManager {
                                 break;
                             }
                         };
-                        if writer.send(Message::Text(text.into())).await.is_err() {
+                        if !matches!(timeout(write_timeout, writer.send(Message::Text(text.into()))).await, Ok(Ok(()))) {
                             failed_outbound = Some(CorrelatedBusinessMessage {
                                 message,
                                 envelope_id,
@@ -2405,106 +2521,50 @@ impl LanManager {
                             break;
                         };
                         pending_heartbeats.insert(heartbeat_id);
-                        if writer.send(Message::Text(text.into())).await.is_err() {
+                        if !matches!(timeout(write_timeout, writer.send(Message::Text(text.into()))).await, Ok(Ok(()))) {
                             break;
                         }
                     }
-                    inbound = reader.next() => {
-                        match inbound {
-                            Some(Ok(Message::Text(text))) => {
-                                let Ok(envelope) = serde_json::from_str::<LanEnvelope>(&text) else {
-                                    continue;
+                    reader_event = reader_event_rx.recv() => {
+                        match reader_event {
+                            Some(PeerReaderEvent::Ping { id }) => {
+                                let pong = LanEnvelope {
+                                    id: Uuid::new_v4().to_string(),
+                                    message_type: "heartbeat.v1.pong".to_string(),
+                                    from: local_device_id.clone(),
+                                    to: peer_device_id.clone(),
+                                    seq: next_lan_seq(&mut outbound_seq),
+                                    timestamp: unix_now_millis(),
+                                    correlation_id: Some(id),
+                                    payload: serde_json::json!({}),
                                 };
-                                if envelope.from != peer_device_id || envelope.to != local_device_id {
-                                    continue;
-                                }
-                                match envelope.message_type.as_str() {
-                                    "heartbeat.v1.ping" => {
-                                        last_application_activity = Instant::now();
-                                        let pong = LanEnvelope {
-                                            id: Uuid::new_v4().to_string(),
-                                            message_type: "heartbeat.v1.pong".to_string(),
-                                            from: local_device_id.clone(),
-                                            to: peer_device_id.clone(),
-                                            seq: next_lan_seq(&mut outbound_seq),
-                                            timestamp: unix_now_millis(),
-                                            correlation_id: Some(envelope.id),
-                                            payload: serde_json::json!({}),
-                                        };
-                                        let Ok(text) = serde_json::to_string(&pong) else {
-                                            break;
-                                        };
-                                        if writer.send(Message::Text(text.into())).await.is_err() {
-                                            break;
-                                        }
-                                        continue;
-                                    }
-                                    "heartbeat.v1.pong" => {
-                                        if envelope
-                                            .correlation_id
-                                            .as_ref()
-                                            .is_some_and(|id| pending_heartbeats.remove(id))
-                                        {
-                                            last_application_activity = Instant::now();
-                                        }
-                                        continue;
-                                    }
-                                    "business.v1.message" => {
-                                        last_application_activity = Instant::now();
-                                    }
-                                    _ => {
-                                        last_application_activity = Instant::now();
-                                        continue;
-                                    }
-                                }
-                                let Ok(payload) = serde_json::from_value::<EncryptedBusinessPayload>(envelope.payload) else {
-                                    continue;
+                                let Ok(text) = serde_json::to_string(&pong) else {
+                                    break;
                                 };
-                                match crypto.decrypt(&payload) {
-                                    Ok(message) => {
-                                        last_application_activity = Instant::now();
-                                        if crate::developer::traffic_enabled() {
-                                            crate::developer::record_traffic(crate::developer::TrafficEvent {
-                                                created_at: crate::models::unix_now_millis(), direction: "in".into(),
-                                                category: "lan".into(), peer_device_id: Some(peer_device_id.clone()),
-                                                route: Some("lan".into()), kind: message.message_type.clone(),
-                                                size_bytes: text.len() as i64, status: "ok".into(), detail: "{}".into(),
-                                                body: serde_json::to_string(&message).ok(),
-                                                correlation_id: envelope.correlation_id.clone(), ..Default::default()
-                                            });
-                                        }
-                                        let _ = manager.event_tx.send(RuntimeEvent::LanMessage {
-                                            from: peer_device_id.clone(),
-                                            envelope_id: envelope.id,
-                                            correlation_id: envelope.correlation_id,
-                                            message,
-                                        });
-                                    }
-                                    Err(_) => continue,
+                                if !matches!(timeout(write_timeout, writer.send(Message::Text(text.into()))).await, Ok(Ok(()))) {
+                                    break;
                                 }
                             }
-                            Some(Ok(Message::Close(frame))) => {
-                                if let Some((status, detail)) = traffic_close.as_mut() {
-                                    if let Some(frame) = frame {
-                                        *status = u16::from(frame.code).to_string();
-                                        *detail = serde_json::json!({"reason": frame.reason.to_string()}).to_string();
-                                    }
+                            Some(PeerReaderEvent::Pong { correlation_id }) => {
+                                if correlation_id
+                                    .as_ref()
+                                    .is_some_and(|id| pending_heartbeats.remove(id))
+                                {
+                                    *last_application_activity.lock_unpoisoned() = Instant::now();
+                                }
+                            }
+                            Some(PeerReaderEvent::Closed { status }) => {
+                                if let Some(status) = status {
+                                    traffic_close = Some(status);
                                 }
                                 break;
                             }
                             None => break,
-                            Some(Err(error)) => {
-                                if let Some((status, detail)) = traffic_close.as_mut() {
-                                    *status = "error".to_string();
-                                    *detail = serde_json::json!({"error": error.to_string()}).to_string();
-                                }
-                                break;
-                            }
-                            Some(Ok(_)) => {}
                         }
                     }
                 }
             }
+            reader_task.abort();
             let mut undelivered = Vec::new();
             if let Some(message) = failed_outbound {
                 undelivered.push(message);
@@ -6161,6 +6221,150 @@ mod tests {
             classify_mdns_recv(Err::<i32, _>(())),
             MdnsChannelAction::DisableAndRebuild
         );
+    }
+
+    #[tokio::test]
+    async fn lan_peer_stream_reads_inbound_message_while_writer_is_blocked() {
+        use super::{HandshakeResult, LanEnvelope, PeerEntry};
+        use crate::{
+            crypto::{
+                keys::generate_key_pair,
+                lan::{CipherSuite, LanSessionCrypto},
+            },
+            models::{unix_now_millis, AppSettings, DeviceIdentity},
+            protocol::BusinessEnvelope,
+            runtime_events::RuntimeEvent,
+            store::db::Database,
+            sync::MutexExt,
+        };
+        use futures_util::SinkExt;
+        use std::time::Duration;
+        use tokio_tungstenite::{
+            tungstenite::{protocol::Role, Message},
+            WebSocketStream,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let database = Database::new(root.path().join("lan-rw.sqlite3"));
+        database.initialize().unwrap();
+        database
+            .save_settings(&AppSettings::new(root.path().to_string_lossy().into_owned()))
+            .unwrap();
+        let local_keys = generate_key_pair().unwrap();
+        let peer_keys = generate_key_pair().unwrap();
+        let local_id = "local-device".to_string();
+        let peer_id = "peer-device".to_string();
+        database
+            .save_device_identity(&DeviceIdentity {
+                user_id: None,
+                device_id: local_id.clone(),
+                name: "Local".into(),
+                device_type: "desktop".into(),
+                public_key: local_keys.public_key.clone(),
+                private_key: local_keys.private_key.clone(),
+                cloud_key_sync_pending: false,
+            })
+            .unwrap();
+
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+        let manager = LanManager::new(database, event_tx);
+        let (client_io, server_io) = tokio::io::duplex(256);
+        let client_ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+        let server_ws = WebSocketStream::from_raw_socket(server_io, Role::Server, None).await;
+        let (mut server_writer, _server_reader_never_polled) =
+            futures_util::StreamExt::split(server_ws);
+
+        let local_crypto = LanSessionCrypto::new(
+            CipherSuite::Aes256Gcm,
+            &local_keys.private_key,
+            &peer_keys.public_key,
+            true,
+        )
+        .unwrap();
+        let mut peer_crypto = LanSessionCrypto::new(
+            CipherSuite::Aes256Gcm,
+            &peer_keys.private_key,
+            &local_keys.public_key,
+            false,
+        )
+        .unwrap();
+
+        let generation = manager.inner.lock_unpoisoned().generation;
+        manager
+            .attach_peer_stream(
+                generation,
+                HandshakeResult {
+                    stream: client_ws,
+                    peer_device_id: peer_id.clone(),
+                    crypto: local_crypto,
+                    business_version: "business.v1".to_string(),
+                    outbound_seq: 0,
+                },
+                true,
+            )
+            .await
+            .unwrap();
+
+        let sender = match manager.inner.lock_unpoisoned().peers.get(&peer_id) {
+            Some(PeerEntry::Connected(conn)) => conn.sender.clone(),
+            _ => panic!("peer should be connected"),
+        };
+        let filler = "x".repeat(4096);
+        for index in 0..8 {
+            sender
+                .send(super::PendingBusinessMessage {
+                    message: BusinessEnvelope::from_payload(
+                        "message.v1.text",
+                        serde_json::json!({ "text": format!("{index}-{filler}") }),
+                    )
+                    .unwrap(),
+                    envelope_id: Some(format!("out-{index}")),
+                    correlation_id: None,
+                })
+                .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let inbound_business = BusinessEnvelope::from_payload(
+            "message.v1.text",
+            serde_json::json!({ "text": "hello-while-blocked" }),
+        )
+        .unwrap();
+        let encrypted = peer_crypto.encrypt(&inbound_business).unwrap();
+        let envelope = LanEnvelope {
+            id: "in-1".to_string(),
+            message_type: "business.v1.message".to_string(),
+            from: peer_id.clone(),
+            to: local_id,
+            seq: 1,
+            timestamp: unix_now_millis(),
+            correlation_id: None,
+            payload: serde_json::to_value(encrypted).unwrap(),
+        };
+        server_writer
+            .send(Message::Text(serde_json::to_string(&envelope).unwrap().into()))
+            .await
+            .unwrap();
+
+        let received = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match event_rx.recv().await {
+                    Some(RuntimeEvent::LanMessage {
+                        from,
+                        envelope_id,
+                        message,
+                        ..
+                    }) => return (from, envelope_id, message),
+                    Some(_) => continue,
+                    None => panic!("event channel closed"),
+                }
+            }
+        })
+        .await
+        .expect("reader must still receive messages while writer is blocked");
+        assert_eq!(received.0, peer_id);
+        assert_eq!(received.1, "in-1");
+        assert_eq!(received.2.payload["text"], "hello-while-blocked");
     }
 
     #[test]
