@@ -132,6 +132,9 @@ jobs:
           const cargoPath = 'src-tauri/Cargo.toml';
           const cargo = readFileSync(cargoPath, 'utf8');
           writeFileSync(cargoPath, cargo.replace(/^(version\s*=\s*)"[^"]*"/m, (_, prefix) => `${prefix}"${version}"`));
+          const cliCargoPath = 'cli/Cargo.toml';
+          const cliCargo = readFileSync(cliCargoPath, 'utf8');
+          writeFileSync(cliCargoPath, cliCargo.replace(/^(version\s*=\s*)"[^"]*"/m, (_, prefix) => `${prefix}"${version}"`));
           NODE
 
       - name: Build Tauri app on Windows
