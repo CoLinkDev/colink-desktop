@@ -50,6 +50,10 @@
 - Business code may normalize earlier for validation or response consistency, but it must not be the only line of defense.
 - Keep cloud API DTOs separate from local persisted models. Tolerance for missing external API fields must not leak into local cache models.
 
+## Commit Messages
+
+Write commit messages, both subject and body, in English and follow Conventional Commits (`type(scope): summary`).
+
 ## Release Tags
 
 Release tags MUST be annotated tags (`git tag -a v1.25.0 -m "Release v1.25.0"`), not lightweight tags.
