@@ -45,6 +45,9 @@ use crate::{
 const WS_TICKET_PATH: &str = "/api/v1/ws/ticket";
 const WS_CONNECT_PATH: &str = "/ws/v1";
 const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const CLOUD_INBOUND_TIMEOUT: Duration = Duration::from_secs(75);
+const CLOUD_LIVENESS_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const CLOUD_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const DEVICE_SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 pub const AUTH_INVALIDATED_EVENT: &str = "auth-invalidated";
@@ -480,7 +483,7 @@ impl CloudConnectionManager {
     async fn connect_once(
         &self,
         generation: u64,
-        mut context: ConnectionContext,
+        context: ConnectionContext,
         cancel_rx: &mut watch::Receiver<bool>,
     ) -> Result<ConnectionExit, ConnectionFailure> {
         let request = TicketRequest {
@@ -545,17 +548,83 @@ impl CloudConnectionManager {
         let (mut writer, mut reader) = stream.split();
         let mut ping_interval = interval(Duration::from_secs(30));
         ping_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut device_sync_interval = interval(DEVICE_SYNC_INTERVAL);
-        device_sync_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        device_sync_interval.tick().await;
+        let mut liveness_interval = interval(CLOUD_LIVENESS_CHECK_INTERVAL);
+        liveness_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut liveness = CloudLiveness::new(Instant::now());
+        let (auth_rejected_tx, mut auth_rejected_rx) = mpsc::channel::<String>(1);
+        let sync_manager = self.clone();
+        let mut sync_context = context.clone();
+        let _device_sync_task = AbortOnDrop(tokio::spawn(async move {
+            let mut device_sync_interval = interval(DEVICE_SYNC_INTERVAL);
+            device_sync_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            device_sync_interval.tick().await;
+            loop {
+                device_sync_interval.tick().await;
+                // The websocket outlives the access token, so refresh it before each HTTP sync.
+                match sync_manager.refresh_connection_session(&mut sync_context).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) if is_auth_error(&error) => {
+                        warn!(%error, "cloud session refresh rejected during periodic sync");
+                        let _ = auth_rejected_tx.send(error.to_string()).await;
+                        return;
+                    }
+                    Err(error) => {
+                        warn!(%error, "failed to refresh cloud session for periodic sync");
+                        continue;
+                    }
+                }
+                let identity = match sync_manager.database.load_device_identity() {
+                    Ok(Some(identity))
+                        if identity.user_id.as_deref()
+                            == Some(sync_context.session.user_id.as_str()) =>
+                    {
+                        identity
+                    }
+                    Ok(Some(_)) | Ok(None) => continue,
+                    Err(error) => {
+                        warn!(%error, "failed to load device identity for periodic sync");
+                        continue;
+                    }
+                };
+                if let Err(error) = sync_manager
+                    .sync_current_device_identity(
+                        &sync_context.settings,
+                        &sync_context.session,
+                        &identity,
+                    )
+                    .await
+                {
+                    warn!(%error, "failed to periodically sync device identity");
+                }
+                if let Err(error) = sync_manager.sync_devices_from_server(&sync_context).await {
+                    warn!(%error, "failed to periodically sync devices");
+                }
+            }
+        }));
 
         loop {
             tokio::select! {
                 changed = cancel_rx.changed() => {
                     if changed.is_ok() && is_cancelled(cancel_rx) {
-                        let _ = writer.send(Message::Close(None)).await;
+                        let _ = timeout(CLOUD_WRITE_TIMEOUT, writer.send(Message::Close(None))).await;
                     }
                     return Ok(ConnectionExit::Cancelled);
+                }
+                Some(reason) = auth_rejected_rx.recv() => {
+                    return Ok(ConnectionExit::Disconnected {
+                        connected_for: connected_at.elapsed(),
+                        reason: Some(reason),
+                    });
+                }
+                _ = liveness_interval.tick() => {
+                    if liveness.expired(Instant::now()) {
+                        warn!("cloud websocket inbound timeout");
+                        return Ok(ConnectionExit::Disconnected {
+                            connected_for: connected_at.elapsed(),
+                            reason: Some("cloud connection timed out".to_string()),
+                        });
+                    }
                 }
                 _ = ping_interval.tick() => {
                     let ping = CloudClientEnvelope {
@@ -565,47 +634,12 @@ impl CloudConnectionManager {
                         correlation_id: None,
                         payload: None,
                     };
-                    if write_client_message(&mut writer, ping).await.is_err() {
+                    if !matches!(timeout(CLOUD_WRITE_TIMEOUT, write_client_message(&mut writer, ping)).await, Ok(Ok(()))) {
                         warn!("cloud ping failed");
                         return Ok(ConnectionExit::Disconnected {
                             connected_for: connected_at.elapsed(),
                             reason: Some("cloud connection disconnected".to_string()),
                         });
-                    }
-                }
-                _ = device_sync_interval.tick() => {
-                    // The websocket outlives the access token, so refresh it before each HTTP sync.
-                    match self.refresh_connection_session(&mut context).await {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(error) if is_auth_error(&error) => {
-                            warn!(%error, "cloud session refresh rejected during periodic sync");
-                            return Ok(ConnectionExit::Disconnected {
-                                connected_for: connected_at.elapsed(),
-                                reason: Some(error.to_string()),
-                            });
-                        }
-                        Err(error) => {
-                            warn!(%error, "failed to refresh cloud session for periodic sync");
-                            continue;
-                        }
-                    }
-                    let identity = match self.database.load_device_identity() {
-                        Ok(Some(identity)) if identity.user_id.as_deref() == Some(context.session.user_id.as_str()) => identity,
-                        Ok(Some(_)) | Ok(None) => continue,
-                        Err(error) => {
-                            warn!(%error, "failed to load device identity for periodic sync");
-                            continue;
-                        }
-                    };
-                    if let Err(error) = self
-                        .sync_current_device_identity(&context.settings, &context.session, &identity)
-                        .await
-                    {
-                        warn!(%error, "failed to periodically sync device identity");
-                    }
-                    if let Err(error) = self.sync_devices_from_server(&context).await {
-                        warn!(%error, "failed to periodically sync devices");
                     }
                 }
                 command = next_cloud_command(&mut command_rx, &mut camera_rx) => {
@@ -633,7 +667,7 @@ impl CloudConnectionManager {
                         }
                     };
 
-                    if write_client_message(&mut writer, outbound).await.is_err() {
+                    if !matches!(timeout(CLOUD_WRITE_TIMEOUT, write_client_message(&mut writer, outbound)).await, Ok(Ok(()))) {
                         warn!("cloud message send failed");
                         return Ok(ConnectionExit::Disconnected {
                             connected_for: connected_at.elapsed(),
@@ -644,9 +678,10 @@ impl CloudConnectionManager {
                 message = reader.next() => {
                     match message {
                         Some(Ok(Message::Text(text))) => {
+                            liveness.observe(Instant::now());
                             debug!(bytes = text.len(), "received cloud text frame");
                             if let Some(acknowledgement) = self.handle_server_message(text.as_str()) {
-                                if write_client_message(&mut writer, acknowledgement).await.is_err() {
+                                if !matches!(timeout(CLOUD_WRITE_TIMEOUT, write_client_message(&mut writer, acknowledgement)).await, Ok(Ok(()))) {
                                     warn!("cloud push acknowledgement failed");
                                     return Ok(ConnectionExit::Disconnected {
                                         connected_for: connected_at.elapsed(),
@@ -656,6 +691,7 @@ impl CloudConnectionManager {
                             }
                         }
                         Some(Ok(Message::Close(frame))) => {
+                            liveness.observe(Instant::now());
                             traffic_guard.closed(frame.as_ref());
                             info!("cloud websocket closed by server");
                             return Ok(ConnectionExit::Disconnected {
@@ -664,14 +700,17 @@ impl CloudConnectionManager {
                             });
                         }
                         Some(Ok(Message::Ping(payload))) => {
-                            if writer.send(Message::Pong(payload)).await.is_err() {
+                            liveness.observe(Instant::now());
+                            if !matches!(timeout(CLOUD_WRITE_TIMEOUT, writer.send(Message::Pong(payload))).await, Ok(Ok(()))) {
                                 return Ok(ConnectionExit::Disconnected {
                                     connected_for: connected_at.elapsed(),
                                     reason: Some("cloud connection disconnected".to_string()),
                                 });
                             }
                         }
-                        Some(Ok(_)) => {}
+                        Some(Ok(_)) => {
+                            liveness.observe(Instant::now());
+                        }
                         Some(Err(error)) => {
                             traffic_guard.failed(&error.to_string());
                             warn!(%error, "cloud websocket read failed");
@@ -1197,9 +1236,35 @@ impl Drop for CloudTrafficGuard {
     }
 }
 
+struct CloudLiveness {
+    last_inbound: Instant,
+}
+
+impl CloudLiveness {
+    fn new(now: Instant) -> Self {
+        Self { last_inbound: now }
+    }
+
+    fn observe(&mut self, now: Instant) {
+        self.last_inbound = now;
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last_inbound) >= CLOUD_INBOUND_TIMEOUT
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use futures_util::SinkExt;
     use tokio::net::TcpListener;
@@ -1212,7 +1277,21 @@ mod tests {
         },
     };
 
-    use super::{backoff_delay, build_ws_url, open_websocket, WS_CONNECT_PATH};
+    use super::{backoff_delay, build_ws_url, open_websocket, CloudLiveness, WS_CONNECT_PATH};
+
+    #[test]
+    fn cloud_liveness_expires_after_inbound_timeout_and_resets_on_observe() {
+        let start = Instant::now();
+        let mut liveness = CloudLiveness::new(start);
+        assert!(!liveness.expired(start));
+        assert!(!liveness.expired(start + Duration::from_secs(74)));
+        assert!(liveness.expired(start + Duration::from_secs(75)));
+
+        let refreshed = start + Duration::from_secs(60);
+        liveness.observe(refreshed);
+        assert!(!liveness.expired(refreshed + Duration::from_secs(74)));
+        assert!(liveness.expired(refreshed + Duration::from_secs(75)));
+    }
 
     #[test]
     fn builds_websocket_url_from_http_base_url() {
